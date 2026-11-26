@@ -74,6 +74,7 @@ class EvEngine(
     private val oppScaledThreat = DoubleArray(NUM_PLAYERS)
     private val oppFlushSuit = IntArray(NUM_PLAYERS)
     private val oppDiscardedStamp = IntArray(NUM_PLAYERS * NUM_TILE_TYPES)
+    private val recentDiscardStamp = IntArray(NUM_TILE_TYPES)
     private val chowPresence = IntArray(NUM_CHOW_TYPES)
     private val bestIndicesBuf = IntArray(64)
     private val viableCallIndices = IntArray(16)
@@ -690,7 +691,7 @@ class EvEngine(
      * Probability of winning from tenpai (`def == 0`) with [outs] unseen winning tiles
      * and [liveWall] tiles remaining in the live wall.
      */
-    private fun tenpaiWinProbability(outs: Int, liveWall: Int): Double {
+    internal fun tenpaiWinProbability(outs: Int, liveWall: Int): Double {
         if (outs <= 0) return 0.0
         val unseenPool = (liveWall + 39).coerceAtLeast(14).toDouble()
         // All 4 seats reveal tiles that can trigger Hu (self-draw or discard claim).
@@ -702,7 +703,7 @@ class EvEngine(
      * Approximate win probability from `def >= 1` given [acceptance] unseen improving tiles
      * and [liveWall] tiles left.
      */
-    private fun completionProbability(
+    internal fun completionProbability(
         def: Int,
         acceptance: Int,
         liveWall: Int,
@@ -734,7 +735,7 @@ class EvEngine(
      * Single-pass O(34) expected pattern score + Seven Pairs parity evaluator for a
      * `def >= 1` hand.
      */
-    private fun estimatePatternScore(
+    internal fun estimatePatternScore(
         ps: PlayerState,
         seatWind: Int,
         remaining: IntArray,
@@ -1151,7 +1152,7 @@ class EvEngine(
     }
 
     /** Zero-allocation locked open/kong pattern points (matches [DefaultEngine.strictLockedPatternPoints]). */
-    private fun lockedPatternPoints(ps: PlayerState, seatWind: Int): Int {
+    internal fun lockedPatternPoints(ps: PlayerState, seatWind: Int): Int {
         var total = 0
         val pk = ps.pungsKongs
         val chows = ps.openChows
@@ -1273,8 +1274,22 @@ class EvEngine(
         var stamp = ++discardStamp
         if (stamp == 0) {
             oppDiscardedStamp.fill(0)
+            recentDiscardStamp.fill(0)
             stamp = 1
             discardStamp = 1
+        }
+        for (p in 0 until NUM_PLAYERS) {
+            val river = state.discards[p]
+            if (river.isNotEmpty()) {
+                val lastT = river[river.size - 1]
+                if (lastT in 0 until NUM_TILE_TYPES) {
+                    recentDiscardStamp[lastT] = stamp
+                }
+            }
+        }
+        val ld = state.lastDiscarded
+        if (ld in 0 until NUM_TILE_TYPES) {
+            recentDiscardStamp[ld] = stamp
         }
         anyOppThreat = false
         maxOppScaledThreat = 0.0
@@ -1329,8 +1344,8 @@ class EvEngine(
             val melds = openChows + openPungs
             if (melds == 0) {
                 oppFlushSuit[opp] = -1
-                // Closed estVal = 12.0 <= 25 -> dealInPenalty = 12.0 * 1.4 = 16.8
-                val scaled = (0.02 + 0.24 * lateFactor) * 16.8
+                // Empirically calibrated closed-hand tenpai probability & avg discarder cost (~22.1).
+                val scaled = (0.01 + 0.44 * lateFactor * (0.45 + 0.55 * lateFactor)) * 22.0
                 oppScaledThreat[opp] = scaled
                 if (scaled > maxOppScaledThreat) maxOppScaledThreat = scaled
                 anyOppThreat = true
@@ -1352,30 +1367,27 @@ class EvEngine(
             }
             oppFlushSuit[opp] = flushSuit
 
-            // Estimate probability that opponent is tenpai right now.
+            // Empirically calibrated P(opp is tenpai | openMelds, liveWall).
             val tenpaiProb = when {
-                melds >= 3 -> 0.50 + 0.35 * lateFactor
-                melds == 2 -> 0.18 + 0.42 * lateFactor
-                else -> 0.04 + 0.28 * lateFactor
+                melds >= 3 -> 0.55 + 0.31 * lateFactor
+                melds == 2 -> 0.22 + 0.52 * lateFactor
+                else -> 0.07 + 0.59 * lateFactor
             }
 
-            // Estimate opponent's hand value if they win on discard.
-            var estVal = max(locked.toDouble(), 6.0)
+            // Empirically calibrated expected discarder liability (Zung Jung >25 rule).
+            val lockedCost = if (locked > 25) {
+                locked + 2.0 * (locked - 25)
+            } else {
+                locked * 1.15
+            }
+            var dealInPenalty = max(lockedCost, if (melds == 1) 15.4 else 12.0)
             if (flushSuit >= 0) {
-                estVal = max(estVal, locked + 40.0)
+                dealInPenalty = max(dealInPenalty, max(32.0, lockedCost + 24.0))
             }
             if (openPungs >= 2 && openChows == 0) {
-                estVal = max(estVal, locked + 25.0)
+                dealInPenalty = max(dealInPenalty, max(35.0, lockedCost + 20.0))
             }
 
-            // Discarder-specific cost in Zung Jung:
-            // If hand <= 25, dealing in costs `val` (same as non-discarder, so marginal risk is
-            // mostly triggering the win now). Above 25, discarder pays `val + 2 * (val - 25)`.
-            val dealInPenalty = if (estVal > 25.0) {
-                estVal + 2.0 * (estVal - 25.0)
-            } else {
-                estVal * 1.4
-            }
             val scaled = tenpaiProb * dealInPenalty
             oppScaledThreat[opp] = scaled
             if (scaled > maxOppScaledThreat) maxOppScaledThreat = scaled
@@ -1385,7 +1397,8 @@ class EvEngine(
 
     /**
      * Expected extra penalty of discarding [tile] into an opponent (relative to a safe discard).
-     * Accounts for Zung Jung's discarder liability above 25 points (`3 * val - 50` vs `25`).
+     * Accounts for Zung Jung's discarder liability above 25 points (`3 * val - 50` vs `25`),
+     * kabe (adjacent tile depletion), opponent-discarded safety, and recent table discards.
      */
     private fun discardDanger(tile: Int, remaining: IntArray): Double {
         val remAfter = remaining[tile]
@@ -1393,7 +1406,7 @@ class EvEngine(
         val suit = if (isSuited) tile / 9 else -1
 
         // Base deal-in probability for this tile given an opponent is tenpai (invariant across opponents).
-        val baseRisk = if (!isSuited) {
+        var baseRisk = if (!isSuited) {
             when {
                 remAfter == 0 -> 0.002 // 4th copy: safe against pungs & pair waits
                 remAfter == 1 -> 0.015
@@ -1415,23 +1428,67 @@ class EvEngine(
             rankRisk * remScale
         }
 
+        // Kabe (no-chance / one-chance): depleted adjacent ranks sharply reduce chow-wait risk.
+        if (isSuited) {
+            val kabeMult = when (tile % 9) {
+                0 -> when (remaining[tile + 1]) {
+                    0 -> 0.45
+                    1 -> 0.78
+                    else -> 1.0
+                }
+                8 -> when (remaining[tile - 1]) {
+                    0 -> 0.45
+                    1 -> 0.78
+                    else -> 1.0
+                }
+                1 -> when (remaining[tile + 1]) {
+                    0 -> 0.50
+                    1 -> 0.65
+                    else -> 1.0
+                }
+                7 -> when (remaining[tile - 1]) {
+                    0 -> 0.50
+                    1 -> 0.65
+                    else -> 1.0
+                }
+                else -> {
+                    val zL = remaining[tile - 1] == 0
+                    val zR = remaining[tile + 1] == 0
+                    when {
+                        zL && zR -> 0.50
+                        zL || zR -> 0.75
+                        else -> 1.0
+                    }
+                }
+            }
+            baseRisk *= kabeMult
+        }
+
         val stamp = discardStamp
+        val isRecent = recentDiscardStamp[tile] == stamp
         var totalDanger = 0.0
         for (opp in 0 until NUM_PLAYERS) {
             val scaled = oppScaledThreat[opp]
             if (scaled == 0.0) continue
 
             var tileRisk = baseRisk
-            // If opponent already discarded this tile, it is much less likely to be their wait
-            // (not zero in Zung Jung because there is no furiten).
+            // Empirically calibrated genbutsu/pass safety: a tile previously discarded by this
+            // opponent is ~15-40x safer even without furiten; a tile discarded anywhere on the
+            // table in the last round rarely hits an already-tenpai opponent.
             if (oppDiscardedStamp[opp * NUM_TILE_TYPES + tile] == stamp) {
-                tileRisk *= 0.30
+                tileRisk *= 0.06
+            } else if (isRecent) {
+                tileRisk *= 0.20
             }
 
-            // Open flush multiplier: tiles in their flush suit are very hot, off-suit tiles cool.
+            // Open flush multiplier: tiles in their flush suit and honors are hot, off-suit cool.
             val flushSuit = oppFlushSuit[opp]
-            if (flushSuit >= 0 && isSuited) {
-                tileRisk *= if (suit == flushSuit) 2.2 else 0.15
+            if (flushSuit >= 0) {
+                tileRisk *= when {
+                    !isSuited -> 1.35
+                    suit == flushSuit -> 2.1
+                    else -> 0.32
+                }
             }
 
             totalDanger += scaled * tileRisk

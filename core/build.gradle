@@ -192,6 +192,14 @@ tasks.register('engineBattle', JavaExec) {
   mainClass = 'inego.zungjunggame.engines.EngineBattle'
 }
 
+tasks.register('evCalibrate', JavaExec) {
+  group = 'verification'
+  description = 'Run offline self-play empirical calibration for EvEngine. Usage: :core:evCalibrate --args="[hands=20000] [mode=mix|vs-default|self] [seed=20261128]"'
+  dependsOn classes
+  classpath = sourceSets.main.runtimeClasspath
+  mainClass = 'inego.zungjunggame.engines.EvCalibrationTool'
+}
+
 dependencies {
   api "com.badlogicgames.gdx:gdx:$gdxVersion"
   api "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
