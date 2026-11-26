@@ -54,6 +54,8 @@ object GameplayLoop {
         initialRng: Random = Random(System.nanoTime()),
         eastSeat: Int = 0,
         allowChickenHands: Boolean = false,
+        matchScores: IntArray? = null,
+        matchHandsRemaining: Int = 0,
     ): GameResult {
         require(engines.isNotEmpty()) { "at least one engine required" }
         require(seatToEngine.size == NUM_PLAYERS) {
@@ -65,6 +67,9 @@ object GameplayLoop {
             eastSeat = eastSeat,
             allowChickenHands = allowChickenHands,
         )
+        if (matchScores != null && matchHandsRemaining > 0) {
+            state.setMatchContext(matchScores, matchHandsRemaining)
+        }
         var decisions = 0
         val choices = ChoiceList()
 

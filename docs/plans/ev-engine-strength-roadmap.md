@@ -1,9 +1,9 @@
 # EvEngine Strength & Architecture Roadmap
 
-**Status:** Phases A–D Completed; Phase E Proposed  
-**Baseline commit:** `5081aaa` (`main`) + Phase D ZJ pattern completion, exact 2-step remaining fix & `ScoringDetail` speedup (uncommitted)  
+**Status:** Phases A–E Completed (All Tier 1 Pure-Kotlin Phases Done; Tier 2 NN Proposed)  
+**Baseline:** `641f43d` (`main`) + deterministic multi-threaded `EngineBattle` + Phase E finite-match 1st-place utility  
 **Canonical reference opponent:** `DefaultEngine` (`default` / Standard, 1200 Elo)  
-**Benchmark protocol:** Paired 4-round games (`rounds = 4`, 16 hands/game) vs `default`, always reporting Elo ± 95% CI and throughput (`hands/s`, `games/s`). CPU/throughput is priority #1; playing strength (Elo) is priority #2.
+**Benchmark protocol:** Paired 4-round games (`rounds = 4`, 16 hands/game) vs `default`, always reporting Elo ± 95% CI, net `pts/game`, and throughput (`hands/s`, `games/s`). CPU/throughput is priority #1; playing strength (Elo) is priority #2.
 
 ---
 
@@ -13,12 +13,43 @@
 
 | Milestone | Games | Record (W / L / D) | Elo ± 95% CI | Net pts/game | Throughput |
 |---|---:|---:|---:|---:|---:|
-| `2e73b63` (frozen v3) | 10,000 | 6,242 / 3,733 / 25 (62.55%) | +89.1 ± 7.0 `[+82.1, +96.1]` | +117.0 | 1,514 H/s |
-| `2abaef2` (pre-Phase A) | 5,000 | 3,259 / 1,720 / 21 (65.39%) | +110.5 ± 10.1 `[+100.5, +120.7]` | +133.90 | 1,681 H/s cold (~1,856 warm) |
-| `3de42b2` (Phase A calibrated danger) | 5,000 | 3,315 / 1,667 / 18 (66.48%) | +119.0 ± 10.2 `[+108.9, +129.2]` | +133.19 | 1,624 H/s cold (~1,950 warm) |
-| `0e3ad8e` (Phase B blended 2-step) | 5,000 | 3,425 / 1,551 / 24 (68.74%) | +136.9 ± 10.4 `[+126.6, +147.4]` | +169.90 | 1,174 H/s cold (~1,260 warm) |
-| `5081aaa` (Phase C bailout + fast 2-step) | 5,000 | 3,426 / 1,551 / 23 (68.75%) | +137.0 ± 10.4 `[+126.7, +147.4]` | +170.19 | 1,278 H/s cold (~1,380 warm) |
-| **Phase D (ZJ patterns + remY fix + fast ScoringDetail)** | **5,000** | **3,462 / 1,519 / 19 (69.43%)** | **+142.5 ± 10.4** `[+132.2, +153.1]` | **+175.40** | **1,330 H/s cold (~1,420–1,465 warm)** |
+| `2e73b63` (frozen v3) | 10,000 | 6,242 / 3,733 / 25 (62.55%) | +89.1 ± 7.0 `[+82.1, +96.1]` | +117.0 | 1,514 H/s (1t) |
+| `2abaef2` (pre-Phase A) | 5,000 | 3,259 / 1,720 / 21 (65.39%) | +110.5 ± 10.1 `[+100.5, +120.7]` | +133.90 | 1,681 H/s cold (~1,856 warm, 1t) |
+| `3de42b2` (Phase A calibrated danger) | 5,000 | 3,315 / 1,667 / 18 (66.48%) | +119.0 ± 10.2 `[+108.9, +129.2]` | +133.19 | 1,624 H/s cold (~1,950 warm, 1t) |
+| `0e3ad8e` (Phase B blended 2-step) | 5,000 | 3,425 / 1,551 / 24 (68.74%) | +136.9 ± 10.4 `[+126.6, +147.4]` | +169.90 | 1,174 H/s cold (~1,260 warm, 1t) |
+| `5081aaa` (Phase C bailout + fast 2-step) | 5,000 | 3,426 / 1,551 / 23 (68.75%) | +137.0 ± 10.4 `[+126.7, +147.4]` | +170.19 | 1,278 H/s cold (~1,380 warm, 1t) |
+| `641f43d` (Phase D ZJ patterns + fast ScoringDetail) | 5,000 | 3,462 / 1,519 / 19 (69.43%) | +142.5 ± 10.4 `[+132.2, +153.1]` | +175.40 | 1,330 H/s cold (1,366 H/s warm interleaved, 1t) |
+| **Phase E (Finite-match 1st-place utility)** | **5,000** | **3,535 / 1,441 / 24 (70.94%)** | **+155.0 ± 10.6** `[+144.6, +165.8]` | **+151.56** | **1,243 H/s cold (1t) / 1,302 H/s warm interleaved (1t)** |
+| **Phase E (3-seed 30k combined, 480k hands)** | **30,000** | **21,016 / 8,864 / 120 (70.25% score / 70.05% wins)** | **+149.3 ± 4.3** `[+145.0, +153.6]` (**~1349 Elo**) | **+148.79** | **8,006 H/s cold / ~9,959 H/s warm (8t runner)** |
+
+### Phase E findings (4-Round Finite-Match 1st-Place Utility & Multi-Threaded `EngineBattle`)
+- **Merged win (+14.4 Elo over Phase D `641f43d` across 20,000 paired 4-round games; 30,000 games across 3 independent 10k seeds, project rating ~1349 in 4-round format):**
+  - `seed=20261127` (10,000 games): `+136.6 → +149.7 Elo` (**`+13.1`**), `7,008 / 2,947 / 45` (`70.30%` score, `70.08%` outright wins), `+149.00 pts/gm`
+  - `seed=20261128` (10,000 games, unseen holdout #1): `+133.0 → +148.6 Elo` (**`+15.6`**), `7,002 / 2,967 / 31` (`70.18%` score, `70.02%` outright wins), `+143.91 pts/gm`
+  - `seed=20261129` (10,000 games, unseen holdout #2): **`+149.5 ± 7.4 Elo`**, `7,006 / 2,950 / 44` (`70.28%` score, `70.06%` outright wins), `+153.47 pts/gm` *(confirms E's absolute rating; without a D run on this seed it does not independently measure the E–D gap)*
+  - **Combined 20,000 paired games (`20261127 + 20261128`):** `13,658 / 6,265 / 77` (`68.48%`, `+134.8 ± 5.2 Elo`, `+172.73 pts/gm`) → **`14,010 / 5,914 / 76` (`70.24%` score / `70.05%` wins, `+149.2 ± 5.3 Elo`, `+146.46 pts/gm`)** (**`+14.4 Elo`**).
+  - **Combined 30,000 games (`20261127 + 20261128 + 20261129`, 480,000 hands):** **`21,016 / 8,864 / 120` (`70.25%` tie-adjusted score, `70.05%` outright wins), `+149.3 ± 4.3 Elo` `[+145.0, +153.6]` (~1349 Elo vs 1200 `default`)**. Lower net `pts/game` (`+148.79` vs `+172.73`) is the expected concave-utility trade-off for finishing 1st more often.
+- **Architecture & mechanism (`GameState`, `GameplayLoop`, `EngineBattle`, `GameSession`, `EvEngine`):**
+  1. **Public match-context plumbing:** Added zero-allocation `matchScores` + `matchHandsRemaining` on `GameState` (propagated via `copyFrom`, populated by `GameplayLoop` / `EngineBattle` / `GameSession`, default `0` for standalone/unlimited play).
+  2. **Softmax 1st-place utility across all finite hands (`τ(R) = 90 · √R`, exact step function at `R = 0`):** Replaces linear `3*score + denialBonus` with scale-normalized `matchScale * max(0, U(actorWin) - U(randomOppWin)) + 0.03 * linear`, making offense naturally concave when tied/ahead (locking up leads with faster wins) and convex when behind (chasing comeback patterns). Smooth `estTau0 = 65` gives `def >= 1` a smooth gradient toward the final-hand threshold.
+  3. **Targeted per-opponent match defense (`matchScale * max(0, U_curr - U_oppDealIn)`):** Uses exact Zung Jung `>25` discarder settlement over a 3-point opponent hand-value quadrature. Automatically tightens defense against close contenders, relaxes against distant trailing seats, matches Phase A closed-hand scale at tied scores (`α = 1.0`), and disables defensive bailout when trailing on the final hand (`R = 0`).
+  4. **Orasu (final-hand) losing-`Hu` filter & hopeless-tenpai break:** On `matchHandsRemaining == 1`, declines a `Hu` that guarantees strictly losing 1st place while live wall draws remain (`liveWall > 0` on discard, `liveWall >= 4` on self-draw), and allows Phase 2b to break a zero-utility tenpai when trailing.
+  5. **Per-seat hand caching & multi-threaded `EngineBattle`:** Per-seat (`0..3`) hand caching of match context, win-value tables, and `(actor, opp, vOpp)` deal-in penalties avoids shared-instance cache thrashing (2 seats in `EngineBattle`, 3 bots in `GameSession`). Added `--threads=N` to `EngineBattle` in its own independent commit (bit-for-bit deterministic via per-game seeds and cloned workers).
+- **Release verification checks (single-thread latency & final-hand `Hu` audit):**
+  - **Single-thread interleaved performance (Phase D `641f43d` vs Phase E, identical 200-game warm-up + 1,000 paired 4-round games / 16,000 hands in ABBA order, 1 thread):**
+    - *Uninstrumented live 4-round games:* D `1,366 H/s` (`85.4 G/s`) vs E `1,302 H/s` (`81.4 G/s`, **`95.3%` / `-4.7%`**); cold 5,000-game 1t `1,243 H/s` (`77.7 G/s`). *(Eight-thread `8,006 H/s` cold / `~9,959 H/s` warm is parallel **runner throughput**, not per-instance latency.)*
+    - *Instrumented live breakdown (same 16,000 hands):* `+0.97%` more non-trivial decisions/hand (`25.49` vs `25.25/hand`; `act 19.91` vs `19.70`, `react 5.58` vs `5.55`), **`+1.19%` per non-trivial `rank()` call** (`18.64` vs `18.42 µs`), **`+2.17%` `EvEngine.rank` time/hand** (`475.1` vs `465.0 µs/hand`), overall loop `1,364` vs `1,374 H/s` (`99.3%`). *(Per-seat caching eliminated an initial `+8.35%` per-call regression from shared-instance cache thrashing and repeated `exp()` calls in `analyzeOpponents`.)*
+    - *Fixed-state `rank()` latency (50,000 identical non-trivial match states, 6 interleaved 1t passes):* D `19.34 µs/rank`, `E(matchAware=false)` `19.36 µs/rank` (**`100.1%`**, zero overhead when disabled/standalone), `E(matchAware=true)` `20.49 µs/rank` (`+5.95%`, mainly wider Phase 2b exploration when trailing/Orasu).
+  - **Final-hand `Hu` exception, standalone gate & `matchAware=false` diff:**
+    - *Explicit gate:* `matchHandsRemaining == 0` (unavailable/standalone/unlimited) and `r = matchHandsRemaining - 1 == 0` (final-hand utility on `matchHandsRemaining == 1`) are distinct quantities with explicit guards (`state.matchHandsRemaining != 1` in `shouldDeclineLosingOrasuHu`; `handsRem <= 0` returns early with `matchActive = false` in `prepareMatchContext`).
+    - *Truth-table verification (24/24 passed):* standalone (`rem=0`, even with `-500` deficit) and non-final (`rem=2`) always take `Hu`; on `rem=1`, sole-first and tied-first (2-way/4-way, both `<=25` and `>25` discarder liability) always take `Hu`; only guaranteed loss (`myAfter < maxOppAfter`) with legal continuation (`liveWall > 0` react, `liveWall >= 4` self-draw) declines `Hu`, while `liveWall == 0` react and `liveWall <= 3` self-draw take `Hu`.
+    - *Live 1,000-game (16,000-hand) Hu audit:* `7,160` legal `Hu` opportunities (`264` on final hand), `40` declined, **`0` violations**.
+    - *Fixed-state decision diff vs Phase D `641f43d`:* **`0` diffs** across `50,000` match states (`matchAware=false`) and **`0` diffs** across `10,000` standalone (`rem=0`) states (both `matchAware=false` and `matchAware=true`).
+- **Ablation & rejected Phase E trials (20,000 paired games each):**
+  - **Window comparison (`τ₁ = 115`):** `w=4` (`+145.6`) < `w=8` (`+146.9`) < `w=16` (`+147.4`) — full-match awareness outperforms North-only because single Zung Jung big hands create large leads/deficits early.
+  - **Defense reference `α = 0.5` (`uRef = 0.5*uCurr + 0.5*uNoWin`):** Under-priced closed defense at tied scores (`+141.2` over 6k vs `+144.0` for `α = 1.0`).
+  - **Too-small `τ₁ = 60`:** Over-reacted to modest score gaps (`+144.0` vs `+149.2` at `τ₁ = 90`).
+  - **Non-zero defense floor (`matchDefFloor = 0.20`):** Lost `-1.2 Elo` (`+148.0`) and slowed runner throughput (`9,763` vs `9,919 H/s`).
 
 ### Phase D findings (Complete Zung Jung Patterns, Exact 2-Step `remaining[y]` Fix & Zero-Loss `ScoringDetail` Speedup)
 - **Merged wins (verified positive across all 3 seeds — 12,000 paired 4-round games total, 192,000 hands: `8,295 / 3,650 / 55`, `69.35%`, `+141.9 ± 6.7 Elo` (+7.3 Elo), `+174.54 pts/game` (+8.87 pts/game)):**

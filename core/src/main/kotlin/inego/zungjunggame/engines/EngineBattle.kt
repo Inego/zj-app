@@ -154,6 +154,8 @@ object EngineBattle {
                 eastSeat = hand % NUM_PLAYERS,
                 // New players only ever play with patternless hands allowed.
                 allowChickenHands = true,
+                matchScores = totals,
+                matchHandsRemaining = totalHands - hand,
             )
             for (seat in 0 until NUM_PLAYERS) {
                 totals[seat] += handResult.scoreDeltas[seat]

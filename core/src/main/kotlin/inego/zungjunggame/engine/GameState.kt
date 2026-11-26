@@ -95,6 +95,29 @@ class GameState {
      * and is not in a river. Rob is win-on-discard (9.3).
      */
     var kongRobWindow: Boolean = false
+    /**
+     * Cumulative match scores for each seat (0..3) entering the current hand.
+     * Public table information; meaningful only when [matchHandsRemaining] > 0.
+     */
+    val matchScores = IntArray(NUM_PLAYERS)
+    /**
+     * Hands remaining in the current finite match including this hand (`1` = final hand),
+     * or `0` for unlimited / standalone single-hand play.
+     */
+    var matchHandsRemaining: Int = 0
+
+    /** Set public match-level context (cumulative scores and hands left including this hand). */
+    fun setMatchContext(scores: IntArray, handsRemaining: Int) {
+        require(scores.size == NUM_PLAYERS) { "scores must have $NUM_PLAYERS entries" }
+        System.arraycopy(scores, 0, matchScores, 0, NUM_PLAYERS)
+        matchHandsRemaining = max(0, handsRemaining)
+    }
+
+    /** Clear match-level context back to standalone single-hand mode. */
+    fun clearMatchContext() {
+        matchScores.fill(0)
+        matchHandsRemaining = 0
+    }
 
     /** Seat wind tile type for [player] this hand (East/South/West/North tile index). */
     fun seatWindTile(player: Int): Int =
@@ -149,6 +172,8 @@ class GameState {
         System.arraycopy(source.declinedConcealedKong, 0, declinedConcealedKong, 0, NUM_TILE_TYPES)
         lastDrawWasKongSupplement = source.lastDrawWasKongSupplement
         kongRobWindow = source.kongRobWindow
+        System.arraycopy(source.matchScores, 0, matchScores, 0, NUM_PLAYERS)
+        matchHandsRemaining = source.matchHandsRemaining
     }
 
     fun clearDeclinedConcealedKongs() {

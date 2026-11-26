@@ -14,9 +14,11 @@ import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engine.Tiles
+import inego.zungjunggame.engine.ZjSettlement
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * Tunable parameters for [EvEngine], a next-generation Zung Jung expected-value policy.
@@ -44,6 +46,11 @@ data class EvEngineConfig(
     val dangerWeight: Double = 1.0,
     /** Extra EV bonus for declaring a kong that preserves or improves deficiency. */
     val kongBonus: Double = 4.0,
+    /**
+     * Enable finite-match 1st-place utility scaling when [GameState.matchHandsRemaining] > 0.
+     * Automatically inactive (zero overhead) in standalone/unlimited hands.
+     */
+    val matchAware: Boolean = true,
 ) {
     companion object {
         fun defaults(): EvEngineConfig = EvEngineConfig()
@@ -86,6 +93,40 @@ class EvEngine(
     private var anyOppThreat: Boolean = false
     private var maxOppScaledThreat: Double = 0.0
 
+    // Per-hand match-score awareness scratch and per-seat caches (zero allocations).
+    // Caching per seat (0..3) avoids thrashing when one EvEngine instance serves multiple
+    // seats (2 seats in EngineBattle, 3 bot seats in GameSession).
+    private var matchActive: Boolean = false
+    private var matchHandsRem: Int = 0
+    private var matchActor: Int = 0
+    private var matchActorWinBase: Int = 0
+    private var matchTrailingOrasu: Boolean = false
+    private val matchScoresBuf = IntArray(NUM_PLAYERS)
+    private var matchTau: Double = 0.0
+    private var matchEstTau: Double = 0.0
+    private var matchUCurr: Double = 0.0
+    private var matchUNoWin: Double = 0.0
+    private var matchUNoWinEst: Double = 0.0
+    private var matchScale: Double = 76.0
+    private var matchScaleEst: Double = 76.0
+    private val seatMatchPrepared = BooleanArray(NUM_PLAYERS)
+    private val seatMatchTrailingOrasu = BooleanArray(NUM_PLAYERS)
+    private val seatMatchUCurr = DoubleArray(NUM_PLAYERS)
+    private val seatMatchUNoWin = DoubleArray(NUM_PLAYERS)
+    private val seatMatchUNoWinEst = DoubleArray(NUM_PLAYERS)
+    private var matchWinStamp: Int = 0
+    private val matchWinGainCache = DoubleArray(NUM_PLAYERS * MATCH_WIN_CACHE_SIZE)
+    private val matchWinGainStamps = IntArray(NUM_PLAYERS * MATCH_WIN_CACHE_SIZE)
+    private val matchWinEstCache = DoubleArray(NUM_PLAYERS * MATCH_WIN_CACHE_SIZE)
+    private val matchWinEstStamps = IntArray(NUM_PLAYERS * MATCH_WIN_CACHE_SIZE)
+    private val matchDealInCache = DoubleArray(NUM_PLAYERS * NUM_PLAYERS * MATCH_WIN_CACHE_SIZE)
+    private val matchDealInStamps = IntArray(NUM_PLAYERS * NUM_PLAYERS * MATCH_WIN_CACHE_SIZE)
+    private var cachedMatchHandsRem: Int = -1
+    private var cachedMatchS0: Int = 0
+    private var cachedMatchS1: Int = 0
+    private var cachedMatchS2: Int = 0
+    private var cachedMatchS3: Int = 0
+
     override fun name(): String = "ev-v3"
 
     override fun clone(): PlayingEngine = EvEngine(config)
@@ -94,18 +135,30 @@ class EvEngine(
         check(!choices.isEmpty())
         if (choices.size == 1) return intArrayOf(0)
 
-        // Always take the highest-scoring legal Hu.
+        val actor = state.currentPlayer
+        val liveWall = state.liveWallSize
+
+        // Always take the highest-scoring legal Hu, except on the final hand of a finite match
+        // when declining a guaranteed-loss Hu still leaves draws to pursue a comeback win.
+        var hasHu = false
         for ((kind) in choices) {
             if (kind == ChoiceKind.Hu) {
-                return allBestHuIndices(choices)
+                hasHu = true
+                break
+            }
+        }
+        if (hasHu) {
+            val bestHu = allBestHuIndices(choices)
+            if (!shouldDeclineLosingOrasuHu(state, actor, liveWall, choices[bestHu[0]].huScore())) {
+                return bestHu
             }
         }
 
-        val actor = state.currentPlayer
+        prepareMatchContext(state, actor)
+
         val hand = state.players[actor]
         val remaining = state.unknownTileCountsByPlayer[actor]
         val seatWind = state.seatWindTile(actor)
-        val liveWall = state.liveWallSize
 
         if (state.decisionType == DecisionType.ReactToDiscard) {
             return rankReact(
@@ -189,7 +242,8 @@ class EvEngine(
             }
         }
 
-        val allowPlusOne = liveWall > 12 && minDef > 0
+        val canBreakTenpai = matchTrailingOrasu && minDef == 0 && liveWall > 4
+        val allowPlusOne = (liveWall > 12 && minDef > 0) || canBreakTenpai
 
         if (config.dangerWeight != 0.0) {
             analyzeOpponents(state, actor, liveWall)
@@ -264,7 +318,7 @@ class EvEngine(
                 val acc = DeficiencyFast.acceptanceCountAfterDiscard(discardCtx, tile, remaining, def)
                 val estScore = estimatePatternScore(trialHand, seatWind, remaining, def, openMelds, lockedBase)
                 val winProb = completionProbability(def, acc, liveWall)
-                winProb * (3.0 * estScore + config.denialBonus) + 0.015 * acc
+                winProb * winValueEst(estScore) + 0.015 * acc
             }
             ++trialHand.concealed[tile]
 
@@ -283,8 +337,8 @@ class EvEngine(
         }
 
         // Phase 2b: branch-and-bound on (minDef + 1) discards for early/mid-wall pattern building.
-        // Never break tenpai (`minDef == 0`) or waste acceptance sweeps on `def >= minDef + 2`.
-        if (allowPlusOne && minDef < 98) {
+        // Never break tenpai (`minDef == 0`) unless trailing on the final hand with a zero-utility tenpai.
+        if (allowPlusOne && minDef < 98 && (!canBreakTenpai || bestEv < 10.0)) {
             val plusOneDef = minDef + 1
             val maxProb = maxCompletionProbability(plusOneDef, liveWall)
             val maxAccTie = 0.015 * 48.0
@@ -299,7 +353,7 @@ class EvEngine(
 
                 --trialHand.concealed[tile]
                 val estScore = estimatePatternScore(trialHand, seatWind, remaining, plusOneDef, openMelds, lockedBase)
-                val winValue = 3.0 * estScore + config.denialBonus
+                val winValue = winValueEst(estScore)
                 val upperNoDanger = maxProb * winValue + maxAccTie
                 if (upperNoDanger <= bestEv + EV_EPS) {
                     ++trialHand.concealed[tile]
@@ -331,7 +385,8 @@ class EvEngine(
 
         // Phase 2b-fold: unified defensive bailout from any shanten (including tenpai and
         // late 1-shanten) whenever the best offensive discard is strictly negative EV (< 0.05).
-        if (anyOppThreat && config.dangerWeight != 0.0 && bestEv < 0.05) {
+        // Never fold when trailing on the final hand (folding guarantees 0% match win).
+        if (anyOppThreat && config.dangerWeight != 0.0 && bestEv < 0.05 && !matchTrailingOrasu) {
             for (i in 0 until choices.size) {
                 val choice = choices[i]
                 if (choice.kind != ChoiceKind.Discard) continue
@@ -623,7 +678,7 @@ class EvEngine(
                 val acc = DeficiencyFast.acceptanceCountAfterDiscard(ctx, tile, remaining, minDef)
                 val estScore = estimatePatternScore(trialHand, seatWind, remaining, minDef, openMelds, lockedBase)
                 val winProb = completionProbability(minDef, acc, liveWall)
-                winProb * (3.0 * estScore + config.denialBonus) + 0.015 * acc
+                winProb * winValueEst(estScore) + 0.015 * acc
             }
             ++trialHand.concealed[tile]
             if (withDanger && anyOppThreat && config.dangerWeight != 0.0) {
@@ -675,7 +730,7 @@ class EvEngine(
         val acc = DeficiencyFast.acceptanceCountFast(hand, remaining, def, openMelds)
         val estScore = estimatePatternScore(hand, seatWind, remaining, def, openMelds, lockedBase)
         val winProb = completionProbability(def, acc, liveWall)
-        val winValue = 3.0 * estScore + config.denialBonus
+        val winValue = winValueEst(estScore)
 
         // Small acceptance tie-breaker ensures monotonic preference for wider waits even
         // when probabilities are very small (high def / very late wall).
@@ -721,7 +776,7 @@ class EvEngine(
             --counts[y]
             if (score > 0) {
                 totalOuts += avail
-                weightedWinValue += avail * (3.0 * score + config.denialBonus)
+                weightedWinValue += avail * winValueExact(score)
             }
         }
 
@@ -818,7 +873,7 @@ class EvEngine(
         // preserving multi-draw pattern continuity and scale alignment with def >= 2.
         val ev2 = stepAdvance * postTenpaiScale * avgVal + 0.015 * totalAcc
         val estScore = estimatePatternScore(hand, seatWind, remaining, 1, openMelds, lockedBase)
-        val ev1 = completionProbability(1, totalAcc, liveWall) * (3.0 * estScore + config.denialBonus) +
+        val ev1 = completionProbability(1, totalAcc, liveWall) * winValueEst(estScore) +
             0.015 * totalAcc
         return 0.45 * ev2 + 0.55 * ev1
     }
@@ -1780,10 +1835,16 @@ class EvEngine(
             if (melds == 0) {
                 oppFlushSuit[opp] = -1
                 // Empirically calibrated closed-hand tenpai probability & avg discarder cost (~22.1).
-                val scaled = (0.01 + 0.44 * lateFactor * (0.45 + 0.55 * lateFactor)) * 22.0
+                val tenpaiProb = 0.01 + 0.44 * lateFactor * (0.45 + 0.55 * lateFactor)
+                val penalty = if (matchActive) {
+                    matchOppDealInPenalty(opp, 18)
+                } else {
+                    22.0
+                }
+                val scaled = tenpaiProb * penalty
                 oppScaledThreat[opp] = scaled
                 if (scaled > maxOppScaledThreat) maxOppScaledThreat = scaled
-                anyOppThreat = true
+                if (scaled > 0.0) anyOppThreat = true
                 continue
             }
 
@@ -1822,11 +1883,19 @@ class EvEngine(
             if (openPungs >= 2 && openChows == 0) {
                 dealInPenalty = max(dealInPenalty, max(35.0, lockedCost + 20.0))
             }
+            if (matchActive) {
+                val vOpp = when {
+                    flushSuit >= 0 -> max(locked + 30, 45)
+                    openPungs >= 2 && openChows == 0 -> max(locked + 25, 35)
+                    else -> max(locked + 10, 16)
+                }
+                dealInPenalty = matchOppDealInPenalty(opp, vOpp)
+            }
 
             val scaled = tenpaiProb * dealInPenalty
             oppScaledThreat[opp] = scaled
             if (scaled > maxOppScaledThreat) maxOppScaledThreat = scaled
-            anyOppThreat = true
+            if (scaled > 0.0) anyOppThreat = true
         }
     }
 
@@ -1932,8 +2001,344 @@ class EvEngine(
         return totalDanger
     }
 
+    // -------------------------------------------------------------------------
+    // 4-round match-score awareness (Phase E)
+    // -------------------------------------------------------------------------
+
+    private fun shouldDeclineLosingOrasuHu(
+        state: GameState,
+        actor: Int,
+        liveWall: Int,
+        huScore: Int,
+    ): Boolean {
+        if (!config.matchAware || state.matchHandsRemaining != 1) return false
+        val isReact = state.decisionType == DecisionType.ReactToDiscard
+        if (isReact) {
+            if (liveWall <= 0) return false
+        } else {
+            if (liveWall < 4) return false
+        }
+        val discarder = if (isReact) state.lastDiscarder else -1
+        val scores = state.matchScores
+        val myAfter = scores[actor] + ZjSettlement.computeDeltaForSeat(huScore, actor, discarder, actor)
+        var maxOppAfter = Int.MIN_VALUE
+        for (seat in 0 until NUM_PLAYERS) {
+            if (seat == actor) continue
+            val oppAfter = scores[seat] + ZjSettlement.computeDeltaForSeat(huScore, actor, discarder, seat)
+            if (oppAfter > maxOppAfter) maxOppAfter = oppAfter
+        }
+        return myAfter < maxOppAfter
+    }
+
+    private fun prepareMatchContext(state: GameState, actor: Int) {
+        val handsRem = state.matchHandsRemaining
+        if (!config.matchAware || handsRem <= 0) {
+            matchActive = false
+            matchTrailingOrasu = false
+            return
+        }
+        val scores = state.matchScores
+        val s0 = scores[0]
+        val s1 = scores[1]
+        val s2 = scores[2]
+        val s3 = scores[3]
+        if (handsRem != cachedMatchHandsRem ||
+            s0 != cachedMatchS0 || s1 != cachedMatchS1 || s2 != cachedMatchS2 || s3 != cachedMatchS3
+        ) {
+            cachedMatchHandsRem = handsRem
+            cachedMatchS0 = s0
+            cachedMatchS1 = s1
+            cachedMatchS2 = s2
+            cachedMatchS3 = s3
+
+            matchScoresBuf[0] = s0
+            matchScoresBuf[1] = s1
+            matchScoresBuf[2] = s2
+            matchScoresBuf[3] = s3
+            matchHandsRem = handsRem
+
+            val r = handsRem - 1
+            matchTau = if (r == 0) 0.0 else MATCH_TAU_1 * sqrt(r.toDouble())
+            matchEstTau = if (r == 0) MATCH_EST_TAU_0 else matchTau
+            matchScale = computeMatchScale(matchTau)
+            matchScaleEst = if (r == 0) computeMatchScale(matchEstTau) else matchScale
+
+            seatMatchPrepared.fill(false)
+            val nextStamp = ++matchWinStamp
+            if (nextStamp == 0) {
+                matchWinGainStamps.fill(0)
+                matchWinEstStamps.fill(0)
+                matchDealInStamps.fill(0)
+                matchWinStamp = 1
+            }
+        }
+
+        matchActor = actor
+        matchActorWinBase = actor * MATCH_WIN_CACHE_SIZE
+        if (!seatMatchPrepared[actor]) {
+            val myScore = matchScoresBuf[actor]
+            var bestOpp = Int.MIN_VALUE
+            for (seat in 0 until NUM_PLAYERS) {
+                if (seat != actor && matchScoresBuf[seat] > bestOpp) {
+                    bestOpp = matchScoresBuf[seat]
+                }
+            }
+            seatMatchTrailingOrasu[actor] = handsRem == 1 && myScore < bestOpp
+            seatMatchUCurr[actor] = matchUtility(
+                matchScoresBuf[0].toDouble(),
+                matchScoresBuf[1].toDouble(),
+                matchScoresBuf[2].toDouble(),
+                matchScoresBuf[3].toDouble(),
+                actor,
+                matchTau,
+            )
+            val uNoWin = expectedUtilityRandomOppWin(actor, matchTau)
+            seatMatchUNoWin[actor] = uNoWin
+            seatMatchUNoWinEst[actor] = if (handsRem == 1) {
+                expectedUtilityRandomOppWin(actor, matchEstTau)
+            } else {
+                uNoWin
+            }
+            seatMatchPrepared[actor] = true
+        }
+        matchTrailingOrasu = seatMatchTrailingOrasu[actor]
+        matchUCurr = seatMatchUCurr[actor]
+        matchUNoWin = seatMatchUNoWin[actor]
+        matchUNoWinEst = seatMatchUNoWinEst[actor]
+        matchActive = true
+    }
+
+    private fun winValueExact(score: Int): Double {
+        val linear = 3.0 * score + config.denialBonus
+        if (!matchActive) return linear
+        val stamp = matchWinStamp
+        if (score in 0 until MATCH_WIN_CACHE_SIZE) {
+            val idx = matchActorWinBase + score
+            if (matchWinGainStamps[idx] == stamp) {
+                return matchWinGainCache[idx]
+            }
+            val uWin = expectedUtilityActorWin(score.toDouble(), matchTau)
+            val value = matchScale * max(0.0, uWin - matchUNoWin) + MATCH_TIE_BREAKER * linear
+            matchWinGainStamps[idx] = stamp
+            matchWinGainCache[idx] = value
+            return value
+        }
+        val uWin = expectedUtilityActorWin(score.toDouble(), matchTau)
+        return matchScale * max(0.0, uWin - matchUNoWin) + MATCH_TIE_BREAKER * linear
+    }
+
+    private fun winValueEstCachedInt(score: Int): Double {
+        if (matchHandsRem > 1) return winValueExact(score)
+        val stamp = matchWinStamp
+        if (score in 0 until MATCH_WIN_CACHE_SIZE) {
+            val idx = matchActorWinBase + score
+            if (matchWinEstStamps[idx] == stamp) {
+                return matchWinEstCache[idx]
+            }
+            val linear = 3.0 * score + config.denialBonus
+            val uWin = expectedUtilityActorWin(score.toDouble(), matchEstTau)
+            val value = matchScaleEst * max(0.0, uWin - matchUNoWinEst) + MATCH_TIE_BREAKER * linear
+            matchWinEstStamps[idx] = stamp
+            matchWinEstCache[idx] = value
+            return value
+        }
+        val linear = 3.0 * score + config.denialBonus
+        val uWin = expectedUtilityActorWin(score.toDouble(), matchEstTau)
+        return matchScaleEst * max(0.0, uWin - matchUNoWinEst) + MATCH_TIE_BREAKER * linear
+    }
+
+    private fun winValueEst(estScore: Double): Double {
+        val linear = 3.0 * estScore + config.denialBonus
+        if (!matchActive) return linear
+        val s = estScore.coerceIn(1.0, 200.0)
+        val lo = s.toInt()
+        if (lo + 1 < MATCH_WIN_CACHE_SIZE) {
+            val frac = s - lo
+            val vLo = winValueEstCachedInt(lo)
+            if (frac <= 1e-6) return vLo
+            return vLo + frac * (winValueEstCachedInt(lo + 1) - vLo)
+        }
+        val uWin = expectedUtilityActorWin(s, matchEstTau)
+        return matchScaleEst * max(0.0, uWin - matchUNoWinEst) + MATCH_TIE_BREAKER * linear
+    }
+
+    private fun matchOppDealInPenalty(opp: Int, vOpp: Int): Double {
+        val stamp = matchWinStamp
+        if (vOpp in 0 until MATCH_WIN_CACHE_SIZE) {
+            val idx = ((matchActor shl 2) + opp) * MATCH_WIN_CACHE_SIZE + vOpp
+            if (matchDealInStamps[idx] == stamp) {
+                return matchDealInCache[idx]
+            }
+            val vLo = max(5, vOpp / 2).toDouble()
+            val vMid = vOpp.toDouble()
+            val vHi = max(vOpp + 15, (vOpp * 9) / 5).toDouble()
+            val uDealIn = 0.30 * utilityAfterOppWin(opp, vLo, actorDiscarded = true, tau = matchTau) +
+                0.45 * utilityAfterOppWin(opp, vMid, actorDiscarded = true, tau = matchTau) +
+                0.25 * utilityAfterOppWin(opp, vHi, actorDiscarded = true, tau = matchTau)
+            val penalty = matchScale * max(0.0, matchUCurr - uDealIn)
+            matchDealInStamps[idx] = stamp
+            matchDealInCache[idx] = penalty
+            return penalty
+        }
+        val vLo = max(5, vOpp / 2).toDouble()
+        val vMid = vOpp.toDouble()
+        val vHi = max(vOpp + 15, (vOpp * 9) / 5).toDouble()
+        val uDealIn = 0.30 * utilityAfterOppWin(opp, vLo, actorDiscarded = true, tau = matchTau) +
+            0.45 * utilityAfterOppWin(opp, vMid, actorDiscarded = true, tau = matchTau) +
+            0.25 * utilityAfterOppWin(opp, vHi, actorDiscarded = true, tau = matchTau)
+        return matchScale * max(0.0, matchUCurr - uDealIn)
+    }
+
+    private fun expectedUtilityActorWin(score: Double, tau: Double): Double {
+        if (score <= 25.0) {
+            return utilityAfterActorWin(score, -1, tau)
+        }
+        var sum = utilityAfterActorWin(score, -1, tau)
+        val actor = matchActor
+        for (opp in 0 until NUM_PLAYERS) {
+            if (opp != actor) {
+                sum += utilityAfterActorWin(score, opp, tau)
+            }
+        }
+        return 0.25 * sum
+    }
+
+    private fun utilityAfterActorWin(score: Double, discarder: Int, tau: Double): Double {
+        val actor = matchActor
+        val winOnDiscardBig = discarder >= 0 && score > 25.0
+        val discLoss = if (winOnDiscardBig) 3.0 * score - 50.0 else score
+        val otherLoss = if (winOnDiscardBig) 25.0 else score
+        val s0 = matchScoresBuf[0] + if (actor == 0) 3.0 * score else if (discarder == 0) -discLoss else -otherLoss
+        val s1 = matchScoresBuf[1] + if (actor == 1) 3.0 * score else if (discarder == 1) -discLoss else -otherLoss
+        val s2 = matchScoresBuf[2] + if (actor == 2) 3.0 * score else if (discarder == 2) -discLoss else -otherLoss
+        val s3 = matchScoresBuf[3] + if (actor == 3) 3.0 * score else if (discarder == 3) -discLoss else -otherLoss
+        return matchUtility(s0, s1, s2, s3, actor, tau)
+    }
+
+    private fun expectedUtilityRandomOppWin(actor: Int, tau: Double): Double {
+        var total = 0.0
+        for (opp in 0 until NUM_PLAYERS) {
+            if (opp == actor) continue
+            val uOpp = 0.40 * utilityAfterOppWin(opp, 8.0, actorDiscarded = false, tau = tau) +
+                0.40 * utilityAfterOppWin(opp, 20.0, actorDiscarded = false, tau = tau) +
+                0.20 * utilityAfterOppWin(opp, 50.0, actorDiscarded = false, tau = tau)
+            total += uOpp
+        }
+        return total / 3.0
+    }
+
+    private fun utilityAfterOppWin(
+        opp: Int,
+        score: Double,
+        actorDiscarded: Boolean,
+        tau: Double,
+    ): Double {
+        val actor = matchActor
+        if (score <= 25.0) {
+            val s0 = matchScoresBuf[0] + if (opp == 0) 3.0 * score else -score
+            val s1 = matchScoresBuf[1] + if (opp == 1) 3.0 * score else -score
+            val s2 = matchScoresBuf[2] + if (opp == 2) 3.0 * score else -score
+            val s3 = matchScoresBuf[3] + if (opp == 3) 3.0 * score else -score
+            return matchUtility(s0, s1, s2, s3, actor, tau)
+        }
+        val discLoss = 3.0 * score - 50.0
+        if (actorDiscarded) {
+            val s0 = matchScoresBuf[0] + if (opp == 0) 3.0 * score else if (actor == 0) -discLoss else -25.0
+            val s1 = matchScoresBuf[1] + if (opp == 1) 3.0 * score else if (actor == 1) -discLoss else -25.0
+            val s2 = matchScoresBuf[2] + if (opp == 2) 3.0 * score else if (actor == 2) -discLoss else -25.0
+            val s3 = matchScoresBuf[3] + if (opp == 3) 3.0 * score else if (actor == 3) -discLoss else -25.0
+            return matchUtility(s0, s1, s2, s3, actor, tau)
+        }
+        // Opp wins NOT off actor with score > 25: 1/3 self-draw, 2/3 off one of the other two seats.
+        val sSelf0 = matchScoresBuf[0] + if (opp == 0) 3.0 * score else -score
+        val sSelf1 = matchScoresBuf[1] + if (opp == 1) 3.0 * score else -score
+        val sSelf2 = matchScoresBuf[2] + if (opp == 2) 3.0 * score else -score
+        val sSelf3 = matchScoresBuf[3] + if (opp == 3) 3.0 * score else -score
+        var sum = matchUtility(sSelf0, sSelf1, sSelf2, sSelf3, actor, tau)
+        for (other in 0 until NUM_PLAYERS) {
+            if (other == opp || other == actor) continue
+            val s0 = matchScoresBuf[0] + if (opp == 0) 3.0 * score else if (other == 0) -discLoss else -25.0
+            val s1 = matchScoresBuf[1] + if (opp == 1) 3.0 * score else if (other == 1) -discLoss else -25.0
+            val s2 = matchScoresBuf[2] + if (opp == 2) 3.0 * score else if (other == 2) -discLoss else -25.0
+            val s3 = matchScoresBuf[3] + if (opp == 3) 3.0 * score else if (other == 3) -discLoss else -25.0
+            sum += matchUtility(s0, s1, s2, s3, actor, tau)
+        }
+        return sum / 3.0
+    }
+
+    private fun computeMatchScale(tau: Double): Double {
+        if (tau <= 0.0) return 76.0
+        val uWin20 = 1.0 / (1.0 + 3.0 * exp(-80.0 / tau))
+        val uOpp20 = 1.0 / (1.0 + exp(80.0 / tau) + 2.0)
+        val diff = uWin20 - uOpp20
+        return if (diff > 1e-4) 76.0 / diff else 76.0
+    }
+
+    private fun matchUtility(
+        s0: Double,
+        s1: Double,
+        s2: Double,
+        s3: Double,
+        actor: Int,
+        tau: Double,
+    ): Double {
+        val my = when (actor) {
+            0 -> s0
+            1 -> s1
+            2 -> s2
+            else -> s3
+        }
+        if (tau <= 0.0) {
+            var tied = 1
+            if (actor != 0) {
+                if (s0 > my) return 0.0
+                if (s0 == my) tied++
+            }
+            if (actor != 1) {
+                if (s1 > my) return 0.0
+                if (s1 == my) tied++
+            }
+            if (actor != 2) {
+                if (s2 > my) return 0.0
+                if (s2 == my) tied++
+            }
+            if (actor != 3) {
+                if (s3 > my) return 0.0
+                if (s3 == my) tied++
+            }
+            return 1.0 / tied
+        }
+        val invTau = 1.0 / tau
+        var denom = 1.0
+        if (actor != 0) {
+            val d = (s0 - my) * invTau
+            if (d > 30.0) return 0.0
+            if (d > -30.0) denom += exp(d)
+        }
+        if (actor != 1) {
+            val d = (s1 - my) * invTau
+            if (d > 30.0) return 0.0
+            if (d > -30.0) denom += exp(d)
+        }
+        if (actor != 2) {
+            val d = (s2 - my) * invTau
+            if (d > 30.0) return 0.0
+            if (d > -30.0) denom += exp(d)
+        }
+        if (actor != 3) {
+            val d = (s3 - my) * invTau
+            if (d > 30.0) return 0.0
+            if (d > -30.0) denom += exp(d)
+        }
+        return 1.0 / denom
+    }
+
     companion object {
         private const val EV_EPS = 1e-6
+        private const val MATCH_WIN_CACHE_SIZE = 128
+        private const val MATCH_TAU_1 = 90.0
+        private const val MATCH_EST_TAU_0 = 65.0
+        private const val MATCH_TIE_BREAKER = 0.03
 
         /** SplitMix64 Zobrist keys for O(1) incremental concealed-hand hashing in 2-step 1-shanten. */
         private val CONCEALED_ZOBRIST: LongArray = LongArray(NUM_TILE_TYPES * 5).also { arr ->

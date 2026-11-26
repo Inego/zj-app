@@ -162,8 +162,20 @@ class GameSession(
         // Next hand: dealer / East advances to the next seat.
         nextEastSeat = (nextEastSeat + 1) % NUM_PLAYERS
         currentHandRecorded = false
+        syncMatchContext()
         persist()
         return DealResult.Dealt(restored = false)
+    }
+
+    private fun syncMatchContext() {
+        val st = _state ?: return
+        val maxHands = gameConfig.rules.maxHands
+        if (maxHands == null) {
+            st.clearMatchContext()
+            return
+        }
+        val remaining = (maxHands - scores.handCount).coerceAtLeast(1)
+        st.setMatchContext(scores.runningTotals(), remaining)
     }
 
     /**
@@ -201,6 +213,7 @@ class GameSession(
         currentHandRecorded = snapshot.currentHandRecorded
         dealSeed = snapshot.dealSeed
         choiceRng = Random(dealSeed xor CHOICE_RNG_MIX)
+        syncMatchContext()
         // Caller should prepare the table for a restored hand (no deal flight).
     }
 
