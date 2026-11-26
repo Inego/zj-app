@@ -4,7 +4,10 @@ import inego.zungjunggame.engine.GameConfig
 import inego.zungjunggame.engine.GameplayLoop
 import inego.zungjunggame.engine.NUM_PLAYERS
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.log10
+import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.system.exitProcess
@@ -72,8 +75,8 @@ data class BattleTally(
  *
  * Parallelism design: each game's RNG streams are derived deterministically from
  * `(seed, gameIndex)`, and each worker owns cloned [PlayingEngine] instances
- * (`PlayingEngine.clone()`). Currently single-threaded; parallelising is a
- * drop-in partition of `0 until games` across workers reducing [BattleTally].
+ * (`PlayingEngine.clone()`), reducing thread-local [BattleTally] chunks so
+ * `--threads=N` produces bit-for-bit identical results to `--threads=1`.
  */
 object EngineBattle {
 
@@ -204,26 +207,83 @@ object EngineBattle {
         games: Int,
         rounds: Int,
         seed: Long = System.nanoTime(),
+        threads: Int = 1,
         onProgress: ((completedGames: Int, tally: BattleTally) -> Unit)? = null,
     ): BattleTally {
         require(games > 0) { "games must be positive, got $games" }
         require(rounds > 0) { "rounds must be positive, got $rounds" }
+        require(threads > 0) { "threads must be positive, got $threads" }
 
-        val workerA = templateA.clone()
-        val workerB = templateB.clone()
-        var tally = BattleTally()
-        for (gameIndex in 0 until games) {
-            val gameSeed = mixSeed(seed, gameIndex.toLong())
-            val outcome = playMatchGame(
-                gameSeed = gameSeed,
-                engineA = workerA,
-                engineB = workerB,
-                rounds = rounds,
-            )
-            tally = tally.record(outcome)
-            onProgress?.invoke(gameIndex + 1, tally)
+        val workerCount = min(threads, games)
+        if (workerCount == 1) {
+            val workerA = templateA.clone()
+            val workerB = templateB.clone()
+            var tally = BattleTally()
+            for (gameIndex in 0 until games) {
+                val gameSeed = mixSeed(seed, gameIndex.toLong())
+                val outcome = playMatchGame(
+                    gameSeed = gameSeed,
+                    engineA = workerA,
+                    engineB = workerB,
+                    rounds = rounds,
+                )
+                tally = tally.record(outcome)
+                onProgress?.invoke(gameIndex + 1, tally)
+            }
+            return tally
         }
-        return tally
+
+        val nextGame = AtomicInteger(0)
+        val chunkSize = min(16, (games + workerCount - 1) / workerCount).coerceAtLeast(1)
+        val workerTallies = arrayOfNulls<BattleTally>(workerCount)
+        val firstError = AtomicReference<Throwable?>(null)
+        val progressLock = Any()
+        var sharedTally = BattleTally()
+
+        val workers = Array(workerCount) { w ->
+            val workerA = templateA.clone()
+            val workerB = templateB.clone()
+            Thread({
+                try {
+                    var local = BattleTally()
+                    while (firstError.get() == null) {
+                        val start = nextGame.getAndAdd(chunkSize)
+                        if (start >= games) break
+                        val end = min(start + chunkSize, games)
+                        var chunk = BattleTally()
+                        for (gameIndex in start until end) {
+                            val gameSeed = mixSeed(seed, gameIndex.toLong())
+                            val outcome = playMatchGame(
+                                gameSeed = gameSeed,
+                                engineA = workerA,
+                                engineB = workerB,
+                                rounds = rounds,
+                            )
+                            chunk = chunk.record(outcome)
+                        }
+                        local += chunk
+                        if (onProgress != null) {
+                            synchronized(progressLock) {
+                                sharedTally += chunk
+                                onProgress.invoke(sharedTally.games, sharedTally)
+                            }
+                        }
+                    }
+                    workerTallies[w] = local
+                } catch (t: Throwable) {
+                    firstError.compareAndSet(null, t)
+                }
+            }, "engine-battle-$w").apply { start() }
+        }
+
+        for (w in workers) w.join()
+        firstError.get()?.let { throw it }
+
+        var total = BattleTally()
+        for (t in workerTallies) {
+            if (t != null) total += t
+        }
+        return total
     }
 
     @JvmStatic
@@ -254,7 +314,7 @@ object EngineBattle {
         )
         println(
             "Config: games=${parsed.games}, rounds=${parsed.rounds} ($handsPerGame hands/game), " +
-                "chicken=true, seed=${parsed.seed}",
+                "chicken=true, seed=${parsed.seed}, threads=${parsed.threads}",
         )
 
         val startNanos = System.nanoTime()
@@ -265,6 +325,7 @@ object EngineBattle {
             games = parsed.games,
             rounds = parsed.rounds,
             seed = parsed.seed,
+            threads = parsed.threads,
         ) { completed, running ->
             val now = System.nanoTime()
             // Throttle by wall time, so one game per line never floods a 1000-game
@@ -439,17 +500,24 @@ object EngineBattle {
         val games: Int,
         val rounds: Int,
         val seed: Long,
+        val threads: Int,
     )
 
     private fun parseArgs(args: Array<String>): CliArgs? {
         val positional = ArrayList<String>(4)
         var seed: Long? = null
+        var threads = 1
 
         for (arg in args) {
             when {
                 arg.startsWith("--seed=") -> {
                     val raw = arg.removePrefix("--seed=")
                     seed = raw.toLongOrNull() ?: fail("Invalid --seed value: '$raw'")
+                }
+                arg.startsWith("--threads=") -> {
+                    val raw = arg.removePrefix("--threads=")
+                    threads = raw.toIntOrNull()?.takeIf { it > 0 }
+                        ?: fail("Invalid --threads value: '$raw'")
                 }
                 arg.startsWith("-") -> fail("Unknown option: '$arg'")
                 else -> positional += arg
@@ -474,6 +542,7 @@ object EngineBattle {
             games = games,
             rounds = rounds,
             seed = seed ?: System.nanoTime(),
+            threads = threads,
         )
     }
 
@@ -490,7 +559,7 @@ object EngineBattle {
         System.err.println(
             """
             Usage:
-              ./gradlew :core:engineBattle --args="<engineA> <engineB> <games> [rounds=4] [--seed=N]"
+              ./gradlew :core:engineBattle --args="<engineA> <engineB> <games> [rounds=4] [--seed=N] [--threads=N]"
 
             Battles always allow patternless (chicken) hands, matching novice play.
             Available engines: $enginesList
