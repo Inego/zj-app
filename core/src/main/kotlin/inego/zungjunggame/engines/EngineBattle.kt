@@ -4,6 +4,8 @@ import inego.zungjunggame.engine.GameConfig
 import inego.zungjunggame.engine.GameplayLoop
 import inego.zungjunggame.engine.NUM_PLAYERS
 import java.util.Locale
+import kotlin.math.log10
+import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.system.exitProcess
 
@@ -97,6 +99,11 @@ object EngineBattle {
             id = "pair-hunter",
             aliases = setOf("novice"),
             factory = { PairHunterEngine() },
+        ),
+        EngineSpec(
+            id = "ev-v3",
+            aliases = setOf("ev", "v3", "proto"),
+            factory = { EvEngine() },
         ),
     )
 
@@ -303,6 +310,20 @@ object EngineBattle {
                 pctTie,
             ),
         )
+        println(formatEloLine(specA.id, specB.id, tally))
+        val avgScoreA = tally.totalScoreA.toDouble() / tally.games
+        val avgScoreB = tally.totalScoreB.toDouble() / tally.games
+        val totalHands = tally.games * handsPerGame
+        println(
+            String.format(
+                Locale.US,
+                "Avg score/game (2 seats): A=%+.2f  B=%+.2f  (diff=%+.2f/game, %+.2f/seat-hand)",
+                avgScoreA,
+                avgScoreB,
+                avgScoreA - avgScoreB,
+                (tally.totalScoreA - tally.totalScoreB).toDouble() / (2.0 * totalHands),
+            ),
+        )
         println(
             String.format(
                 Locale.US,
@@ -343,6 +364,65 @@ object EngineBattle {
         )
     }
 
+    /**
+     * Format logistic Elo estimate (`400 * log10(p / (1 - p))`) and 95% confidence
+     * interval using trinomial score variance (same model as cutechess / fastchess).
+     */
+    private fun formatEloLine(idA: String, idB: String, tally: BattleTally): String {
+        val n = tally.games.toDouble()
+        val pW = tally.winsA / n
+        val pD = tally.ties / n
+        val pL = tally.winsB / n
+        val score = pW + 0.5 * pD
+        val scorePct = 100.0 * score
+
+        if (score <= 0.0) {
+            return String.format(Locale.US, "Elo (%s vs %s): -inf (score=0.00%%)", idA, idB)
+        }
+        if (score >= 1.0) {
+            return String.format(Locale.US, "Elo (%s vs %s): +inf (score=100.00%%)", idA, idB)
+        }
+
+        val elo = 400.0 * log10(score / (1.0 - score))
+        val variance = pW * (1.0 - score) * (1.0 - score) +
+            pD * (0.5 - score) * (0.5 - score) +
+            pL * score * score
+        val se = sqrt(variance / n)
+        val z95 = 1.959963984540054
+        val pLo = score - z95 * se
+        val pHi = score + z95 * se
+
+        return if (pLo > 0.0 && pHi < 1.0) {
+            val eloLo = 400.0 * log10(pLo / (1.0 - pLo))
+            val eloHi = 400.0 * log10(pHi / (1.0 - pHi))
+            val err = (eloHi - eloLo) / 2.0
+            String.format(
+                Locale.US,
+                "Elo (%s vs %s): %+.1f +/- %.1f (95%% CI: [%+.1f, %+.1f], score=%.2f%%)",
+                idA,
+                idB,
+                elo,
+                err,
+                eloLo,
+                eloHi,
+                scorePct,
+            )
+        } else {
+            val loStr = if (pLo > 0.0) String.format(Locale.US, "%+.1f", 400.0 * log10(pLo / (1.0 - pLo))) else "-inf"
+            val hiStr = if (pHi < 1.0) String.format(Locale.US, "%+.1f", 400.0 * log10(pHi / (1.0 - pHi))) else "+inf"
+            String.format(
+                Locale.US,
+                "Elo (%s vs %s): %+.1f (95%% CI: [%s, %s], score=%.2f%%)",
+                idA,
+                idB,
+                elo,
+                loStr,
+                hiStr,
+                scorePct,
+            )
+        }
+    }
+
     private fun formatEta(seconds: Double): String {
         if (!seconds.isFinite() || seconds < 0.0) return "?"
         val whole = seconds.toLong()
@@ -376,13 +456,17 @@ object EngineBattle {
             }
         }
 
-        if (positional.size != 4) return null
+        if (positional.size !in 3..4) return null
         val games = positional[2].toIntOrNull()
             ?.takeIf { it > 0 }
             ?: fail("games must be a positive integer, got '${positional[2]}'")
-        val rounds = positional[3].toIntOrNull()
-            ?.takeIf { it > 0 }
-            ?: fail("rounds must be a positive integer, got '${positional[3]}'")
+        val rounds = if (positional.size == 4) {
+            positional[3].toIntOrNull()
+                ?.takeIf { it > 0 }
+                ?: fail("rounds must be a positive integer, got '${positional[3]}'")
+        } else {
+            DEFAULT_ROUNDS
+        }
 
         return CliArgs(
             engineA = positional[0],
@@ -406,7 +490,7 @@ object EngineBattle {
         System.err.println(
             """
             Usage:
-              ./gradlew :core:engineBattle --args="<engineA> <engineB> <games> <rounds> [--seed=N]"
+              ./gradlew :core:engineBattle --args="<engineA> <engineB> <games> [rounds=4] [--seed=N]"
 
             Battles always allow patternless (chicken) hands, matching novice play.
             Available engines: $enginesList
@@ -427,6 +511,9 @@ object EngineBattle {
     private const val SEAT_MIX: Long = 0x517CC1B727220A95L
     private const val HAND_MIX: Long = 0x2545F4914F6CDD1DL
     private const val DEAL_MIX: Long = -7046029254386353131L
+
+    /** Default match length: 4-round (16-hand) game. */
+    private const val DEFAULT_ROUNDS: Int = 4
 
     /** Wall-clock throttle between progress lines (the summary is always printed). */
     private const val PROGRESS_INTERVAL_NANOS: Long = 1_000_000_000L
