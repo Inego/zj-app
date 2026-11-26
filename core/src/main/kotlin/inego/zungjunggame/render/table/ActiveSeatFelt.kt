@@ -17,9 +17,9 @@ import inego.zungjunggame.render.seats.SeatSide
  *
  * [band] takes the seat's **measured tile bounds** — the world-space min/max over
  * that seat's hand, parked draw slot and melds, which
- * [inego.zungjunggame.render.table.PlayTableView.collectSeatSlots] already computes
+ * [inego.zungjunggame.render.table.TableSeatPlacer.place] already computes
  * for the tiles it is about to draw. Nothing here re-derives a rim, a half-span or a
- * reserved strip from `PlayTableView.TableLayout`, because those are the *inputs* to
+ * reserved strip from [TableLayout], because those are the *inputs* to
  * that measurement, and re-deriving them is how the panel and the tiles drifted apart
  * in the first place.
  *

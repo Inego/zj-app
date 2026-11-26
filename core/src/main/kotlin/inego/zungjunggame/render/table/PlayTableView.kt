@@ -15,7 +15,6 @@ import inego.zungjunggame.render.hint.HintUi
 import inego.zungjunggame.render.hint.McHintLabels
 import inego.zungjunggame.render.hint.OmniscientBreakdownPopup
 import inego.zungjunggame.render.hint.OmniscientHintLabels
-import inego.zungjunggame.render.seats.PlayerAreaLayout
 import inego.zungjunggame.render.seats.SeatLabelDrawer
 import inego.zungjunggame.render.seats.SeatSide
 import inego.zungjunggame.render.tiles.*
@@ -166,6 +165,7 @@ class PlayTableView(
         boardHighlight = BoardHighlight.None
         highlightPulseSec = 0f
         board.promptPulse = 0f
+        cachedFrameLayout = null
     }
 
     init {
@@ -259,26 +259,68 @@ class PlayTableView(
     private var motionReconciled: Boolean = false
 
     /**
-     * True when the human should interactively discard: own turn and act-on-hand
-     * (after draw, dealer open, or claim that requires a discard).
+     * Within-frame cache of the resolved [TableFrameLayout] so [motion],
+     * [refreshHits], [claimRowLayout], and [render] reuse one layout + seat
+     * placement pass whenever their inputs match. Cleared at the start of every
+     * frame in [advance] and on hand/highlight resets.
      */
-    fun isHumanDiscardTurn(view: TableViewState): Boolean = view.isHumanDiscardTurn
+    private class CachedFrameLayout(
+        val view: TableViewState,
+        val viewport: TableViewport,
+        val interact: TableInteract,
+        val revealedSeats: Set<Int>,
+        val boardHighlight: BoardHighlight,
+        val overlayLeaderActive: Boolean,
+        val frame: TableFrameLayout,
+    )
 
-    /**
-     * True when the human must pick a discard reaction (pass / hu / pung / kong /
-     * chow) and at least one non-pass option exists. Pass-only reactions stay auto.
-     */
-    fun isHumanClaimTurn(view: TableViewState): Boolean = view.isHumanClaimTurn
+    private var cachedFrameLayout: CachedFrameLayout? = null
 
-    /**
-     * True when ActOnHand choices include panel actions (Hu / concealed kong /
-     * promote kong / Keep) rather than only hand discards. Driven by the engine
-     * choice list (including sequential concealed-kong gates).
-     */
-    fun isHumanActOnHandPanel(view: TableViewState): Boolean = view.isHumanActOnHandPanel
+    private fun resolveFrameLayout(
+        view: TableViewState,
+        viewport: TableViewport,
+        live: Boolean,
+    ): TableFrameLayout {
+        val cached = cachedFrameLayout
+        if (cached != null &&
+            cached.view === view &&
+            cached.viewport == viewport &&
+            cached.interact == interact &&
+            cached.revealedSeats == revealedSeats &&
+            cached.boardHighlight == boardHighlight &&
+            cached.overlayLeaderActive == overlayLeaderActive
+        ) {
+            return cached.frame
+        }
+        val layout = TableLayout.compute(viewport, layoutConfig)
+        val seats = TableSeatPlacer.place(
+            view = view,
+            layout = layout,
+            live = live,
+            revealedSeats = revealedSeats,
+            boardHighlight = boardHighlight,
+            overlayLeaderActive = overlayLeaderActive,
+        )
+        val frame = TableFrameLayout(layout, seats)
+        cachedFrameLayout = CachedFrameLayout(
+            view = view,
+            viewport = viewport,
+            interact = interact,
+            revealedSeats = revealedSeats,
+            boardHighlight = boardHighlight,
+            overlayLeaderActive = overlayLeaderActive,
+            frame = frame,
+        )
+        return frame
+    }
 
-    /** AI must not advance while the human is choosing (discard or claim). */
-    fun isHumanInteractiveTurn(view: TableViewState): Boolean = view.isHumanInteractiveTurn
+    private fun resolveLayout(viewport: TableViewport): TableLayout {
+        val cached = cachedFrameLayout
+        if (cached != null && cached.viewport == viewport) {
+            return cached.frame.layout
+        }
+        return TableLayout.compute(viewport, layoutConfig)
+    }
 
     /**
      * True while any tile is still easing (deal stagger, draw, discard flight, etc.).
@@ -353,7 +395,9 @@ class PlayTableView(
         val showClaimPanel = view.isHumanClaimTurn && claimPanelLatched
         val panelChoices = if (showClaimPanel || view.isHumanActOnHandPanel) view.myChoices else null
 
-        val layout = TableLayout.compute(viewport, layoutConfig)
+        val frame = resolveFrameLayout(view, viewport, live)
+        val layout = frame.layout
+        val seats = frame.seats
         val screenW = layout.screenW
         val screenH = layout.screenH
         val panelTileH = layout.handH * 0.72f
@@ -366,14 +410,6 @@ class PlayTableView(
             emptyList()
         }
 
-        val seats = collectSeatSlots(
-            view = view,
-            layout = layout,
-            screenW = screenW,
-            screenH = screenH,
-            humanDiscarding = view.isHumanDiscardTurn && live,
-            winnerSeat = view.winnerSeat,
-        )
         val hint = if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn) {
             hintButton.hitBox(
                 rowRightX = seats.humanRowRightX,
@@ -473,7 +509,7 @@ class PlayTableView(
         viewport: TableViewport,
     ): ClaimActionPanel.RowLayout? {
         if (!viewport.isValid) return null
-        val layout = TableLayout.compute(viewport, layoutConfig)
+        val layout = resolveLayout(viewport)
         val panelTileH = layout.handH * 0.72f
         val anchorY = layout.humanRowTopY + layout.rowGap + panelTileH * 1.15f
         val claimed = if (view.isPendingDiscard) view.lastDiscarded else -1
@@ -603,6 +639,7 @@ class PlayTableView(
         pendingSnapLayout = false
         claimPanelLatched = false
         motionReconciled = false
+        cachedFrameLayout = null
         activeSeatSweep.snap()
         clearHover()
         clearRecommendation()
@@ -623,6 +660,7 @@ class PlayTableView(
         pendingSnapLayout = true
         claimPanelLatched = false
         motionReconciled = false
+        cachedFrameLayout = null
         activeSeatSweep.snap()
         clearHover()
         clearRecommendation()
@@ -633,7 +671,7 @@ class PlayTableView(
      * wall FX (dead fade + live collapse → marker). [humanSeat] controls which
      * seat is open/selectable.
      *
-    * Call after installing the matching table view into the live hand.
+     * Call after installing the matching table view into the live hand.
      */
     fun prepareWallBuildHandoff(
         snapshot: WallBuildHandoffSnapshot,
@@ -648,6 +686,7 @@ class PlayTableView(
         pendingSnapLayout = false
         claimPanelLatched = false
         motionReconciled = false
+        cachedFrameLayout = null
         activeSeatSweep.snap()
         clearHover()
         clearRecommendation()
@@ -686,6 +725,7 @@ class PlayTableView(
     /** Advance current→target motion, handoff FX, and the prompt outline pulse. */
     fun advance(deltaSec: Float) {
         motionReconciled = false
+        cachedFrameLayout = null
         board.advance(deltaSec)
         activeSeatSweep.advance(deltaSec)
         liveWallMarker.advance(deltaSec, board.moveDurationSec)
@@ -721,11 +761,11 @@ class PlayTableView(
 
     private fun reconcileInternal(
         view: TableViewState,
-        layout: TableLayout,
-        screenW: Float,
-        screenH: Float,
-        live: Boolean,
-    ): SeatSlots {
+        frame: TableFrameLayout,
+    ) {
+        val layout = frame.layout
+        val screenW = layout.screenW
+        val screenH = layout.screenH
         val wallCx = screenW * 0.5f
         val wallCy = layout.feltCenterY
         board.wallSpawnPose = TilePose(
@@ -751,18 +791,9 @@ class PlayTableView(
         }
         handoffFx.retargetToCenter(wallCx, wallCy)
 
-        val seats = collectSeatSlots(
-            view = view,
-            layout = layout,
-            screenW = screenW,
-            screenH = screenH,
-            humanDiscarding = view.isHumanDiscardTurn && live,
-            winnerSeat = view.winnerSeat,
-        )
-
         val dealStagger = pendingDealStagger
         pendingDealStagger = false
-        board.reconcile(seats.desired, dealStagger = dealStagger)
+        board.reconcile(frame.seats.desired, dealStagger = dealStagger)
         liveWallMarker.sync(view.liveWallSize, board.wallSpawnCount)
         applySnapIfNeeded(screenW, screenH)
 
@@ -771,8 +802,6 @@ class PlayTableView(
         } else if (!board.isBusy()) {
             claimPanelLatched = true
         }
-
-        return seats
     }
 
     /**
@@ -789,12 +818,13 @@ class PlayTableView(
         if (view == null || !viewport.isValid) {
             claimPanelLatched = false
             motionReconciled = false
+            cachedFrameLayout = null
             return
         }
 
-        val layout = TableLayout.compute(viewport, layoutConfig)
         val live = interact == TableInteract.Play
-        reconcileInternal(view, layout, layout.screenW, layout.screenH, live)
+        val frame = resolveFrameLayout(view, viewport, live)
+        reconcileInternal(view, frame)
         motionReconciled = true
     }
 
@@ -834,33 +864,24 @@ class PlayTableView(
         hintButton.clear()
         refreshRecommendation(view.myChoices.asList(), view.isHumanInteractiveTurn, inputs.hintsEnabled)
 
-        val layout = TableLayout.compute(viewport, layoutConfig)
+        val live = interact == TableInteract.Play
+        val frame = resolveFrameLayout(view, viewport, live)
+        val layout = frame.layout
+        val seats = frame.seats
         val screenW = layout.screenW
         val screenH = layout.screenH
-        val live = interact == TableInteract.Play
         val hoverX = if (live) pointerWorldX else Float.NaN
         val hoverY = if (live) pointerWorldY else Float.NaN
         val humanDiscarding = view.isHumanDiscardTurn
         val humanClaiming = view.isHumanClaimTurn
         val humanActPanel = view.isHumanActOnHandPanel
-        val winnerSeat = view.winnerSeat
         val wallCx = screenW * 0.5f
         val wallCy = layout.feltCenterY
 
         val wasMotionReconciled = motionReconciled
         motionReconciled = false
-
-        val seats = if (!wasMotionReconciled) {
-            reconcileInternal(view, layout, screenW, screenH, live)
-        } else {
-            collectSeatSlots(
-                view = view,
-                layout = layout,
-                screenW = screenW,
-                screenH = screenH,
-                humanDiscarding = humanDiscarding && live,
-                winnerSeat = winnerSeat,
-            )
+        if (!wasMotionReconciled) {
+            reconcileInternal(view, frame)
         }
 
         // Under the active seat's own area, before any tile: a brighter felt panel so
@@ -1370,258 +1391,6 @@ class PlayTableView(
                 }
             }
         }
-    }
-
-    // ── Seat slot collection ─────────────────────────────────────────────────
-
-    private data class SeatMeta(
-        val seat: Int,
-        val side: SeatSide,
-        /** World position of the seat's row centre along its edge. */
-        val alongCenter: Float,
-    )
-
-    private data class SeatSlots(
-        val metas: List<SeatMeta>,
-        val desired: ArrayList<DesiredSlot>,
-        /**
-         * Absolute seat → its measured `minX, minY, maxX, maxY` over hand, drawn
-         * slot and melds. Feeds [ActiveSeatFelt] so the panel wraps the tiles that
-         * were actually laid out instead of a re-derived approximation of them.
-         */
-        val seatBounds: Map<Int, FloatArray> = emptyMap(),
-        val pendingDiscardX: Float,
-        val pendingDiscardY: Float,
-        val humanRowRightX: Float,
-        val humanRowCenterY: Float,
-        /**
-         * Right edge of the human's rightmost tile or slot — the last meld tile
-         * when melds are open, else the parked draw slot (even while it is only
-         * reserved) or the last hand tile. NaN when the human row laid nothing
-         * out. The above-row seat label right-aligns to this, so claiming a meld
-         * (which widens the row) carries the label with the tiles.
-         */
-        val humanRightmostTileX: Float = Float.NaN,
-        val winnerHandAnchorX: Float = Float.NaN,
-        val winnerHandAnchorY: Float = Float.NaN,
-    )
-
-    private fun collectSeatSlots(
-        view: TableViewState,
-        layout: TableLayout,
-        screenW: Float,
-        screenH: Float,
-        humanDiscarding: Boolean,
-        winnerSeat: Int,
-    ): SeatSlots {
-        val seatMetas = ArrayList<SeatMeta>(NUM_PLAYERS)
-        val desired = ArrayList<DesiredSlot>(80)
-        // World bounds per absolute seat, over that seat's hand / drawn slot / melds
-        // only. Measured from the placements themselves, so whatever the tiles end
-        // up doing (fit scaling, melds, the parked draw) the box already matches.
-        // Indexed by absolute seat; absent entry = that seat laid out nothing.
-        val seatBounds = HashMap<Int, FloatArray>(NUM_PLAYERS)
-        var pendingDiscardX = Float.NaN
-        var pendingDiscardY = Float.NaN
-        var humanRowRightX = Float.NaN
-        var humanRowCenterY = Float.NaN
-        var winnerHandMinX = Float.POSITIVE_INFINITY
-        var winnerHandMaxX = Float.NEGATIVE_INFINITY
-        var winnerHandMinY = Float.POSITIVE_INFINITY
-        var winnerHandMaxY = Float.NEGATIVE_INFINITY
-        var winnerHandCount = 0
-
-        for (relative in 0 until NUM_PLAYERS) {
-            val seat = (view.mySeat + relative) % NUM_PLAYERS
-            val side = SeatSide.forRelativeSeat(relative)
-            val showFaces = relative == 0 || seat == winnerSeat || seat in revealedSeats
-            val seatView = view.seats[seat]
-            val river = seatView.river
-            val (screenAlong, screenOrtho) = when (side) {
-                SeatSide.Left, SeatSide.Right -> screenH to screenW
-                SeatSide.Bottom, SeatSide.Opposite -> screenW to screenH
-            }
-            // A longer-side row lives between the two hands that face it. Its
-            // budget is that band — the hands' inner edges — not the edge minus
-            // the *taller* of the two insets at both ends: the bottom inset
-            // must only hold back the bottom end, never shorten the row at the
-            // top as well.
-            val (nearEdge, farEdge) = when (side) {
-                SeatSide.Left, SeatSide.Right ->
-                    layout.humanRowTopY to
-                        (screenH - layout.edgeInsetOpposite - layout.handH * 0.5f)
-                SeatSide.Bottom, SeatSide.Opposite ->
-                    (layout.edgeInsetLeft + layout.handH * 0.5f) to
-                        (screenW - layout.edgeInsetRight - layout.handH * 0.5f)
-            }
-            val span = PlayerAreaLayout.availableAlongEdgeSpan(
-                screenAlong = screenAlong,
-                screenOrtho = screenOrtho,
-                nearEdge = nearEdge,
-                farEdge = farEdge,
-                pad = if (side == SeatSide.Bottom) layout.humanAlongEdgePad else layout.alongEdgePad,
-                // A vertical seat shares its edge with the tutorial coach's
-                // Back / Next band; the bottom hand does not, so only the
-                // left/right rows keep that chrome clear.
-                alongFloor = when (side) {
-                    SeatSide.Left, SeatSide.Right -> layout.bottomLabelReserve
-                    SeatSide.Bottom, SeatSide.Opposite -> 0f
-                },
-            )
-            seatMetas += SeatMeta(seat, side, span.center)
-            val edgeInset = layout.edgeInsetFor(side)
-            val placements = PlayerAreaLayout.layoutFittingAlongEdge(
-                seatView = seatView,
-                showHandFaces = showFaces,
-                // The human row may be taller than the felt rows (the reclaimed
-                // bottom gutter), so it brings its own metrics.
-                metrics = if (relative == 0) layout.humanMetrics else layout.metrics,
-                maxHalfSpan = span.half,
-                ownerSeat = seat,
-                handSelectable = relative == 0 && humanDiscarding,
-            )
-            val isWinDiscarder = view.handScore > 0 &&
-                view.winSource in 0 until NUM_PLAYERS &&
-                view.winnerSeat in 0 until NUM_PLAYERS &&
-                view.winSource != view.winnerSeat &&
-                seat == view.winSource
-            val pendingRiverIndex =
-                if ((view.isPendingDiscard || isWinDiscarder) &&
-                    (seat == view.lastDiscarder || isWinDiscarder) &&
-                    river.isNotEmpty()
-                ) {
-                    val byType = river.indexOfLast { it == view.lastDiscarded }
-                    if (byType >= 0) byType else river.lastIndex
-                } else {
-                    -1
-                }
-            val pendingDiscardGlow = pendingRiverIndex >= 0
-            val winOnDiscardGlow =
-                pendingDiscardGlow &&
-                    view.handScore > 0 &&
-                    view.lastDiscarded in 0 until NUM_TILE_TYPES
-            for (p in placements) {
-                val (wx, wy) = side.localToWorld(
-                    p.lx, p.ly, screenW, screenH, edgeInset, span.center,
-                )
-                val rot = side.rotationDeg + p.rotationOffsetDeg
-                val riverGlow =
-                    pendingDiscardGlow &&
-                        p.region == PlayerAreaLayout.Region.River &&
-                        p.regionIndex == pendingRiverIndex
-                if (p.region != PlayerAreaLayout.Region.River) {
-                    // World AABB of the rotated tile, so a sideways claim tile inside
-                    // a meld widens the seat's area by the amount it really occupies.
-                    // The empty draw reservation is included: it is the slot the area
-                    // is defined by, and it is not a tile to reconcile below.
-                    val rad = Math.toRadians((rot % 360f).toDouble())
-                    val cos = abs(cos(rad)).toFloat()
-                    val sin = abs(sin(rad)).toFloat()
-                    val halfX = (p.w * 0.5f) * cos + (p.h * 0.5f) * sin
-                    val halfY = (p.w * 0.5f) * sin + (p.h * 0.5f) * cos
-                    val box = seatBounds[seat]
-                    if (box == null) {
-                        seatBounds[seat] = floatArrayOf(
-                            wx - halfX,
-                            wy - halfY,
-                            wx + halfX,
-                            wy + halfY,
-                        )
-                    } else {
-                        box[0] = min(box[0], wx - halfX)
-                        box[1] = min(box[1], wy - halfY)
-                        box[2] = max(box[2], wx + halfX)
-                        box[3] = max(box[3], wy + halfY)
-                    }
-                }
-                if (p.emptyDrawReservation) continue
-                if (riverGlow) {
-                    pendingDiscardX = wx
-                    pendingDiscardY = wy
-                }
-                if (relative == 0 && p.region != PlayerAreaLayout.Region.River) {
-                    val right = wx + p.w * 0.5f
-                    humanRowRightX =
-                        if (humanRowRightX.isNaN()) right else max(humanRowRightX, right)
-                    humanRowCenterY = wy
-                }
-                if (seat == winnerSeat && p.region != PlayerAreaLayout.Region.River) {
-                    winnerHandMinX = min(winnerHandMinX, wx - p.w * 0.5f)
-                    winnerHandMaxX = max(winnerHandMaxX, wx + p.w * 0.5f)
-                    winnerHandMinY = min(winnerHandMinY, wy - p.h * 0.5f)
-                    winnerHandMaxY = max(winnerHandMaxY, wy + p.h * 0.5f)
-                    winnerHandCount++
-                }
-                val focusGlow = when {
-                    riverGlow && winOnDiscardGlow -> TileFocusGlow.WinDiscard
-                    seat == winnerSeat &&
-                        p.region != PlayerAreaLayout.Region.River -> TileFocusGlow.WinHand
-                    riverGlow -> TileFocusGlow.Soft
-                    p.isDrawnSlot -> TileFocusGlow.Soft
-                    else -> TileFocusGlow.None
-                }
-                val hit = boardHighlight.match(
-                    human = relative == 0,
-                    region = p.region,
-                    tileType = p.tileType,
-                    pendingDiscard = riverGlow,
-                    open = p.open,
-                )
-                val tutorialOutline = when {
-                    hit == null -> TileFocusGlow.None
-                    (hit.glow == TileFocusGlow.Prompt || hit.glow == TileFocusGlow.Secondary) && overlayLeaderActive ->
-                        TileFocusGlow.None
-                    else -> hit.glow
-                }
-                desired += DesiredSlot(
-                    pose = TilePose(wx, wy, rot, p.w, p.h, open = p.open),
-                    tileType = p.tileType,
-                    seatIndex = seat,
-                    slotKey = slotKeyFor(seat, p),
-                    selectableHand = p.selectableHand,
-                    isDrawnSlot = p.isDrawnSlot,
-                    focusGlow = focusGlow,
-                    tutorialOutline = tutorialOutline,
-                    tutorialGroupKey =
-                        if (tutorialOutline == TileFocusGlow.None || hit == null) 0
-                        else hit.groupIndex,
-                )
-            }
-        }
-
-        // The label above the human row right-aligns to the row's real edge, not
-        // the nominal band: the rightmost meld tile when melds are open, else the
-        // parked draw slot (even while only reserved), else the last hand tile.
-        // [seatBounds] already measured exactly that extent, rotation included.
-        val humanRightmostTileX = seatBounds[view.mySeat]?.get(2) ?: Float.NaN
-
-        val (winnerHandAnchorX, winnerHandAnchorY) = if (winnerHandCount > 0 && winnerSeat in 0 until NUM_PLAYERS) {
-            val relWinner = (winnerSeat - view.mySeat + NUM_PLAYERS) % NUM_PLAYERS
-            val winSide = SeatSide.forRelativeSeat(relWinner)
-            val midX = (winnerHandMinX + winnerHandMaxX) * 0.5f
-            val midY = (winnerHandMinY + winnerHandMaxY) * 0.5f
-            when (winSide) {
-                SeatSide.Bottom -> midX to winnerHandMaxY
-                SeatSide.Opposite -> midX to winnerHandMinY
-                SeatSide.Left -> winnerHandMaxX to midY
-                SeatSide.Right -> winnerHandMinX to midY
-            }
-        } else {
-            Float.NaN to Float.NaN
-        }
-
-        return SeatSlots(
-            metas = seatMetas,
-            desired = desired,
-            seatBounds = seatBounds,
-            pendingDiscardX = pendingDiscardX,
-            pendingDiscardY = pendingDiscardY,
-            humanRowRightX = humanRowRightX,
-            humanRowCenterY = humanRowCenterY,
-            humanRightmostTileX = humanRightmostTileX,
-            winnerHandAnchorX = winnerHandAnchorX,
-            winnerHandAnchorY = winnerHandAnchorY,
-        )
     }
 
     // ── Frame helpers ────────────────────────────────────────────────────────
