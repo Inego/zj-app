@@ -40,8 +40,6 @@ import kotlin.math.min
 data class EvEngineConfig(
     /** Value of ending the hand to deny opponents' expected win (in net score units). */
     val denialBonus: Double = 16.0,
-    /** Weight on shape quality tie-breaker (scaled into EV space). */
-    val shapeWeight: Double = 0.25,
     /** Weight on opponent discard-danger penalty. */
     val dangerWeight: Double = 1.0,
     /** Extra EV bonus for declaring a kong that preserves or improves deficiency. */
@@ -71,16 +69,16 @@ class EvEngine(
     private val suitCounts = IntArray(3)
     private val openSuitCounts = IntArray(3)
     private val suitedTripletPresent = IntArray(27)
-    private val oppThreats = DoubleArray(NUM_PLAYERS)
+    private val oppScaledThreat = DoubleArray(NUM_PLAYERS)
     private val oppFlushSuit = IntArray(NUM_PLAYERS)
-    private val oppExpectedValue = DoubleArray(NUM_PLAYERS)
-    private val oppDiscarded = Array(NUM_PLAYERS) { BooleanArray(NUM_TILE_TYPES) }
+    private val oppDiscardedStamp = IntArray(NUM_PLAYERS * NUM_TILE_TYPES)
     private val chowPresence = IntArray(NUM_CHOW_TYPES)
     private val bestIndicesBuf = IntArray(64)
     private val viableCallIndices = IntArray(16)
     private val kongWork = GameState()
 
-    private var lastShapeQuality: Double = 0.0
+    private var discardStamp: Int = 0
+    private var anyOppThreat: Boolean = false
 
     override fun name(): String = "ev-v3"
 
@@ -116,7 +114,6 @@ class EvEngine(
             )
         }
 
-        analyzeOpponents(state, actor, liveWall)
         return rankActOnHand(
             state = state,
             actor = actor,
@@ -139,27 +136,63 @@ class EvEngine(
     ): IntArray {
         var needsKongWork = false
         var hasDiscards = false
+        var hasNonDiscard = false
         for ((kind) in choices) {
-            if (kind == ChoiceKind.Discard) hasDiscards = true
-            else if (kind == ChoiceKind.ConcealedKong || kind == ChoiceKind.PromoteKong) {
-                needsKongWork = true
+            when (kind) {
+                ChoiceKind.Discard -> hasDiscards = true
+                ChoiceKind.ConcealedKong, ChoiceKind.PromoteKong -> {
+                    needsKongWork = true
+                    hasNonDiscard = true
+                }
+                else -> hasNonDiscard = true
             }
         }
 
         // Phase 1: compute exact deficiency for every discard in one incremental sweep.
         var minDef = 99
+        var minDefCount = 0
+        var singleMinDefIdx = -1
         if (hasDiscards || needsKongWork) {
             DeficiencyFast.discardDeficienciesFast(hand, discardDefs)
-            for (i in 0 until choices.size) {
-                val c = choices[i]
-                if (c.kind == ChoiceKind.Discard) {
-                    val t = c.tile()
+            if (hasDiscards) {
+                for (i in 0 until choices.size) {
+                    val c = choices[i]
+                    if (c.kind == ChoiceKind.Discard) {
+                        val t = c.tile()
+                        if (hand.concealed[t] > 0) {
+                            val d = discardDefs[t]
+                            if (d < minDef) {
+                                minDef = d
+                                minDefCount = 1
+                                singleMinDefIdx = i
+                            } else if (d == minDef) {
+                                minDefCount++
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (t in 0 until NUM_TILE_TYPES) {
                     if (hand.concealed[t] > 0) {
                         val d = discardDefs[t]
                         if (d < minDef) minDef = d
                     }
                 }
             }
+        }
+
+        val allowPlusOne = liveWall > 12 && minDef > 0
+
+        // Fast path: when there is only one minDef discard, no Phase 2b shanten regression,
+        // and no kong/keep alternatives, that single discard is guaranteed to win.
+        if (hasDiscards && !hasNonDiscard && !allowPlusOne && minDefCount == 1) {
+            return intArrayOf(singleMinDefIdx)
+        }
+
+        if (config.dangerWeight != 0.0) {
+            analyzeOpponents(state, actor, liveWall)
+        } else {
+            anyOppThreat = false
         }
 
         val work = if (needsKongWork) {
@@ -205,7 +238,11 @@ class EvEngine(
             )
             ++trialHand.concealed[tile]
 
-            val ev = handEv - config.dangerWeight * discardDanger(tile, remaining, actor)
+            val ev = if (anyOppThreat && config.dangerWeight != 0.0) {
+                handEv - config.dangerWeight * discardDanger(tile, remaining)
+            } else {
+                handEv
+            }
             if (ev > bestEv + EV_EPS) {
                 bestEv = ev
                 bestIndices[0] = i
@@ -216,12 +253,12 @@ class EvEngine(
         }
 
         // Phase 2b: branch-and-bound on (minDef + 1) discards for early/mid-wall pattern building.
-        // Never waste acceptance sweeps on def >= minDef + 2 or late-wall shanten regressions.
-        val allowPlusOne = liveWall > 12 && !(minDef == 0 && liveWall <= 20)
+        // Never break tenpai (`minDef == 0`) or waste acceptance sweeps on `def >= minDef + 2`.
         if (allowPlusOne && minDef < 98) {
             val plusOneDef = minDef + 1
             val maxProb = maxCompletionProbability(plusOneDef, liveWall)
             val maxAccTie = 0.015 * 48.0
+            val useDanger = anyOppThreat && config.dangerWeight != 0.0
 
             for (i in 0 until choices.size) {
                 val choice = choices[i]
@@ -230,13 +267,20 @@ class EvEngine(
                 if (hand.concealed[tile] <= 0) continue
                 if (discardDefs[tile] != plusOneDef) continue
 
-                val dangerCost = config.dangerWeight * discardDanger(tile, remaining, actor)
                 --trialHand.concealed[tile]
-                val estScore = estimatePatternAndShape(trialHand, seatWind, remaining, plusOneDef, openMelds, lockedBase)
-                val shape = lastShapeQuality
+                val estScore = estimatePatternScore(trialHand, seatWind, remaining, plusOneDef, openMelds, lockedBase)
                 val winValue = 3.0 * estScore + config.denialBonus
-                val upperEv = maxProb * winValue + config.shapeWeight * shape + maxAccTie - dangerCost
-                if (upperEv <= bestEv + EV_EPS) {
+                val upperNoDanger = maxProb * winValue + maxAccTie
+                if (upperNoDanger <= bestEv + EV_EPS) {
+                    ++trialHand.concealed[tile]
+                    continue
+                }
+                val dangerCost = if (useDanger) {
+                    config.dangerWeight * discardDanger(tile, remaining)
+                } else {
+                    0.0
+                }
+                if (upperNoDanger - dangerCost <= bestEv + EV_EPS) {
                     ++trialHand.concealed[tile]
                     continue
                 }
@@ -244,7 +288,7 @@ class EvEngine(
                 ++trialHand.concealed[tile]
 
                 val winProb = completionProbability(plusOneDef, acc, liveWall)
-                val ev = winProb * winValue + config.shapeWeight * shape + 0.015 * acc - dangerCost
+                val ev = winProb * winValue + 0.015 * acc - dangerCost
                 if (ev > bestEv + EV_EPS) {
                     bestEv = ev
                     bestIndices[0] = i
@@ -374,7 +418,11 @@ class EvEngine(
         }
 
         // Phase 2: at least one non-worsening call exists — run full apples-to-apples EV comparison.
-        analyzeOpponents(state, actor, liveWall)
+        if (config.dangerWeight != 0.0) {
+            analyzeOpponents(state, actor, liveWall)
+        } else {
+            anyOppThreat = false
+        }
         val openMelds = Deficiency.countOpenMelds(hand)
         val lockedBase = if (openMelds == 0) 0 else lockedPatternPoints(hand, seatWind)
         val passEv = evaluate13TileHandKnownDef(
@@ -500,8 +548,8 @@ class EvEngine(
                 lockedBase = lockedBase,
             )
             ++trialHand.concealed[tile]
-            if (withDanger) {
-                ev -= config.dangerWeight * discardDanger(tile, remaining, actor)
+            if (withDanger && anyOppThreat && config.dangerWeight != 0.0) {
+                ev -= config.dangerWeight * discardDanger(tile, remaining)
             }
             if (ev > best) best = ev
         }
@@ -529,14 +577,13 @@ class EvEngine(
         }
 
         val acc = DeficiencyFast.acceptanceCountFast(hand, remaining, def)
-        val estScore = estimatePatternAndShape(hand, seatWind, remaining, def, openMelds, lockedBase)
+        val estScore = estimatePatternScore(hand, seatWind, remaining, def, openMelds, lockedBase)
         val winProb = completionProbability(def, acc, liveWall)
         val winValue = 3.0 * estScore + config.denialBonus
-        val shape = lastShapeQuality
 
         // Small acceptance tie-breaker ensures monotonic preference for wider waits even
         // when probabilities are very small (high def / very late wall).
-        return winProb * winValue + config.shapeWeight * shape + 0.015 * acc
+        return winProb * winValue + 0.015 * acc
     }
 
     /**
@@ -649,10 +696,10 @@ class EvEngine(
     }
 
     /**
-     * Fused single-pass O(34) expected pattern score + shape quality + Seven Pairs
-     * parity evaluator for a `def >= 1` hand. Writes shape quality into [lastShapeQuality].
+     * Single-pass O(34) expected pattern score + Seven Pairs parity evaluator for a
+     * `def >= 1` hand.
      */
-    private fun estimatePatternAndShape(
+    private fun estimatePatternScore(
         ps: PlayerState,
         seatWind: Int,
         remaining: IntArray,
@@ -687,12 +734,11 @@ class EvEngine(
         var livePairs = 0
         var sp7Total = 0
         var sp7Odd = 0
-        var q = 0.0
 
         val concealed = ps.concealed
         val pungsKongs = ps.pungsKongs
 
-        // Suited tiles (0..26): pattern counts + Seven Pairs parity + shape quality in one pass.
+        // Suited tiles (0..26): pattern counts + Seven Pairs parity in one pass.
         for (s in 0 until 3) {
             val base = s * 9
             var sc = 0
@@ -724,29 +770,12 @@ class EvEngine(
                 } else if (c == 2 && remaining[t] >= 1) {
                     livePairs++
                 }
-
-                val hasLeft1 = r >= 1 && concealed[t - 1] > 0
-                val hasRight1 = r <= 7 && concealed[t + 1] > 0
-                val hasLeft2 = r >= 2 && concealed[t - 2] > 0
-                val hasRight2 = r <= 6 && concealed[t + 2] > 0
-
-                if (c == 1 && !hasLeft1 && !hasRight1 && !hasLeft2 && !hasRight2) {
-                    q -= when (r) {
-                        0, 8 -> 2.8
-                        1, 7 -> 1.4
-                        else -> 0.5
-                    }
-                } else {
-                    if (hasRight1) q += if (r in 1..6) 1.4 else 0.6
-                    if (hasRight2) q += 0.45
-                    if (c >= 2 && (hasLeft1 || hasRight1)) q += 1.2
-                }
             }
             suitCounts[s] = sc
             openSuitCounts[s] = osc
         }
 
-        // Honor tiles (27..33): pattern counts + Value Honors + Dragons + shape quality in one pass.
+        // Honor tiles (27..33): pattern counts + Value Honors + Dragons in one pass.
         var dragonSets = 0
         var dragonPairs = 0
         for (t in Tiles.EAST..Tiles.WHITE) {
@@ -771,7 +800,6 @@ class EvEngine(
             sp7Total += c
             if ((c and 1) == 1) ++sp7Odd
 
-            val rem = remaining[t].coerceIn(0, 3)
             if (c >= 3) {
                 concealedTriplets++
                 totalTriplets++
@@ -780,6 +808,7 @@ class EvEngine(
                     if (isDragon) dragonSets++
                 }
             } else if (c == 2) {
+                val rem = remaining[t]
                 if (rem >= 1) livePairs++
                 if (pk == PlayerState.PK_NONE) {
                     if (isValue) {
@@ -791,18 +820,8 @@ class EvEngine(
                     }
                     if (isDragon) dragonPairs++
                 }
-                if (rem == 0) {
-                    q -= 1.0
-                } else if (isValue) {
-                    q += 1.5
-                }
-            } else {
-                // c == 1: isolated honor singleton
-                val scarcity = (3 - rem) * 0.8
-                q -= if (isValue) (2.4 + scarcity) else (4.2 + scarcity)
             }
         }
-        lastShapeQuality = q
 
         if (!isClosed) {
             val openChows = ps.openChows
@@ -1203,47 +1222,44 @@ class EvEngine(
     }
 
     /**
-     * Public-only analysis of all opponents' visible threat, open flush suit, and expected
-     * hand value. Reads ONLY `players[opp].openChows/pungsKongs/meldCount` and `discards[opp]`.
+     * Public-only analysis of all opponents' visible threat, open flush suit, and scaled
+     * deal-in liability. Reads ONLY `players[opp].openChows/pungsKongs` and `discards[opp]`.
      */
     private fun analyzeOpponents(state: GameState, actor: Int, liveWall: Int) {
         val lateFactor = ((56.0 - liveWall) / 48.0).coerceIn(0.0, 1.0)
+        var stamp = ++discardStamp
+        if (stamp == 0) {
+            oppDiscardedStamp.fill(0)
+            stamp = 1
+            discardStamp = 1
+        }
+        anyOppThreat = false
 
         for (opp in 0 until NUM_PLAYERS) {
-            oppDiscarded[opp].fill(false)
             if (opp == actor) {
-                oppThreats[opp] = 0.0
+                oppScaledThreat[opp] = 0.0
                 oppFlushSuit[opp] = -1
-                oppExpectedValue[opp] = 0.0
                 continue
             }
 
+            val base = opp * NUM_TILE_TYPES
             for (t in state.discards[opp]) {
                 if (t in 0 until NUM_TILE_TYPES) {
-                    oppDiscarded[opp][t] = true
+                    oppDiscardedStamp[base + t] = stamp
                 }
             }
 
+            // Single pass over open melds: counts melds, suit distribution, and pungs/chows.
             val ps = state.players[opp]
-            val melds = Deficiency.countOpenMelds(ps)
-            if (melds == 0) {
-                oppFlushSuit[opp] = -1
-                oppThreats[opp] = 0.02 + 0.24 * lateFactor
-                oppExpectedValue[opp] = 12.0
-                continue
-            }
-
-            val oppWind = state.seatWindTile(opp)
-            val locked = lockedPatternPoints(ps, oppWind)
-
-            // Detect open single-suit theme (possible Mixed/Pure One Suit).
+            val chows = ps.openChows
+            val pk = ps.pungsKongs
             var s0 = 0
             var s1 = 0
             var s2 = 0
-            var openPungs = 0
             var openChows = 0
+            var openPungs = 0
             for (ci in 0 until NUM_CHOW_TYPES) {
-                val n = ps.openChows[ci]
+                val n = chows[ci]
                 if (n > 0) {
                     openChows += n
                     when (ci / 7) {
@@ -1254,7 +1270,7 @@ class EvEngine(
                 }
             }
             for (t in 0 until NUM_TILE_TYPES) {
-                if (ps.pungsKongs[t] != PlayerState.PK_NONE) {
+                if (pk[t] != PlayerState.PK_NONE) {
                     openPungs++
                     if (t < 27) {
                         when (t / 9) {
@@ -1265,6 +1281,19 @@ class EvEngine(
                     }
                 }
             }
+
+            val melds = openChows + openPungs
+            if (melds == 0) {
+                oppFlushSuit[opp] = -1
+                val threat = 0.02 + 0.24 * lateFactor
+                // Closed estVal = 12.0 <= 25 -> dealInPenalty = 12.0 * 1.4 = 16.8
+                oppScaledThreat[opp] = threat * 16.8
+                anyOppThreat = true
+                continue
+            }
+
+            val oppWind = state.seatWindTile(opp)
+            val locked = lockedPatternPoints(ps, oppWind)
 
             val nonZeroSuits = (if (s0 > 0) 1 else 0) + (if (s1 > 0) 1 else 0) + (if (s2 > 0) 1 else 0)
             val flushSuit = if (melds >= 2 && nonZeroSuits == 1) {
@@ -1282,20 +1311,28 @@ class EvEngine(
             val tenpaiProb = when {
                 melds >= 3 -> 0.50 + 0.35 * lateFactor
                 melds == 2 -> 0.18 + 0.42 * lateFactor
-                melds == 1 -> 0.04 + 0.28 * lateFactor
-                else -> 0.02 + 0.24 * lateFactor
+                else -> 0.04 + 0.28 * lateFactor
             }
-            oppThreats[opp] = tenpaiProb
 
             // Estimate opponent's hand value if they win on discard.
-            var estVal = max(locked.toDouble(), if (melds == 0) 12.0 else 6.0)
+            var estVal = max(locked.toDouble(), 6.0)
             if (flushSuit >= 0) {
                 estVal = max(estVal, locked + 40.0)
             }
             if (openPungs >= 2 && openChows == 0) {
                 estVal = max(estVal, locked + 25.0)
             }
-            oppExpectedValue[opp] = estVal
+
+            // Discarder-specific cost in Zung Jung:
+            // If hand <= 25, dealing in costs `val` (same as non-discarder, so marginal risk is
+            // mostly triggering the win now). Above 25, discarder pays `val + 2 * (val - 25)`.
+            val dealInPenalty = if (estVal > 25.0) {
+                estVal + 2.0 * (estVal - 25.0)
+            } else {
+                estVal * 1.4
+            }
+            oppScaledThreat[opp] = tenpaiProb * dealInPenalty
+            anyOppThreat = true
         }
     }
 
@@ -1303,62 +1340,54 @@ class EvEngine(
      * Expected extra penalty of discarding [tile] into an opponent (relative to a safe discard).
      * Accounts for Zung Jung's discarder liability above 25 points (`3 * val - 50` vs `25`).
      */
-    private fun discardDanger(tile: Int, remaining: IntArray, actor: Int): Double {
+    private fun discardDanger(tile: Int, remaining: IntArray): Double {
         val remAfter = remaining[tile]
-        var totalDanger = 0.0
+        val isSuited = tile < 27
+        val suit = if (isSuited) tile / 9 else -1
 
-        for (opp in 0 until NUM_PLAYERS) {
-            if (opp == actor) continue
-            val threat = oppThreats[opp]
-            if (threat <= 0.01) continue
-
-            // Base deal-in probability for this tile given opponent is tenpai.
-            var tileRisk = if (tile >= 27) {
-                when {
-                    remAfter == 0 -> 0.002 // 4th copy: safe against pungs & pair waits
-                    remAfter == 1 -> 0.015
-                    remAfter == 2 -> 0.045
-                    else -> 0.085
-                }
-            } else {
-                val r = tile % 9
-                val rankRisk = when (r) {
-                    0, 8 -> 0.032
-                    1, 7 -> 0.048
-                    else -> 0.068
-                }
-                val remScale = when {
-                    remAfter == 0 -> 0.40 // can still complete a chow wait, never a pair/pung
-                    remAfter == 1 -> 0.70
-                    remAfter == 2 -> 0.90
-                    else -> 1.0
-                }
-                rankRisk * remScale
+        // Base deal-in probability for this tile given an opponent is tenpai (invariant across opponents).
+        val baseRisk = if (!isSuited) {
+            when {
+                remAfter == 0 -> 0.002 // 4th copy: safe against pungs & pair waits
+                remAfter == 1 -> 0.015
+                remAfter == 2 -> 0.045
+                else -> 0.085
             }
+        } else {
+            val rankRisk = when (tile % 9) {
+                0, 8 -> 0.032
+                1, 7 -> 0.048
+                else -> 0.068
+            }
+            val remScale = when {
+                remAfter == 0 -> 0.40 // can still complete a chow wait, never a pair/pung
+                remAfter == 1 -> 0.70
+                remAfter == 2 -> 0.90
+                else -> 1.0
+            }
+            rankRisk * remScale
+        }
 
+        val stamp = discardStamp
+        var totalDanger = 0.0
+        for (opp in 0 until NUM_PLAYERS) {
+            val scaled = oppScaledThreat[opp]
+            if (scaled == 0.0) continue
+
+            var tileRisk = baseRisk
             // If opponent already discarded this tile, it is much less likely to be their wait
             // (not zero in Zung Jung because there is no furiten).
-            if (oppDiscarded[opp][tile]) {
+            if (oppDiscardedStamp[opp * NUM_TILE_TYPES + tile] == stamp) {
                 tileRisk *= 0.30
             }
 
             // Open flush multiplier: tiles in their flush suit are very hot, off-suit tiles cool.
             val flushSuit = oppFlushSuit[opp]
-            if (flushSuit >= 0 && tile < 27) {
-                tileRisk *= if (tile / 9 == flushSuit) 2.2 else 0.15
+            if (flushSuit >= 0 && isSuited) {
+                tileRisk *= if (suit == flushSuit) 2.2 else 0.15
             }
 
-            // Discarder-specific cost in Zung Jung:
-            // If hand <= 25, dealing in costs `val` (same as non-discarder, so marginal risk is
-            // mostly triggering the win now). Above 25, discarder pays `val + 2 * (val - 25)`.
-            val oppVal = oppExpectedValue[opp]
-            val dealInPenalty = if (oppVal > 25.0) {
-                oppVal + 2.0 * (oppVal - 25.0)
-            } else {
-                oppVal * 1.4
-            }
-
-            totalDanger += threat * tileRisk * dealInPenalty
+            totalDanger += scaled * tileRisk
         }
 
         return totalDanger
