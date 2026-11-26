@@ -68,6 +68,8 @@ class EvEngine(
     private val postCallDefs = IntArray(NUM_TILE_TYPES)
     private val discardCtx = DeficiencyFast.DiscardContext()
     private val postCallCtx = DeficiencyFast.DiscardContext()
+    private val hand13Ctx = DeficiencyFast.Hand13Context()
+    private val tenpaiEvCache = TenpaiEvCache(256)
     private val suitCounts = IntArray(3)
     private val openSuitCounts = IntArray(3)
     private val suitedTripletPresent = IntArray(27)
@@ -223,6 +225,8 @@ class EvEngine(
         val allowChicken = state.allowChickenHands
 
         // Phase 2a: evaluate all minDef discards first to establish a tight bestEv lower bound.
+        val use2Step = minDef == 1 && minDefCount > 1
+        if (use2Step) tenpaiEvCache.clear()
         for (i in 0 until choices.size) {
             val choice = choices[i]
             if (choice.kind != ChoiceKind.Discard) continue
@@ -234,6 +238,20 @@ class EvEngine(
             --trialHand.concealed[tile]
             val handEv = if (def <= 0) {
                 evaluateTenpai(trialHand, remaining, actor, eastSeat, liveWall, allowChicken, openMelds)
+            } else if (use2Step) {
+                val accMask = DeficiencyFast.acceptanceMaskAfterDiscard(discardCtx, tile, remaining, 1, hand13Ctx)
+                evaluate1Shanten2Step(
+                    hand = trialHand,
+                    accMask = accMask,
+                    remaining = remaining,
+                    actor = actor,
+                    eastSeat = eastSeat,
+                    seatWind = seatWind,
+                    liveWall = liveWall,
+                    allowChickenHands = allowChicken,
+                    openMelds = openMelds,
+                    lockedBase = lockedBase,
+                )
             } else {
                 val acc = DeficiencyFast.acceptanceCountAfterDiscard(discardCtx, tile, remaining, def)
                 val estScore = estimatePatternScore(trialHand, seatWind, remaining, def, openMelds, lockedBase)
@@ -570,6 +588,8 @@ class EvEngine(
         trialHand.copyFrom(hand)
         trialHand.activeConcealedTileCount = -1
         val lockedBase = if (openMelds == 0) 0 else lockedPatternPoints(trialHand, seatWind)
+        val use2Step = minDef == 1
+        if (use2Step) tenpaiEvCache.clear()
 
         var best = Double.NEGATIVE_INFINITY
         for (tile in 0 until NUM_TILE_TYPES) {
@@ -577,6 +597,20 @@ class EvEngine(
             --trialHand.concealed[tile]
             var ev = if (minDef <= 0) {
                 evaluateTenpai(trialHand, remaining, actor, eastSeat, liveWall, allowChickenHands, openMelds)
+            } else if (use2Step) {
+                val accMask = DeficiencyFast.acceptanceMaskAfterDiscard(ctx, tile, remaining, 1, hand13Ctx)
+                evaluate1Shanten2Step(
+                    hand = trialHand,
+                    accMask = accMask,
+                    remaining = remaining,
+                    actor = actor,
+                    eastSeat = eastSeat,
+                    seatWind = seatWind,
+                    liveWall = liveWall,
+                    allowChickenHands = allowChickenHands,
+                    openMelds = openMelds,
+                    lockedBase = lockedBase,
+                )
             } else {
                 val acc = DeficiencyFast.acceptanceCountAfterDiscard(ctx, tile, remaining, minDef)
                 val estScore = estimatePatternScore(trialHand, seatWind, remaining, minDef, openMelds, lockedBase)
@@ -610,6 +644,24 @@ class EvEngine(
     ): Double {
         if (def <= 0) {
             return evaluateTenpai(hand, remaining, actor, eastSeat, liveWall, allowChickenHands, openMelds)
+        }
+        if (def == 1) {
+            trialHand.copyFrom(hand)
+            trialHand.activeConcealedTileCount = -1
+            val accMask = DeficiencyFast.acceptanceMaskFast(trialHand, remaining, 1, openMelds, hand13Ctx)
+            tenpaiEvCache.clear()
+            return evaluate1Shanten2Step(
+                hand = trialHand,
+                accMask = accMask,
+                remaining = remaining,
+                actor = actor,
+                eastSeat = eastSeat,
+                seatWind = seatWind,
+                liveWall = liveWall,
+                allowChickenHands = allowChickenHands,
+                openMelds = openMelds,
+                lockedBase = lockedBase,
+            )
         }
 
         val acc = DeficiencyFast.acceptanceCountFast(hand, remaining, def, openMelds)
@@ -673,6 +725,168 @@ class EvEngine(
         val avgWinValue = weightedWinValue / totalOuts
         val pWin = tenpaiWinProbability(totalOuts, liveWall)
         return pWin * avgWinValue + 0.02 * totalOuts
+    }
+
+    /**
+     * Exact 2-step 1-shanten (`def == 1`) evaluator: averages best post-draw tenpai value
+     * over every live accepting tile `y` in [accMask], reusing [tenpaiEvCache] across
+     * candidate discards within the same decision.
+     */
+    private fun evaluate1Shanten2Step(
+        hand: PlayerState,
+        accMask: Long,
+        remaining: IntArray,
+        actor: Int,
+        eastSeat: Int,
+        seatWind: Int,
+        liveWall: Int,
+        allowChickenHands: Boolean,
+        openMelds: Int,
+        lockedBase: Int,
+    ): Double {
+        if (accMask == 0L || liveWall <= 0) return 0.0
+
+        var totalAcc = 0
+        var m = accMask
+        while (m != 0L) {
+            val y = m.countTrailingZeroBits()
+            totalAcc += remaining[y]
+            m = m and (m - 1L)
+        }
+        if (totalAcc <= 0) return 0.0
+
+        val counts = hand.concealed
+        var weightedVal = 0.0
+        m = accMask
+        while (m != 0L) {
+            val y = m.countTrailingZeroBits()
+            m = m and (m - 1L)
+            val availY = remaining[y]
+            if (availY <= 0) continue
+
+            var d2Mask = DeficiencyFast.tenpaiDiscardMaskAfterAdd(hand13Ctx, y)
+            if (d2Mask == 0L) continue
+
+            ++counts[y]
+            var bestVal = 0.0
+            while (d2Mask != 0L) {
+                val d2 = d2Mask.countTrailingZeroBits()
+                d2Mask = d2Mask and (d2Mask - 1L)
+                --counts[d2]
+                val key = DeficiencyFast.hashConcealed(counts)
+                var v = tenpaiEvCache.getOrNaN(key)
+                if (v.isNaN()) {
+                    v = evaluateTenpai(hand, remaining, actor, eastSeat, liveWall, allowChickenHands, openMelds)
+                    tenpaiEvCache.put(key, v)
+                }
+                ++counts[d2]
+                if (v > bestVal) bestVal = v
+            }
+            --counts[y]
+            weightedVal += availY * bestVal
+        }
+
+        val unseenPool = (liveWall + 39).coerceAtLeast(14).toDouble()
+        val effectiveDraws = min(liveWall * 0.34, 16.0)
+        val stepAdvance = 1.0 - exp(-totalAcc.toDouble() * effectiveDraws / unseenPool)
+        val postTenpaiScale = 0.21 + 0.49 * min(liveWall / 45.0, 1.0)
+        val avgVal = weightedVal / totalAcc
+
+        // Blend exact 2-step post-draw tenpai EV (45%) with smooth 1-ply pattern EV (55%):
+        // captures exact wait width, dead tenpais, and post-draw Zung Jung scoring while
+        // preserving multi-draw pattern continuity and scale alignment with def >= 2.
+        val ev2 = stepAdvance * postTenpaiScale * avgVal + 0.015 * totalAcc
+        val estScore = estimatePatternScore(hand, seatWind, remaining, 1, openMelds, lockedBase)
+        val ev1 = completionProbability(1, totalAcc, liveWall) * (3.0 * estScore + config.denialBonus) +
+            0.015 * totalAcc
+        return 0.45 * ev2 + 0.55 * ev1
+    }
+
+    /** Zero-boxing generation-stamped open-addressed `Long -> Double` cache for tenpai EVs. */
+    private class TenpaiEvCache(initialCapacity: Int) {
+        private var mask: Int
+        private var keys: LongArray
+        private var values: DoubleArray
+        private var stamps: IntArray
+        private var generation: Int = 1
+        private var count: Int = 0
+        private var maxCount: Int
+
+        init {
+            var cap = 16
+            while (cap < initialCapacity) cap = cap shl 1
+            mask = cap - 1
+            keys = LongArray(cap)
+            values = DoubleArray(cap)
+            stamps = IntArray(cap)
+            maxCount = (cap * 2) / 3
+        }
+
+        fun clear() {
+            generation++
+            count = 0
+            if (generation == 0) {
+                stamps.fill(0)
+                generation = 1
+            }
+        }
+
+        fun getOrNaN(key: Long): Double {
+            var slot = mix64(key) and mask
+            val gen = generation
+            while (true) {
+                if (stamps[slot] != gen) return Double.NaN
+                if (keys[slot] == key) return values[slot]
+                slot = (slot + 1) and mask
+            }
+        }
+
+        fun put(key: Long, value: Double) {
+            if (count >= maxCount) grow()
+            var slot = mix64(key) and mask
+            val gen = generation
+            while (stamps[slot] == gen) {
+                if (keys[slot] == key) {
+                    values[slot] = value
+                    return
+                }
+                slot = (slot + 1) and mask
+            }
+            stamps[slot] = gen
+            keys[slot] = key
+            values[slot] = value
+            count++
+        }
+
+        private fun grow() {
+            val oldCap = keys.size
+            val newCap = oldCap shl 1
+            val newMask = newCap - 1
+            val newKeys = LongArray(newCap)
+            val newValues = DoubleArray(newCap)
+            val newStamps = IntArray(newCap)
+            val gen = generation
+            for (i in 0 until oldCap) {
+                if (stamps[i] != gen) continue
+                val k = keys[i]
+                var slot = mix64(k) and newMask
+                while (newStamps[slot] == 1) slot = (slot + 1) and newMask
+                newStamps[slot] = 1
+                newKeys[slot] = k
+                newValues[slot] = values[i]
+            }
+            keys = newKeys
+            values = newValues
+            stamps = newStamps
+            mask = newMask
+            generation = 1
+            maxCount = (newCap * 2) / 3
+        }
+
+        private fun mix64(k: Long): Int {
+            val x = k xor (k ushr 33)
+            return (x xor (x ushr 17)).toInt()
+        }
     }
 
     private fun maxCompletionProbability(def: Int, liveWall: Int): Double {

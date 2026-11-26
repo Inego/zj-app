@@ -228,6 +228,33 @@ object DeficiencyFast {
         internal val concealed: IntArray = IntArray(NUM_TILE_TYPES)
     }
 
+    /**
+     * Reusable 13-tile frontier snapshot for fast 2-step 1-shanten (`def == 1`) lookahead.
+     * Populated once per 13-tile hand by [prepareHand13] and reused across all accepting
+     * draws `y` in [tenpaiDiscardMaskAfterAdd] so 3 of the 4 groups and the untouched
+     * half-pair never recompute per draw.
+     */
+    class Hand13Context {
+        internal var openMelds: Int = 0
+        internal var meldsNeeded: Int = 0
+        internal var sp7Total: Int = 0
+        internal var sp7Odd: Int = 0
+        internal var sp13Base: Int = 99
+        internal var key0: Int = -1
+        internal var key1: Int = -1
+        internal var key2: Int = -1
+        internal var key3: Int = -1
+        internal var g0: IntArray = EMPTY_INT_ARRAY
+        internal var g1: IntArray = EMPTY_INT_ARRAY
+        internal var g2: IntArray = EMPTY_INT_ARRAY
+        internal var g3: IntArray = EMPTY_INT_ARRAY
+        internal val g01: IntArray = IntArray(10)
+        internal var g01Len: Int = 0
+        internal val g23: IntArray = IntArray(10)
+        internal var g23Len: Int = 0
+        internal val concealed: IntArray = IntArray(NUM_TILE_TYPES)
+    }
+
     /** Per-thread reusable buffers for acceptance sweeps. */
     private class Scratch {
         val tryTile = BooleanArray(NUM_TILE_TYPES)
@@ -792,6 +819,564 @@ object DeficiencyFast {
         return total
     }
 
+    /**
+     * Exact 34-bit mask of live tile types (`remaining[t] > 0`) that reduce the deficiency
+     * of `(ctx.concealed - discardTile)` below [baseDeficiency], reusing the frontiers in [ctx].
+     * When [out13] is provided and the returned mask is non-zero, populates [out13] from the
+     * already-computed 13-tile frontiers with zero duplicate work.
+     */
+    fun acceptanceMaskAfterDiscard(
+        ctx: DiscardContext,
+        discardTile: Int,
+        remaining: IntArray,
+        baseDeficiency: Int,
+        out13: Hand13Context? = null,
+    ): Long {
+        if (baseDeficiency < 0) return 0L
+
+        val open = ctx.openMelds
+        val meldsNeeded = ctx.meldsNeeded
+        val s = scratch.get()
+        val tryTile = s.tryTile
+        val work = s.countsWork
+        System.arraycopy(ctx.concealed, 0, work, 0, NUM_TILE_TYPES)
+        val oldDiscC = work[discardTile]
+        work[discardTile] = oldDiscC - 1
+
+        if (meldsNeeded == 0) {
+            collectAcceptanceTilesWithSpecials(work, remaining, open, baseDeficiency, 99, 99, tryTile)
+            var mask = 0L
+            for (tile in 0 until NUM_TILE_TYPES) {
+                if (!tryTile[tile] || remaining[tile] <= 0) continue
+                ++work[tile]
+                val next = regularDeficiencyFast(work, 0)
+                --work[tile]
+                if (next < baseDeficiency) mask = mask or (1L shl tile)
+            }
+            if (out13 != null && mask != 0L) {
+                out13.openMelds = open
+                out13.meldsNeeded = 0
+                System.arraycopy(work, 0, out13.concealed, 0, NUM_TILE_TYPES)
+            }
+            return mask
+        }
+
+        var sp7Total = 0
+        var sp7Odd = 0
+        var sp7Base = 99
+        var sp13Base = 99
+        if (open == 0) {
+            sp7Total = ctx.sp7Total - 1
+            sp7Odd = if ((oldDiscC and 1) == 1) ctx.sp7Odd - 1 else ctx.sp7Odd + 1
+            sp7Base = if (sp7Odd == 0) {
+                if (sp7Total == 14) -1 else (14 - sp7Total + 1) / 2
+            } else {
+                (sp7Odd - 1) / 2
+            }
+            if (ctx.sp13Base <= baseDeficiency + 2) {
+                sp13Base = Deficiency.thirteenTerminalsDeficiency(work)
+            }
+        }
+
+        collectAcceptanceTilesWithSpecials(work, remaining, open, baseDeficiency, sp7Base, sp13Base, tryTile)
+
+        var hasG0 = false
+        for (t in 0 until 9) if (tryTile[t]) { hasG0 = true; break }
+        var hasG1 = false
+        for (t in 9 until 18) if (tryTile[t]) { hasG1 = true; break }
+        var hasG2 = false
+        for (t in 18 until 27) if (tryTile[t]) { hasG2 = true; break }
+        var hasG3 = false
+        for (t in 27 until NUM_TILE_TYPES) if (tryTile[t]) { hasG3 = true; break }
+        if (!hasG0 && !hasG1 && !hasG2 && !hasG3) return 0L
+
+        val modGroup = if (discardTile < 27) discardTile / 9 else 3
+        var key0 = ctx.baseKey0
+        var key1 = ctx.baseKey1
+        var key2 = ctx.baseKey2
+        var key3 = ctx.baseKey3
+        var g0 = ctx.baseG0
+        var g1 = ctx.baseG1
+        var g2 = ctx.baseG2
+        var g3 = ctx.baseG3
+
+        when (modGroup) {
+            0 -> {
+                key0 = if (key0 >= 0 && oldDiscC <= 4) key0 - POW5_SUIT[discardTile] else packSuit9(work, 0)
+                g0 = analyzeSuitKey(work, 0, key0)
+            }
+            1 -> {
+                key1 = if (key1 >= 0 && oldDiscC <= 4) key1 - POW5_SUIT[discardTile - 9] else packSuit9(work, 9)
+                g1 = analyzeSuitKey(work, 9, key1)
+            }
+            2 -> {
+                key2 = if (key2 >= 0 && oldDiscC <= 4) key2 - POW5_SUIT[discardTile - 18] else packSuit9(work, 18)
+                g2 = analyzeSuitKey(work, 18, key2)
+            }
+            else -> {
+                key3 = if (key3 >= 0 && oldDiscC <= 4) key3 - POW5_HONOR[discardTile - 27] else packHonor7(work, 27)
+                g3 = analyzeHonorsKey(work, 27, key3)
+            }
+        }
+
+        val other = s.other
+        val maxT = s.maxT
+
+        val g23: IntArray
+        val g23Len: Int
+        val g01: IntArray
+        val g01Len: Int
+        if (modGroup <= 1) {
+            g23 = ctx.baseG23
+            g23Len = ctx.baseG23Len
+            g01 = if (out13 != null) out13.g01 else s.g01
+            g01Len = if (out13 != null || hasG2 || hasG3) {
+                combineFrontiers(g0, g0.size, g1, g1.size, meldsNeeded, maxT, g01)
+            } else {
+                0
+            }
+        } else {
+            g01 = ctx.baseG01
+            g01Len = ctx.baseG01Len
+            g23 = if (out13 != null) out13.g23 else s.g23
+            g23Len = if (out13 != null || hasG0 || hasG1) {
+                combineFrontiers(g2, g2.size, g3, g3.size, meldsNeeded, maxT, g23)
+            } else {
+                0
+            }
+        }
+
+        val checkSp7 = open == 0 && sp7Base <= baseDeficiency
+        val checkSp13 = open == 0 && sp13Base <= baseDeficiency
+        var mask = 0L
+
+        if (hasG0) {
+            val otherLen = combineFrontiers(g1, g1.size, g23, g23Len, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 0, 9, 0, key0, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG1) {
+            val otherLen = combineFrontiers(g0, g0.size, g23, g23Len, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 9, 18, 9, key1, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG2) {
+            val otherLen = combineFrontiers(g01, g01Len, g3, g3.size, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 18, 27, 18, key2, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG3) {
+            val otherLen = combineFrontiers(g01, g01Len, g2, g2.size, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 27, NUM_TILE_TYPES, 27, key3, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+
+        if (out13 != null && mask != 0L) {
+            out13.openMelds = open
+            out13.meldsNeeded = meldsNeeded
+            out13.sp7Total = sp7Total
+            out13.sp7Odd = sp7Odd
+            out13.sp13Base = sp13Base
+            out13.key0 = key0
+            out13.key1 = key1
+            out13.key2 = key2
+            out13.key3 = key3
+            out13.g0 = g0
+            out13.g1 = g1
+            out13.g2 = g2
+            out13.g3 = g3
+            out13.g01Len = g01Len
+            out13.g23Len = g23Len
+            if (modGroup <= 1) {
+                System.arraycopy(g23, 0, out13.g23, 0, g23Len)
+            } else {
+                System.arraycopy(g01, 0, out13.g01, 0, g01Len)
+            }
+            System.arraycopy(work, 0, out13.concealed, 0, NUM_TILE_TYPES)
+        }
+
+        return mask
+    }
+
+    /**
+     * Exact 34-bit mask of live tile types (`remaining[t] > 0`) that reduce [player]'s
+     * deficiency below [baseDeficiency]. When [out13] is provided and the returned mask
+     * is non-zero, populates [out13] from the already-computed frontiers.
+     */
+    fun acceptanceMaskFast(
+        player: PlayerState,
+        remaining: IntArray,
+        baseDeficiency: Int,
+        open: Int,
+        out13: Hand13Context? = null,
+    ): Long {
+        if (baseDeficiency < 0) return 0L
+
+        val meldsNeeded = max(0, 4 - open)
+        val s = scratch.get()
+        val tryTile = s.tryTile
+        val work = s.countsWork
+        System.arraycopy(player.concealed, 0, work, 0, NUM_TILE_TYPES)
+
+        if (meldsNeeded == 0) {
+            collectAcceptanceTilesWithSpecials(work, remaining, open, baseDeficiency, 99, 99, tryTile)
+            var mask = 0L
+            for (tile in 0 until NUM_TILE_TYPES) {
+                if (!tryTile[tile] || remaining[tile] <= 0) continue
+                ++work[tile]
+                val next = regularDeficiencyFast(work, 0)
+                --work[tile]
+                if (next < baseDeficiency) mask = mask or (1L shl tile)
+            }
+            if (out13 != null && mask != 0L) {
+                out13.openMelds = open
+                out13.meldsNeeded = 0
+                System.arraycopy(work, 0, out13.concealed, 0, NUM_TILE_TYPES)
+            }
+            return mask
+        }
+
+        var sp7Total = 0
+        var sp7Odd = 0
+        var sp7Base = 99
+        var sp13Base = 99
+        if (open == 0) {
+            for (t in 0 until NUM_TILE_TYPES) {
+                val n = work[t]
+                sp7Total += n
+                if ((n and 1) == 1) ++sp7Odd
+            }
+            sp7Base = if (sp7Odd == 0) {
+                if (sp7Total == 14) -1 else (14 - sp7Total + 1) / 2
+            } else {
+                (sp7Odd - 1) / 2
+            }
+            sp13Base = Deficiency.thirteenTerminalsDeficiency(work)
+        }
+
+        collectAcceptanceTilesWithSpecials(work, remaining, open, baseDeficiency, sp7Base, sp13Base, tryTile)
+
+        var hasG0 = false
+        for (t in 0 until 9) if (tryTile[t]) { hasG0 = true; break }
+        var hasG1 = false
+        for (t in 9 until 18) if (tryTile[t]) { hasG1 = true; break }
+        var hasG2 = false
+        for (t in 18 until 27) if (tryTile[t]) { hasG2 = true; break }
+        var hasG3 = false
+        for (t in 27 until NUM_TILE_TYPES) if (tryTile[t]) { hasG3 = true; break }
+        if (!hasG0 && !hasG1 && !hasG2 && !hasG3) return 0L
+
+        val key0 = packSuit9(work, 0)
+        val key1 = packSuit9(work, 9)
+        val key2 = packSuit9(work, 18)
+        val key3 = packHonor7(work, 27)
+        val g0 = analyzeSuitKey(work, 0, key0)
+        val g1 = analyzeSuitKey(work, 9, key1)
+        val g2 = analyzeSuitKey(work, 18, key2)
+        val g3 = analyzeHonorsKey(work, 27, key3)
+
+        val g01 = if (out13 != null) out13.g01 else s.g01
+        val g23 = if (out13 != null) out13.g23 else s.g23
+        val other = s.other
+        val maxT = s.maxT
+
+        val g23Len = if (out13 != null || hasG0 || hasG1) {
+            combineFrontiers(g2, g2.size, g3, g3.size, meldsNeeded, maxT, g23)
+        } else {
+            0
+        }
+        val g01Len = if (out13 != null || hasG2 || hasG3) {
+            combineFrontiers(g0, g0.size, g1, g1.size, meldsNeeded, maxT, g01)
+        } else {
+            0
+        }
+
+        val checkSp7 = open == 0 && sp7Base <= baseDeficiency
+        val checkSp13 = open == 0 && sp13Base <= baseDeficiency
+        var mask = 0L
+
+        if (hasG0) {
+            val otherLen = combineFrontiers(g1, g1.size, g23, g23Len, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 0, 9, 0, key0, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG1) {
+            val otherLen = combineFrontiers(g0, g0.size, g23, g23Len, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 9, 18, 9, key1, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG2) {
+            val otherLen = combineFrontiers(g01, g01Len, g3, g3.size, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 18, 27, 18, key2, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG3) {
+            val otherLen = combineFrontiers(g01, g01Len, g2, g2.size, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupAcceptanceMask(
+                work, remaining, tryTile, 27, NUM_TILE_TYPES, 27, key3, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+
+        if (out13 != null && mask != 0L) {
+            out13.openMelds = open
+            out13.meldsNeeded = meldsNeeded
+            out13.sp7Total = sp7Total
+            out13.sp7Odd = sp7Odd
+            out13.sp13Base = sp13Base
+            out13.key0 = key0
+            out13.key1 = key1
+            out13.key2 = key2
+            out13.key3 = key3
+            out13.g0 = g0
+            out13.g1 = g1
+            out13.g2 = g2
+            out13.g3 = g3
+            out13.g01Len = g01Len
+            out13.g23Len = g23Len
+            System.arraycopy(work, 0, out13.concealed, 0, NUM_TILE_TYPES)
+        }
+
+        return mask
+    }
+
+    /**
+     * Exact 34-bit mask of discard tiles `d2 != addTile` such that `(h13 + addTile - d2)`
+     * has deficiency `<= 0` (tenpai). Reuses the 3 unmodified groups and untouched half-pair
+     * in [h13] with O(1) base-5 key deltas and early break on the first tenpai partition.
+     */
+    fun tenpaiDiscardMaskAfterAdd(h13: Hand13Context, addTile: Int): Long {
+        val open = h13.openMelds
+        val meldsNeeded = h13.meldsNeeded
+        val s = scratch.get()
+        val work = s.countsWork
+        System.arraycopy(h13.concealed, 0, work, 0, NUM_TILE_TYPES)
+        val oldAddC = work[addTile]
+        work[addTile] = oldAddC + 1
+
+        if (meldsNeeded == 0) {
+            var mask = 0L
+            for (d2 in 0 until NUM_TILE_TYPES) {
+                if (d2 == addTile || work[d2] <= 0) continue
+                --work[d2]
+                if (regularDeficiencyFast(work, 0) <= 0) mask = mask or (1L shl d2)
+                ++work[d2]
+            }
+            return mask
+        }
+
+        val isClosed = open == 0
+        var sp7Total = 0
+        var sp7Odd = 0
+        var checkSp13 = false
+        if (isClosed) {
+            sp7Total = h13.sp7Total + 1
+            sp7Odd = if ((oldAddC and 1) == 1) h13.sp7Odd - 1 else h13.sp7Odd + 1
+            if (h13.sp13Base <= 2) {
+                checkSp13 = Deficiency.thirteenTerminalsDeficiency(work) <= 1
+            }
+        }
+
+        val addGroup = if (addTile < 27) addTile / 9 else 3
+        var k0 = h13.key0
+        var k1 = h13.key1
+        var k2 = h13.key2
+        var k3 = h13.key3
+        var g0 = h13.g0
+        var g1 = h13.g1
+        var g2 = h13.g2
+        var g3 = h13.g3
+
+        when (addGroup) {
+            0 -> {
+                k0 = if (k0 >= 0 && oldAddC < 4) k0 + POW5_SUIT[addTile] else packSuit9(work, 0)
+                g0 = analyzeSuitKey(work, 0, k0)
+            }
+            1 -> {
+                k1 = if (k1 >= 0 && oldAddC < 4) k1 + POW5_SUIT[addTile - 9] else packSuit9(work, 9)
+                g1 = analyzeSuitKey(work, 9, k1)
+            }
+            2 -> {
+                k2 = if (k2 >= 0 && oldAddC < 4) k2 + POW5_SUIT[addTile - 18] else packSuit9(work, 18)
+                g2 = analyzeSuitKey(work, 18, k2)
+            }
+            else -> {
+                k3 = if (k3 >= 0 && oldAddC < 4) k3 + POW5_HONOR[addTile - 27] else packHonor7(work, 27)
+                g3 = analyzeHonorsKey(work, 27, k3)
+            }
+        }
+
+        var hasG0 = false
+        for (t in 0 until 9) if (t != addTile && work[t] > 0) { hasG0 = true; break }
+        var hasG1 = false
+        for (t in 9 until 18) if (t != addTile && work[t] > 0) { hasG1 = true; break }
+        var hasG2 = false
+        for (t in 18 until 27) if (t != addTile && work[t] > 0) { hasG2 = true; break }
+        var hasG3 = false
+        for (t in 27 until NUM_TILE_TYPES) if (t != addTile && work[t] > 0) { hasG3 = true; break }
+
+        val other = s.other
+        val maxT = s.maxT
+        val g23: IntArray
+        val g23Len: Int
+        val g01: IntArray
+        val g01Len: Int
+        if (addGroup <= 1) {
+            g23 = h13.g23
+            g23Len = h13.g23Len
+            g01 = s.g01
+            g01Len = if (hasG2 || hasG3) {
+                combineFrontiers(g0, g0.size, g1, g1.size, meldsNeeded, maxT, g01)
+            } else {
+                0
+            }
+        } else {
+            g01 = h13.g01
+            g01Len = h13.g01Len
+            g23 = s.g23
+            g23Len = if (hasG0 || hasG1) {
+                combineFrontiers(g2, g2.size, g3, g3.size, meldsNeeded, maxT, g23)
+            } else {
+                0
+            }
+        }
+
+        var mask = 0L
+        if (hasG0) {
+            val otherLen = combineFrontiers(g1, g1.size, g23, g23Len, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupTenpaiDiscardMask(
+                work, addTile, 0, 9, 0, k0, meldsNeeded, isClosed,
+                other, otherLen, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG1) {
+            val otherLen = combineFrontiers(g0, g0.size, g23, g23Len, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupTenpaiDiscardMask(
+                work, addTile, 9, 18, 9, k1, meldsNeeded, isClosed,
+                other, otherLen, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG2) {
+            val otherLen = combineFrontiers(g01, g01Len, g3, g3.size, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupTenpaiDiscardMask(
+                work, addTile, 18, 27, 18, k2, meldsNeeded, isClosed,
+                other, otherLen, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG3) {
+            val otherLen = combineFrontiers(g01, g01Len, g2, g2.size, meldsNeeded, maxT, other)
+            mask = mask or sweepGroupTenpaiDiscardMask(
+                work, addTile, 27, NUM_TILE_TYPES, 27, k3, meldsNeeded, isClosed,
+                other, otherLen, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        return mask
+    }
+
+    private fun sweepGroupTenpaiDiscardMask(
+        work: IntArray,
+        skipTile: Int,
+        startTile: Int,
+        endTile: Int,
+        groupBase: Int,
+        baseKey: Int,
+        meldsNeeded: Int,
+        isClosed: Boolean,
+        other: IntArray,
+        otherLen: Int,
+        sp7Total: Int,
+        sp7Odd: Int,
+        checkSp13: Boolean,
+    ): Long {
+        var mask = 0L
+        val isHonorGroup = groupBase == 27
+        val pow5 = if (isHonorGroup) POW5_HONOR else POW5_SUIT
+        val partCache = if (isHonorGroup) honorPartCache else suitPartCache
+
+        for (tile in startTile until endTile) {
+            if (tile == skipTile) continue
+            val oldC = work[tile]
+            if (oldC <= 0) continue
+
+            if (isClosed) {
+                val newOdd = if ((oldC and 1) == 1) sp7Odd - 1 else sp7Odd + 1
+                val newTotal = sp7Total - 1
+                val newSp7 = if (newOdd == 0) {
+                    if (newTotal == 14) -1 else (14 - newTotal + 1) / 2
+                } else {
+                    (newOdd - 1) / 2
+                }
+                if (newSp7 <= 0) {
+                    mask = mask or (1L shl tile)
+                    continue
+                }
+                if (checkSp13) {
+                    work[tile] = oldC - 1
+                    val hit13 = Deficiency.thirteenTerminalsDeficiency(work) <= 0
+                    work[tile] = oldC
+                    if (hit13) {
+                        mask = mask or (1L shl tile)
+                        continue
+                    }
+                }
+            }
+
+            val gNew = if (baseKey >= 0 && oldC <= 4) {
+                val newKey = baseKey - pow5[tile - groupBase]
+                partCache.get(newKey) ?: run {
+                    work[tile] = oldC - 1
+                    val computed = partCache.getOrPut(newKey) {
+                        if (isHonorGroup) computeHonorParts(work, 27) else computeSuitParts(work, groupBase)
+                    }
+                    work[tile] = oldC
+                    computed
+                }
+            } else {
+                work[tile] = oldC - 1
+                val computed = if (isHonorGroup) analyzeHonors(work, 27) else analyzeSuit(work, groupBase)
+                work[tile] = oldC
+                computed
+            }
+
+            var isTenpai = false
+            outer@ for (iNew in gNew.indices) {
+                val pn = gNew[iNew]
+                val mn = partMelds(pn)
+                val tn = partTatsu(pn)
+                val hn = partHeads(pn)
+                for (iO in 0 until otherLen) {
+                    val po = other[iO]
+                    if (scoreParts(
+                            mn + partMelds(po),
+                            tn + partTatsu(po),
+                            hn + partHeads(po),
+                            meldsNeeded,
+                        ) <= 0
+                    ) {
+                        isTenpai = true
+                        break@outer
+                    }
+                }
+            }
+            if (isTenpai) mask = mask or (1L shl tile)
+        }
+        return mask
+    }
+
     private fun sweepGroupDiscardDef(
         work: IntArray,
         outDefs: IntArray,
@@ -1007,6 +1592,98 @@ object DeficiencyFast {
             if (improved) total += avail
         }
         return total
+    }
+
+    private fun sweepGroupAcceptanceMask(
+        work: IntArray,
+        remaining: IntArray,
+        tryTile: BooleanArray,
+        startTile: Int,
+        endTile: Int,
+        groupBase: Int,
+        baseKey: Int,
+        meldsNeeded: Int,
+        baseDeficiency: Int,
+        other: IntArray,
+        otherLen: Int,
+        checkSp7: Boolean,
+        sp7Total: Int,
+        sp7Odd: Int,
+        checkSp13: Boolean,
+    ): Long {
+        var mask = 0L
+        val isHonorGroup = groupBase == 27
+        val pow5 = if (isHonorGroup) POW5_HONOR else POW5_SUIT
+        val partCache = if (isHonorGroup) honorPartCache else suitPartCache
+
+        for (tile in startTile until endTile) {
+            if (!tryTile[tile] || remaining[tile] <= 0) continue
+
+            val oldC = work[tile]
+            if (checkSp7) {
+                val newOdd = if ((oldC and 1) == 1) sp7Odd - 1 else sp7Odd + 1
+                val newSp7 = if (newOdd == 0) {
+                    if (sp7Total + 1 == 14) -1 else (14 - (sp7Total + 1) + 1) / 2
+                } else {
+                    (newOdd - 1) / 2
+                }
+                if (newSp7 < baseDeficiency) {
+                    mask = mask or (1L shl tile)
+                    continue
+                }
+            }
+
+            if (checkSp13) {
+                work[tile] = oldC + 1
+                val hit13 = Deficiency.thirteenTerminalsDeficiency(work) < baseDeficiency
+                work[tile] = oldC
+                if (hit13) {
+                    mask = mask or (1L shl tile)
+                    continue
+                }
+            }
+
+            val gNew = if (baseKey >= 0 && oldC < 4) {
+                val newKey = baseKey + pow5[tile - groupBase]
+                partCache.get(newKey) ?: run {
+                    work[tile] = oldC + 1
+                    val computed = partCache.getOrPut(newKey) {
+                        if (isHonorGroup) computeHonorParts(work, 27) else computeSuitParts(work, groupBase)
+                    }
+                    work[tile] = oldC
+                    computed
+                }
+            } else {
+                work[tile] = oldC + 1
+                val computed = if (isHonorGroup) analyzeHonors(work, 27) else analyzeSuit(work, groupBase)
+                work[tile] = oldC
+                computed
+            }
+
+            var improved = false
+            outer@ for (iNew in gNew.indices) {
+                val pn = gNew[iNew]
+                val mn = partMelds(pn)
+                val tn = partTatsu(pn)
+                val hn = partHeads(pn)
+                for (iO in 0 until otherLen) {
+                    val po = other[iO]
+                    if (scoreParts(
+                            mn + partMelds(po),
+                            tn + partTatsu(po),
+                            hn + partHeads(po),
+                            meldsNeeded,
+                        ) < baseDeficiency
+                    ) {
+                        improved = true
+                        break@outer
+                    }
+                }
+            }
+
+            if (improved) mask = mask or (1L shl tile)
+        }
+        return mask
     }
 
     // --- private --------------------------------------------------------

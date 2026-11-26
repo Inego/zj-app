@@ -1,21 +1,30 @@
 # EvEngine Strength & Architecture Roadmap
 
-**Status:** Phase A Completed; Phases B–E Proposed  
-**Baseline commit:** `2abaef2` (`main`) + Phase A empirical danger calibration (uncommitted)  
+**Status:** Phases A & B Completed; Phases C–E Proposed  
+**Baseline commit:** `3de42b2` (`main`) + Phase B blended 2-step 1-shanten EV (uncommitted)  
 **Canonical reference opponent:** `DefaultEngine` (`default` / Standard, 1200 Elo)  
 **Benchmark protocol:** Paired 4-round games (`rounds = 4`, 16 hands/game) vs `default`, always reporting Elo ± 95% CI and throughput (`hands/s`, `games/s`). CPU/throughput is priority #1; playing strength (Elo) is priority #2.
 
 ---
 
-## 1. Current Baseline & Phase A Results
+## 1. Current Baseline & Completed Phase Results
 
-### Verified progression vs `default` (4-round games, 16 hands/game)
+### Verified progression vs `default` (4-round games, 16 hands/game, `seed=20261127`)
 
-| Milestone | Games (seed) | Record (W / L / D) | Elo ± 95% CI | Net pts/game | Throughput |
-|---|---|---:|---:|---:|---:|
-| `2abaef2` (pre-Phase A) | 5,000 (`20261127`) | 3,259 / 1,720 / 21 (65.39%) | **+110.5 ± 10.1** `[+100.5, +120.7]` | +133.90 | 1,681 H/s cold / ~1,856 H/s warm |
-| **Phase A calibrated** | 5,000 (`20261127`) | **3,315 / 1,667 / 18 (66.48%)** | **+119.0 ± 10.2** `[+108.9, +129.2]` | +133.19 | 1,624 H/s cold / **~1,930–1,967 H/s warm** |
-| **Phase A calibrated (combined)** | 7,000 (`20261126`+`20261127`) | **4,667 / 2,304 / 29 (66.88%)** | **+122.0 ± 8.6** (+10.4 Elo vs `2abaef2`) | +135.72 | ~1,950 H/s warm |
+| Milestone | Games | Record (W / L / D) | Elo ± 95% CI | Net pts/game | Throughput |
+|---|---:|---:|---:|---:|---:|
+| `2e73b63` (frozen v3) | 10,000 | 6,242 / 3,733 / 25 (62.55%) | +89.1 ± 7.0 `[+82.1, +96.1]` | +117.0 | 1,514 H/s |
+| `2abaef2` (pre-Phase A) | 5,000 | 3,259 / 1,720 / 21 (65.39%) | +110.5 ± 10.1 `[+100.5, +120.7]` | +133.90 | 1,681 H/s cold (~1,856 warm) |
+| `3de42b2` (Phase A calibrated danger) | 5,000 | 3,315 / 1,667 / 18 (66.48%) | +119.0 ± 10.2 `[+108.9, +129.2]` | +133.19 | 1,624 H/s cold (~1,950 warm) |
+| **Phase B (blended 2-step 1-shanten EV)** | **5,000** | **3,425 / 1,551 / 24 (68.74%)** | **+136.9 ± 10.4** `[+126.6, +147.4]` | **+169.90** | **1,174 H/s cold (~1,260 warm)** |
+
+### Phase B findings (Exact 2-step 1-shanten EV)
+- **Merged win (`+17.9 Elo`, `+36.71 pts/game` over Phase A):**
+  - Blended `0.45 * exact2Step + 0.55 * 1-ply` at `def == 1` (`ActOnHand` when `minDefCount > 1`, plus `rankReact` `Pass`/`Call`), backed by 34-bit `Long` acceptance bitmasks (`acceptanceMaskAfterDiscard` / `acceptanceMaskFast`), fused `Hand13Context` + `tenpaiDiscardMaskAfterAdd`, and a per-decision zero-boxing `TenpaiEvCache`.
+- **Rejected Phase B trials:**
+  - `outsOnly` (2-step wait width without inner `Scoring`): regressed by −12.5 Elo — the value comes from exact post-draw Zung Jung pattern scoring combined with wait width.
+  - Pure `1.0 * exact2Step` (no 1-ply blend): gained +18 to +24 pts/game but lost ~2 Elo vs Phase A by discarding multi-draw pattern continuity and increasing variance.
+  - `scoreSoftCap` (`35`/`50`), `acc/(acc+12)` `stepAdvance`, and `noPlusOneAtDef1`: all regressed in both Elo and pts/game.
 
 ### Phase A empirical calibration findings (20,000-hand mixed sweep via `:core:evCalibrate`)
 - **Merged wins (all 4 stacked monotonically in paired 4-round ablations):**
