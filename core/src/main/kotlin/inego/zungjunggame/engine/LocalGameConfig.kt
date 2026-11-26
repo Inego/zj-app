@@ -3,6 +3,10 @@ package inego.zungjunggame.engine
 /**
  * Opponent strength for the bot seats of a local game.
  *
+ * [STANDARD] is the canonical origin, fixed at 1200 Elo and never re-anchored:
+ * every other level's rating is relative to it, measured with `:core:engineBattle`
+ * (2v2, four rounds, chicken hands allowed).
+ *
  * [id] is the persisted spelling: a stored preference or save names the level by
  * this string, so an enum constant may be renamed without losing the value.
  */
@@ -11,18 +15,18 @@ enum class BotLevel(
     val id: String,
 ) {
     /**
-     * Weakest beginner policy (~840 Elo): one-pair tunnel vision and
-     * shiny-button calling. Never passes a legal Hu.
+     * Weakest beginner policy (~796 Elo, ~404 below Standard): one-pair tunnel
+     * vision and shiny-button calling. Never passes a legal Hu.
      */
     NOVICE("novice"),
 
     /**
-     * Intermediate beginner policy (~983 Elo): myopic greedy meld reading with
-     * eager calling. Never passes a legal Hu.
+     * Intermediate beginner policy (~943 Elo, ~257 below Standard): myopic greedy
+     * meld reading with eager calling. Never passes a legal Hu.
      */
     BEGINNER("beginner"),
 
-    /** The full default policy (1200 Elo). */
+    /** The full default policy: the canonical 1200-Elo origin for every other label. */
     STANDARD("standard"),
     ;
 

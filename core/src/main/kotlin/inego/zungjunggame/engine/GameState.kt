@@ -601,7 +601,7 @@ class GameState {
         check(player in 0 until NUM_PLAYERS)
 
         if (!ENABLE_HU_SCORE_CACHE) {
-            val score = Scoring.computeHandScoreDetails(this, player, includeClaimedDiscard = false).totalScore
+            val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = false)
             return if (score > 0) score else -1
         }
 
@@ -619,7 +619,7 @@ class GameState {
             return cache.score
         }
 
-        val score = Scoring.computeHandScoreDetails(this, player, includeClaimedDiscard = false).totalScore
+        val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = false)
         cache.valid = true
         cache.handRevision = handRevisions[player]
         cache.tile = -1
@@ -639,7 +639,7 @@ class GameState {
         if (discardedTile !in 0 until NUM_TILE_TYPES) return -1
 
         if (!ENABLE_HU_SCORE_CACHE) {
-            val score = Scoring.computeHandScoreDetails(this, player, includeClaimedDiscard = true).totalScore
+            val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = true)
             return if (score > 0) score else -1
         }
 
@@ -657,7 +657,7 @@ class GameState {
             return cache.score
         }
 
-        val score = Scoring.computeHandScoreDetails(this, player, includeClaimedDiscard = true).totalScore
+        val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = true)
         cache.valid = true
         cache.handRevision = handRevisions[player]
         cache.tile = discardedTile

@@ -81,17 +81,62 @@ object Scoring {
         return chicken.components.any { it.id == PatternIds.CHICKEN_HAND }
     }
 
+    /**
+     * Fast zero-allocation winning-shape check: true iff [counts] together with
+     * [melds] declared sets forms a legal Zung Jung winning shape (regular, Seven
+     * Pairs, Thirteen Terminals, or Nine Gates — which is also regular).
+     */
+    fun isWinningShape(counts: IntArray, melds: Int): Boolean {
+        if (melds !in 0..4) return false
+        if (HuCheck.canDecompose(counts, 4 - melds)) return true
+        return melds == 0 &&
+            (HuCheck.isSevenPairsHand(counts) || HuCheck.isThirteenTerminalsHand(counts))
+    }
+
+    /**
+     * Zero-allocation exact score value matching `computeHandScoreDetails(...).totalScore`.
+     * Preferred on hot paths (AI tenpai evaluation, legal-Hu enumeration).
+     */
+    fun computeHandScoreValue(
+        ps: PlayerState,
+        playerIndex: Int,
+        eastSeat: Int = 0,
+        allowChickenHands: Boolean = true,
+        claimedDiscard: Int = -1,
+    ): Int = ScoringDetail.computeHandScoreValue(
+        ps = ps,
+        seatWindTile = SeatWinds.tileForPlayer(playerIndex, eastSeat),
+        allowChickenHands = allowChickenHands,
+        claimedDiscard = claimedDiscard,
+    )
+
+    /**
+     * Zero-allocation exact score value matching
+     * `computeHandScoreDetails(state, winner, includeClaimedDiscard).totalScore`.
+     */
+    fun computeHandScoreValue(
+        state: GameState,
+        winner: Int,
+        includeClaimedDiscard: Boolean,
+    ): Int = ScoringDetail.computeHandScoreValue(state, winner, includeClaimedDiscard)
+
     fun computeHandScoreDetails(
         state: GameState,
         winner: Int,
         includeClaimedDiscard: Boolean,
     ): HandScoreDetails {
         if (winner !in 0 until NUM_PLAYERS) return HandScoreDetails()
+        if (includeClaimedDiscard && state.lastDiscarded !in 0 until NUM_TILE_TYPES) {
+            return HandScoreDetails()
+        }
+        // Fast zero-allocation rejection for the >99% of checks that are not winning shapes.
+        if (!ScoringDetail.isWinningShapeForState(state, winner, includeClaimedDiscard)) {
+            return HandScoreDetails()
+        }
 
         val scoredHand = state.players[winner].copy()
         var claimedDiscard = -1
         if (includeClaimedDiscard) {
-            if (state.lastDiscarded !in 0 until NUM_TILE_TYPES) return HandScoreDetails()
             ++scoredHand.concealed[state.lastDiscarded]
             claimedDiscard = state.lastDiscarded
         }

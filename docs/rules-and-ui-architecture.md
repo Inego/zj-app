@@ -229,7 +229,7 @@ remain untimed.
 
 MC playouts need a preemptive worker thread, so they are desktop only (`platform.McHints`: off on Android — the worker competes with the GL thread and the search is slow there — and off on WasmGC, where `Thread.start` is a cooperative fiber that a playout loop would never yield, freezing the tab). Everywhere else HINT is `rank` only.
 
-New Game offers two weaker policies alongside **Standard** (`DefaultEngine`, 1200 Elo), mapped from `BotLevel` in `AppGraph`: **Beginner** (`GreedyMeldEngine`, ~983 Elo — myopic greedy meld extraction with eager calling) and **Novice** (`PairHunterEngine`, ~840 Elo — only the head pair is understood; every legal call and Kong is clicked immediately). Both ignore ZJ patterns and the river, play regular hands only, and always take a legal Hu. `:core:engineBattle` measures the ladder under the novice ruleset, where patternless (chicken) hands are always allowed. The level is a property of the local game (`LocalGameConfig.botLevel`, persisted with the game), and the non-human picker resolves the policy from the live game on every decision, so a resumed game keeps its level without reinstalling anything. Online tables and tutorials are unchanged.
+New Game offers two weaker policies alongside **Standard** (`DefaultEngine`, 1200 Elo), mapped from `BotLevel` in `AppGraph`: **Beginner** (`GreedyMeldEngine`, ~943 Elo — myopic greedy meld extraction with eager calling) and **Novice** (`PairHunterEngine`, ~796 Elo — only the head pair is understood; every legal call and Kong is clicked immediately). Both ignore ZJ patterns and the river, play regular hands only, and always take a legal Hu. `:core:engineBattle` measures the ladder under the novice ruleset, where patternless (chicken) hands are always allowed; Standard's 1200 is the canonical origin, so the other levels are relative to it and the scale is never re-anchored. The level is a property of the local game (`LocalGameConfig.botLevel`, persisted with the game), and the non-human picker resolves the policy from the live game on every decision, so a resumed game keeps its level without reinstalling anything. Online tables and tutorials are unchanged.
 
 All engines are policy only: an engine receives the choices enumerate already allowed and returns an index. Bots do not bypass rules. They cannot pung if enumerate did not offer Pung.
 
@@ -423,8 +423,8 @@ into the assertion.
 | `session/online/OnlineStateMapper.kt` | Wire snapshot → `TableViewState` / `PresentationFrame` |
 | `session/online/PresentationSequencer.kt` | The one transition queue, pacing, and prompt latching both modes drive |
 | `engines/DefaultEngine.kt` | Standard bot / hint policy (1200 Elo) |
-| `engines/GreedyMeldEngine.kt` | Beginner bot policy (~983 Elo): myopic greedy meld extraction, eager calling |
-| `engines/PairHunterEngine.kt` | Novice bot policy (~840 Elo): one-pair tunnel vision, shiny-button calls |
+| `engines/GreedyMeldEngine.kt` | Beginner bot policy (~943 Elo): myopic greedy meld extraction, eager calling |
+| `engines/PairHunterEngine.kt` | Novice bot policy (~796 Elo): one-pair tunnel vision, shiny-button calls |
 | `render/PlayTableView.kt` | Board from `GameState`; human-turn predicates |
 | `render/ClaimActionPanel.kt` | Buttons from `ChoiceList` |
 | `features/score/ScoreBreakdownOverlay.kt` | Pattern + settlement card |

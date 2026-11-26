@@ -196,6 +196,10 @@ object DeficiencyFast {
     private val suitPartCache = IntPartCache(4096)
     private val honorPartCache = IntPartCache(1024)
 
+    /** Base-5 positional weights `5^(8 - r)` for suits and `5^(6 - r)` for honors. */
+    private val POW5_SUIT = intArrayOf(390625, 78125, 15625, 3125, 625, 125, 25, 5, 1)
+    private val POW5_HONOR = intArrayOf(15625, 3125, 625, 125, 25, 5, 1)
+
     /** Per-thread reusable buffers for acceptance sweeps. */
     private class Scratch {
         val tryTile = BooleanArray(NUM_TILE_TYPES)
@@ -560,12 +564,32 @@ object DeficiencyFast {
         sp13Base: Int,
     ) {
         val isHonorGroup = groupBase == 27
+        val baseKey = if (isHonorGroup) packHonor7(work, 27) else packSuit9(work, groupBase)
+        val pow5 = if (isHonorGroup) POW5_HONOR else POW5_SUIT
+        val partCache = if (isHonorGroup) honorPartCache else suitPartCache
+
         for (tile in startTile until endTile) {
             val oldC = work[tile]
             if (oldC <= 0) continue
 
-            work[tile] = oldC - 1
-            val gNew = if (isHonorGroup) analyzeHonors(work, 27) else analyzeSuit(work, groupBase)
+            // O(1) incremental base-5 key update on cache hit.
+            val gNew = if (baseKey >= 0 && oldC <= 4) {
+                val newKey = baseKey - pow5[tile - groupBase]
+                partCache.get(newKey) ?: run {
+                    work[tile] = oldC - 1
+                    val computed = partCache.getOrPut(newKey) {
+                        if (isHonorGroup) computeHonorParts(work, 27) else computeSuitParts(work, groupBase)
+                    }
+                    work[tile] = oldC
+                    computed
+                }
+            } else {
+                work[tile] = oldC - 1
+                val computed = if (isHonorGroup) analyzeHonors(work, 27) else analyzeSuit(work, groupBase)
+                work[tile] = oldC
+                computed
+            }
+
             var best = meldsNeeded * 2
             outer@ for (iNew in gNew.indices) {
                 val pn = gNew[iNew]
@@ -597,12 +621,13 @@ object DeficiencyFast {
                 }
                 if (newSp7 < best) best = newSp7
                 if (sp13Base < best) {
+                    work[tile] = oldC - 1
                     val newSp13 = Deficiency.thirteenTerminalsDeficiency(work)
+                    work[tile] = oldC
                     if (newSp13 < best) best = newSp13
                 }
             }
 
-            work[tile] = oldC
             outDefs[tile] = best
         }
     }
@@ -664,6 +689,10 @@ object DeficiencyFast {
     ): Int {
         var total = 0
         val isHonorGroup = groupBase == 27
+        val baseKey = if (isHonorGroup) packHonor7(work, 27) else packSuit9(work, groupBase)
+        val pow5 = if (isHonorGroup) POW5_HONOR else POW5_SUIT
+        val partCache = if (isHonorGroup) honorPartCache else suitPartCache
+
         for (tile in startTile until endTile) {
             if (!tryTile[tile]) continue
             val avail = remaining[tile]
@@ -683,17 +712,34 @@ object DeficiencyFast {
                 }
             }
 
-            work[tile] = oldC + 1
-
             if (checkSp13) {
-                if (Deficiency.thirteenTerminalsDeficiency(work) < baseDeficiency) {
-                    work[tile] = oldC
+                work[tile] = oldC + 1
+                val hit13 = Deficiency.thirteenTerminalsDeficiency(work) < baseDeficiency
+                work[tile] = oldC
+                if (hit13) {
                     total += avail
                     continue
                 }
             }
 
-            val gNew = if (isHonorGroup) analyzeHonors(work, 27) else analyzeSuit(work, groupBase)
+            // O(1) incremental base-5 key update on cache hit (no 9-element repack or array write).
+            val gNew = if (baseKey >= 0 && oldC < 4) {
+                val newKey = baseKey + pow5[tile - groupBase]
+                partCache.get(newKey) ?: run {
+                    work[tile] = oldC + 1
+                    val computed = partCache.getOrPut(newKey) {
+                        if (isHonorGroup) computeHonorParts(work, 27) else computeSuitParts(work, groupBase)
+                    }
+                    work[tile] = oldC
+                    computed
+                }
+            } else {
+                work[tile] = oldC + 1
+                val computed = if (isHonorGroup) analyzeHonors(work, 27) else analyzeSuit(work, groupBase)
+                work[tile] = oldC
+                computed
+            }
+
             var improved = false
             outer@ for (iNew in gNew.indices) {
                 val pn = gNew[iNew]
@@ -715,7 +761,6 @@ object DeficiencyFast {
                 }
             }
 
-            work[tile] = oldC
             if (improved) total += avail
         }
         return total

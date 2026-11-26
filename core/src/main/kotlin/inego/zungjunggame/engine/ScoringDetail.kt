@@ -70,8 +70,44 @@ internal object ScoringDetail {
         var hasTerminals: Boolean = false
     }
 
+    private class ScoringScratch {
+        val countsCheck = IntArray(NUM_TILE_TYPES)
+        val workCounts = IntArray(NUM_TILE_TYPES)
+        val chowCounts = IntArray(NUM_CHOW_TYPES)
+        val tripletCounts = IntArray(NUM_SUITED_TILES)
+        val setTypes = IntArray(4)
+        val setBases = IntArray(4)
+        val facts = HandFacts()
+        val scoredHand = PlayerState()
+    }
+
+    private const val SET_PUNG = 0
+    private const val SET_CHOW = 1
+
+    private val scoringScratch = ThreadLocal.withInitial { ScoringScratch() }
+
     fun analyzeHand(ps: PlayerState): HandFacts {
         val facts = HandFacts()
+        analyzeHandInto(ps, facts)
+        return facts
+    }
+
+    fun analyzeHandInto(ps: PlayerState, facts: HandFacts) {
+        facts.meldedPungsKongs = 0
+        facts.meldedChows = 0
+        facts.totalMeldedSets = 0
+        facts.openMelds = 0
+        facts.singleSuit = -1
+        facts.kongCount = 0
+        facts.isConcealed = false
+        facts.noTerminals = true
+        facts.hasHonor = false
+        facts.mixedOneSuit = false
+        facts.pureOneSuit = false
+        facts.allHonors = true
+        facts.onlyTerminalsOrHonors = true
+        facts.hasTerminals = false
+
         var sawSuitedTile = false
         var mixedSuits = false
 
@@ -141,8 +177,363 @@ internal object ScoringDetail {
         facts.isConcealed = facts.openMelds == 0
         facts.mixedOneSuit = facts.singleSuit != -1 && facts.hasHonor
         facts.pureOneSuit = facts.singleSuit != -1 && !facts.hasHonor
+    }
 
-        return facts
+    fun isWinningShapeForState(
+        state: GameState,
+        winner: Int,
+        includeClaimedDiscard: Boolean,
+    ): Boolean {
+        val ps = state.players[winner]
+        val s = scoringScratch.get()
+        val counts = s.countsCheck
+        System.arraycopy(ps.concealed, 0, counts, 0, NUM_TILE_TYPES)
+        if (includeClaimedDiscard) {
+            ++counts[state.lastDiscarded]
+        }
+        val melds = Deficiency.countOpenMelds(ps)
+        return Scoring.isWinningShape(counts, melds)
+    }
+
+    /** Zero-allocation exact score matching `Scoring.computeHandScoreDetails(state, ...).totalScore`. */
+    fun computeHandScoreValue(
+        state: GameState,
+        winner: Int,
+        includeClaimedDiscard: Boolean,
+    ): Int {
+        if (winner !in 0 until NUM_PLAYERS) return 0
+        if (includeClaimedDiscard && state.lastDiscarded !in 0 until NUM_TILE_TYPES) return 0
+
+        val ps = state.players[winner]
+        val s = scoringScratch.get()
+        val counts = s.countsCheck
+        System.arraycopy(ps.concealed, 0, counts, 0, NUM_TILE_TYPES)
+        if (includeClaimedDiscard) {
+            ++counts[state.lastDiscarded]
+        }
+        val melds = Deficiency.countOpenMelds(ps)
+        if (!Scoring.isWinningShape(counts, melds)) return 0
+
+        val scoredHand = s.scoredHand
+        scoredHand.copyFrom(ps)
+        var claimedDiscard = -1
+        if (includeClaimedDiscard) {
+            ++scoredHand.concealed[state.lastDiscarded]
+            claimedDiscard = state.lastDiscarded
+        }
+
+        val seatWindTile = SeatWinds.tileForPlayer(winner, state.eastSeat)
+        val patterned = computeHandScoreValue(
+            ps = scoredHand,
+            seatWindTile = seatWindTile,
+            allowChickenHands = false,
+            claimedDiscard = claimedDiscard,
+        )
+        if (patterned > 320) return patterned
+
+        var contextualBonus = 0
+        if (isFinalDrawContext(state, winner, includeClaimedDiscard)) contextualBonus += 10
+        if (isFinalDiscardContext(state, includeClaimedDiscard)) contextualBonus += 10
+        if (isWinOnKongContext(state, includeClaimedDiscard)) contextualBonus += 10
+        if (isRobbingKongContext(state, includeClaimedDiscard)) contextualBonus += 10
+        if (isBlessingOfHeavenContext(state, winner, includeClaimedDiscard)) contextualBonus += 155
+        if (isBlessingOfEarthContext(state, winner, includeClaimedDiscard)) contextualBonus += 155
+
+        val combined = min(patterned + contextualBonus, 320)
+        if (combined > 0) return combined
+        return if (state.allowChickenHands) 1 else 0
+    }
+
+    /** Zero-allocation exact score matching `Scoring.computeHandScoreDetails(ps, ...).totalScore`. */
+    fun computeHandScoreValue(
+        ps: PlayerState,
+        seatWindTile: Int,
+        allowChickenHands: Boolean,
+        claimedDiscard: Int,
+    ): Int {
+        if (HuCheck.isThirteenTerminalsHand(ps.concealed)) return 160
+
+        val s = scoringScratch.get()
+        val facts = s.facts
+        analyzeHandInto(ps, facts)
+
+        if (facts.isConcealed && facts.pureOneSuit &&
+            HuCheck.isNineGatesSuit(ps.concealed, facts.singleSuit)
+        ) {
+            return 480
+        }
+
+        if (facts.isConcealed && HuCheck.isSevenPairsHand(ps.concealed)) {
+            var add = 30
+            var overCap = 0
+            if (facts.noTerminals) add += 5
+            if (facts.allHonors) add += 320
+            if (facts.mixedOneSuit) add += 40
+            if (facts.pureOneSuit) add += 80
+            val term = greaterTerminalsGroupScore(facts)
+            if (term > 320) overCap = max(overCap, term) else add += term
+            return if (overCap > 0) overCap else min(add, 320)
+        }
+
+        val setsNeeded = 4 - facts.totalMeldedSets
+        if (setsNeeded !in 0..4 || !HuCheck.canDecompose(ps.concealed, setsNeeded)) return 0
+
+        System.arraycopy(ps.concealed, 0, s.workCounts, 0, NUM_TILE_TYPES)
+        System.arraycopy(ps.openChows, 0, s.chowCounts, 0, NUM_CHOW_TYPES)
+        for (tile in 0 until NUM_SUITED_TILES) {
+            s.tripletCounts[tile] = if (ps.pungsKongs[tile] > 0) 1 else 0
+        }
+
+        val best = traverseRegularValue(
+            ps = ps,
+            facts = facts,
+            counts = s.workCounts,
+            posIn = 0,
+            setsRemaining = setsNeeded,
+            needPair = true,
+            setCount = 0,
+            pairTile = -1,
+            seatWindTile = seatWindTile,
+            claimedDiscard = claimedDiscard,
+            s = s,
+            bestSoFar = -1,
+        )
+        if (best < 0) return 0
+        if (best == 0) return if (allowChickenHands) 1 else 0
+        return best
+    }
+
+    private fun traverseRegularValue(
+        ps: PlayerState,
+        facts: HandFacts,
+        counts: IntArray,
+        posIn: Int,
+        setsRemaining: Int,
+        needPair: Boolean,
+        setCount: Int,
+        pairTile: Int,
+        seatWindTile: Int,
+        claimedDiscard: Int,
+        s: ScoringScratch,
+        bestSoFar: Int,
+    ): Int {
+        var p = posIn
+        while (p < NUM_TILE_TYPES && counts[p] == 0) ++p
+
+        if (p == NUM_TILE_TYPES) {
+            if (setsRemaining == 0 && !needPair) {
+                val leafScore = scoreRegularLeafValue(
+                    ps = ps,
+                    facts = facts,
+                    setCount = setCount,
+                    setTypes = s.setTypes,
+                    setBases = s.setBases,
+                    pairTile = pairTile,
+                    seatWindTile = seatWindTile,
+                    chowCounts = s.chowCounts,
+                    tripletCounts = s.tripletCounts,
+                    claimedDiscard = claimedDiscard,
+                )
+                return max(bestSoFar, leafScore)
+            }
+            return bestSoFar
+        }
+
+        var best = bestSoFar
+
+        if (needPair && counts[p] >= 2) {
+            counts[p] -= 2
+            best = traverseRegularValue(
+                ps, facts, counts, p, setsRemaining, false,
+                setCount, p, seatWindTile, claimedDiscard, s, best,
+            )
+            counts[p] += 2
+        }
+
+        if (setsRemaining > 0) {
+            if (counts[p] >= 3) {
+                counts[p] -= 3
+                s.setTypes[setCount] = SET_PUNG
+                s.setBases[setCount] = p
+                if (p < NUM_SUITED_TILES) ++s.tripletCounts[p]
+                best = traverseRegularValue(
+                    ps, facts, counts, p, setsRemaining - 1, needPair,
+                    setCount + 1, pairTile, seatWindTile, claimedDiscard, s, best,
+                )
+                if (p < NUM_SUITED_TILES) --s.tripletCounts[p]
+                counts[p] += 3
+            }
+
+            if (p < 27 && (p % 9) <= 6 && counts[p + 1] >= 1 && counts[p + 2] >= 1) {
+                --counts[p]
+                --counts[p + 1]
+                --counts[p + 2]
+                s.setTypes[setCount] = SET_CHOW
+                s.setBases[setCount] = p
+                val ci = chowIndexForBaseTile(p)
+                ++s.chowCounts[ci]
+                best = traverseRegularValue(
+                    ps, facts, counts, p, setsRemaining - 1, needPair,
+                    setCount + 1, pairTile, seatWindTile, claimedDiscard, s, best,
+                )
+                --s.chowCounts[ci]
+                ++counts[p]
+                ++counts[p + 1]
+                ++counts[p + 2]
+            }
+        }
+
+        return best
+    }
+
+    private fun scoreRegularLeafValue(
+        ps: PlayerState,
+        facts: HandFacts,
+        setCount: Int,
+        setTypes: IntArray,
+        setBases: IntArray,
+        pairTile: Int,
+        seatWindTile: Int,
+        chowCounts: IntArray,
+        tripletCounts: IntArray,
+        claimedDiscard: Int,
+    ): Int {
+        var add = 0
+        var overCap = 0
+
+        if (facts.isConcealed) add += 5
+
+        var allSequences = facts.meldedPungsKongs == 0
+        var allTriplets = facts.meldedChows == 0
+        var hasChows = facts.meldedChows > 0
+        var valueHonorSets = 0
+        var dragonSets = 0
+        var windSets = 0
+        var concealedTriplets = 0
+
+        val pk = ps.pungsKongs
+        if (pk[seatWindTile] > 0) ++valueHonorSets
+        for (tile in Tiles.RED..Tiles.WHITE) {
+            if (pk[tile] > 0) {
+                ++valueHonorSets
+                ++dragonSets
+            }
+        }
+        for (tile in Tiles.EAST..Tiles.NORTH) {
+            if (pk[tile] > 0) ++windSets
+        }
+        for (tile in 0 until NUM_TILE_TYPES) {
+            if (pk[tile] == PlayerState.PK_CONCEALED_KONG) ++concealedTriplets
+        }
+
+        for (i in 0 until setCount) {
+            val type = setTypes[i]
+            val base = setBases[i]
+            if (type == SET_CHOW) {
+                allTriplets = false
+                hasChows = true
+            } else {
+                allSequences = false
+                if (base == seatWindTile || isDragonTile(base)) ++valueHonorSets
+                if (isDragonTile(base)) ++dragonSets
+                if (isWindTile(base)) ++windSets
+                val fromWall = ps.concealed[base] - if (claimedDiscard == base) 1 else 0
+                if (fromWall >= 3) ++concealedTriplets
+            }
+        }
+
+        if (allSequences) add += 5
+        if (allTriplets) add += 30
+        if (facts.noTerminals) add += 5
+        if (facts.allHonors) add += 320
+        if (facts.mixedOneSuit) add += 40
+        if (facts.pureOneSuit) add += 80
+        if (valueHonorSets > 0) add += 10 * valueHonorSets
+
+        when (dragonSets) {
+            3 -> add += 130
+            2 if isDragonTile(pairTile) -> add += 40
+        }
+
+        val windPairEyes = isWindTile(pairTile)
+        when (windSets) {
+            4 -> if (400 > overCap) overCap = 400
+            3 if windPairEyes -> add += 320
+            3 -> add += 120
+            2 if windPairEyes -> add += 30
+        }
+
+        when (facts.kongCount) {
+            4 -> if (480 > overCap) overCap = 480
+            3 -> add += 120
+            2 -> add += 20
+            1 -> add += 5
+        }
+
+        val idSeq = identicalSequencesGroupScore(chowCounts)
+        if (idSeq > 320) {
+            if (idSeq > overCap) overCap = idSeq
+        } else {
+            add += idSeq
+        }
+
+        if (hasThreeSimilarSequences(chowCounts)) add += 35
+        if (hasNineTileStraight(chowCounts)) add += 40
+
+        val term = terminalsGroupScorePrimitive(ps, facts, hasChows, setCount, setTypes, setBases, pairTile)
+        if (term > 320) {
+            if (term > overCap) overCap = term
+        } else {
+            add += term
+        }
+
+        add += similarTripletsGroupScore(tripletCounts, pairTile)
+        add += consecutiveTripletsScore(tripletCounts)
+
+        when (concealedTriplets) {
+            4 -> add += 125
+            3 -> add += 30
+            2 -> add += 5
+        }
+
+        return if (overCap > 0) overCap else min(add, 320)
+    }
+
+    private fun terminalsGroupScorePrimitive(
+        ps: PlayerState,
+        facts: HandFacts,
+        hasChows: Boolean,
+        setCount: Int,
+        setTypes: IntArray,
+        setBases: IntArray,
+        pairTile: Int,
+    ): Int {
+        if (!hasChows && facts.onlyTerminalsOrHonors) {
+            if (facts.hasTerminals && !facts.hasHonor) return 400
+            if (facts.hasTerminals) return 100
+        }
+
+        if (!Tiles.isTerminalOrHonor(pairTile)) return 0
+
+        for (i in 0 until setCount) {
+            val base = setBases[i]
+            if (setTypes[i] == SET_PUNG) {
+                if (!Tiles.isTerminalOrHonor(base)) return 0
+            } else {
+                val rank = base % 9
+                if (rank != 0 && rank != 6) return 0
+            }
+        }
+        for (tile in 0 until NUM_TILE_TYPES) {
+            if (ps.pungsKongs[tile] > 0 && !Tiles.isTerminalOrHonor(tile)) return 0
+        }
+        for (chowIndex in 0 until NUM_CHOW_TYPES) {
+            if (ps.openChows[chowIndex] > 0) {
+                val rank = chowIndex % 7
+                if (rank != 0 && rank != 6) return 0
+            }
+        }
+        return if (facts.hasHonor) 40 else 50
     }
 
     fun computeThirteenTerminalsDetails(): HandScoreDetails {

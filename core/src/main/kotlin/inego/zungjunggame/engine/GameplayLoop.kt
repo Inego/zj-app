@@ -66,9 +66,10 @@ object GameplayLoop {
             allowChickenHands = allowChickenHands,
         )
         var decisions = 0
+        val choices = ChoiceList()
 
         while (!state.isTerminal()) {
-            val choices = state.enumerateChoices()
+            state.enumerateChoicesInto(choices)
             if (choices.isEmpty()) break
 
             val engineIndex = seatToEngine[state.currentPlayer]

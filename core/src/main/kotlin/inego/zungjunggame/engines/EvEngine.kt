@@ -69,7 +69,6 @@ class EvEngine(
     private val discardDefs = IntArray(NUM_TILE_TYPES)
     private val postCallDefs = IntArray(NUM_TILE_TYPES)
     private val suitCounts = IntArray(3)
-    private val honorCounts = IntArray(7)
     private val openSuitCounts = IntArray(3)
     private val suitedTripletPresent = IntArray(27)
     private val oppThreats = DoubleArray(NUM_PLAYERS)
@@ -81,12 +80,15 @@ class EvEngine(
     private val viableCallIndices = IntArray(16)
     private val kongWork = GameState()
 
+    private var lastShapeQuality: Double = 0.0
+
     override fun name(): String = "ev-v3"
 
     override fun clone(): PlayingEngine = EvEngine(config)
 
     override fun rank(state: GameState, choices: ChoiceList): IntArray {
         check(!choices.isEmpty())
+        if (choices.size == 1) return intArrayOf(0)
 
         // Always take the highest-scoring legal Hu.
         for ((kind) in choices) {
@@ -230,8 +232,8 @@ class EvEngine(
 
                 val dangerCost = config.dangerWeight * discardDanger(tile, remaining, actor)
                 --trialHand.concealed[tile]
-                val estScore = estimatePatternScore(trialHand, seatWind, remaining, plusOneDef, openMelds, lockedBase)
-                val shape = shapeQuality(trialHand, seatWind, remaining)
+                val estScore = estimatePatternAndShape(trialHand, seatWind, remaining, plusOneDef, openMelds, lockedBase)
+                val shape = lastShapeQuality
                 val winValue = 3.0 * estScore + config.denialBonus
                 val upperEv = maxProb * winValue + config.shapeWeight * shape + maxAccTie - dangerCost
                 if (upperEv <= bestEv + EV_EPS) {
@@ -527,10 +529,10 @@ class EvEngine(
         }
 
         val acc = DeficiencyFast.acceptanceCountFast(hand, remaining, def)
-        val estScore = estimatePatternScore(hand, seatWind, remaining, def, openMelds, lockedBase)
+        val estScore = estimatePatternAndShape(hand, seatWind, remaining, def, openMelds, lockedBase)
         val winProb = completionProbability(def, acc, liveWall)
         val winValue = 3.0 * estScore + config.denialBonus
-        val shape = shapeQuality(hand, seatWind, remaining)
+        val shape = lastShapeQuality
 
         // Small acceptance tie-breaker ensures monotonic preference for wider waits even
         // when probabilities are very small (high def / very late wall).
@@ -539,7 +541,7 @@ class EvEngine(
 
     /**
      * Exact tenpai (`deficiency == 0`) expected value using [HuCheck] to filter winning
-     * waits before calling [Scoring.computeHandScoreDetails].
+     * waits before calling zero-allocation [Scoring.computeHandScoreValue].
      */
     private fun evaluateTenpai(
         hand: PlayerState,
@@ -566,12 +568,12 @@ class EvEngine(
             val isWin = HuCheck.canDecompose(counts, meldsNeeded) ||
                 (isClosed && (HuCheck.isSevenPairsHand(counts) || HuCheck.isThirteenTerminalsHand(counts)))
             if (isWin) {
-                val score = Scoring.computeHandScoreDetails(
+                val score = Scoring.computeHandScoreValue(
                     ps = hand,
                     playerIndex = actor,
                     eastSeat = eastSeat,
                     allowChickenHands = allowChickenHands,
-                ).totalScore
+                )
                 if (score > 0) {
                     totalOuts += avail
                     weightedWinValue += avail * (3.0 * score + config.denialBonus)
@@ -647,10 +649,10 @@ class EvEngine(
     }
 
     /**
-     * Fast O(34) expected pattern score estimate for a `def >= 1` hand, accounting for both
-     * locked melds and **concealed / developing** Zung Jung patterns.
+     * Fused single-pass O(34) expected pattern score + shape quality + Seven Pairs
+     * parity evaluator for a `def >= 1` hand. Writes shape quality into [lastShapeQuality].
      */
-    private fun estimatePatternScore(
+    private fun estimatePatternAndShape(
         ps: PlayerState,
         seatWind: Int,
         remaining: IntArray,
@@ -666,16 +668,15 @@ class EvEngine(
             score += 5.0 // Concealed Hand (1.2)
         }
 
-        // Gather suit/honor/terminal/triplet/pair/open-meld summaries in one pass.
         suitCounts[0] = 0
         suitCounts[1] = 0
         suitCounts[2] = 0
         openSuitCounts[0] = 0
         openSuitCounts[1] = 0
         openSuitCounts[2] = 0
-        honorCounts.fill(0)
 
         var openHonors = 0
+        var totalHonors = 0
         var openTainted = 0
         var concealedTainted = 0
         var openChowTotal = 0
@@ -684,48 +685,124 @@ class EvEngine(
         var concealedTriplets = 0
         var totalTriplets = 0
         var livePairs = 0
+        var sp7Total = 0
+        var sp7Odd = 0
+        var q = 0.0
 
         val concealed = ps.concealed
         val pungsKongs = ps.pungsKongs
-        for (t in 0 until NUM_TILE_TYPES) {
+
+        // Suited tiles (0..26): pattern counts + Seven Pairs parity + shape quality in one pass.
+        for (s in 0 until 3) {
+            val base = s * 9
+            var sc = 0
+            var osc = 0
+            for (r in 0 until 9) {
+                val t = base + r
+                val c = concealed[t]
+                if (!isClosed) {
+                    val pk = pungsKongs[t]
+                    if (pk != PlayerState.PK_NONE) {
+                        openPungKongTotal++
+                        totalTriplets++
+                        if (pk == PlayerState.PK_CONCEALED_KONG) declaredConcealedKongs++
+                        sc += 3
+                        osc += 3
+                        if (r == 0 || r == 8) openTainted += 3
+                    }
+                }
+                if (c <= 0) continue
+
+                sc += c
+                if (r == 0 || r == 8) concealedTainted += c
+                sp7Total += c
+                if ((c and 1) == 1) ++sp7Odd
+
+                if (c >= 3) {
+                    concealedTriplets++
+                    totalTriplets++
+                } else if (c == 2 && remaining[t] >= 1) {
+                    livePairs++
+                }
+
+                val hasLeft1 = r >= 1 && concealed[t - 1] > 0
+                val hasRight1 = r <= 7 && concealed[t + 1] > 0
+                val hasLeft2 = r >= 2 && concealed[t - 2] > 0
+                val hasRight2 = r <= 6 && concealed[t + 2] > 0
+
+                if (c == 1 && !hasLeft1 && !hasRight1 && !hasLeft2 && !hasRight2) {
+                    q -= when (r) {
+                        0, 8 -> 2.8
+                        1, 7 -> 1.4
+                        else -> 0.5
+                    }
+                } else {
+                    if (hasRight1) q += if (r in 1..6) 1.4 else 0.6
+                    if (hasRight2) q += 0.45
+                    if (c >= 2 && (hasLeft1 || hasRight1)) q += 1.2
+                }
+            }
+            suitCounts[s] = sc
+            openSuitCounts[s] = osc
+        }
+
+        // Honor tiles (27..33): pattern counts + Value Honors + Dragons + shape quality in one pass.
+        var dragonSets = 0
+        var dragonPairs = 0
+        for (t in Tiles.EAST..Tiles.WHITE) {
             val c = concealed[t]
             val pk = if (isClosed) PlayerState.PK_NONE else pungsKongs[t]
+            val isDragon = t >= Tiles.RED
+            val isValue = isDragon || t == seatWind
 
             if (pk != PlayerState.PK_NONE) {
                 openPungKongTotal++
                 totalTriplets++
                 if (pk == PlayerState.PK_CONCEALED_KONG) declaredConcealedKongs++
-                if (t < 27) {
-                    val s = t / 9
-                    suitCounts[s] += 3
-                    openSuitCounts[s] += 3
-                    val r = t % 9
-                    if (r == 0 || r == 8) openTainted += 3
-                } else {
-                    honorCounts[t - 27] += 3
-                    openHonors += 3
-                    openTainted += 3
-                }
+                totalHonors += 3
+                openHonors += 3
+                openTainted += 3
+                if (isDragon) dragonSets++
             }
 
-            if (c > 0) {
-                if (t < 27) {
-                    suitCounts[t / 9] += c
-                    val r = t % 9
-                    if (r == 0 || r == 8) concealedTainted += c
-                } else {
-                    honorCounts[t - 27] += c
-                    concealedTainted += c
-                }
+            if (c <= 0) continue
+            totalHonors += c
+            concealedTainted += c
+            sp7Total += c
+            if ((c and 1) == 1) ++sp7Odd
 
-                if (c >= 3) {
-                    concealedTriplets++
-                    totalTriplets++
-                } else if (c == 2) {
-                    if (remaining[t] >= 1) livePairs++
+            val rem = remaining[t].coerceIn(0, 3)
+            if (c >= 3) {
+                concealedTriplets++
+                totalTriplets++
+                if (pk == PlayerState.PK_NONE) {
+                    if (isValue) score += 10.0
+                    if (isDragon) dragonSets++
                 }
+            } else if (c == 2) {
+                if (rem >= 1) livePairs++
+                if (pk == PlayerState.PK_NONE) {
+                    if (isValue) {
+                        score += when {
+                            rem >= 2 -> 6.5
+                            rem == 1 -> 3.0
+                            else -> 0.0
+                        }
+                    }
+                    if (isDragon) dragonPairs++
+                }
+                if (rem == 0) {
+                    q -= 1.0
+                } else if (isValue) {
+                    q += 1.5
+                }
+            } else {
+                // c == 1: isolated honor singleton
+                val scarcity = (3 - rem) * 0.8
+                q -= if (isValue) (2.4 + scarcity) else (4.2 + scarcity)
             }
         }
+        lastShapeQuality = q
 
         if (!isClosed) {
             val openChows = ps.openChows
@@ -741,43 +818,6 @@ class EvEngine(
             }
         }
 
-        // 2. Concealed Value Honors (3.1: +10 each, not already in pungsKongs)
-        var dragonSets = 0
-        var dragonPairs = 0
-        for (d in 0 until 3) {
-            val t = Tiles.RED + d
-            if (!isClosed && pungsKongs[t] != PlayerState.PK_NONE) {
-                dragonSets++
-            } else {
-                val c = concealed[t]
-                if (c >= 3) {
-                    score += 10.0
-                    dragonSets++
-                } else if (c == 2) {
-                    val rem = remaining[t]
-                    score += when {
-                        rem >= 2 -> 6.5
-                        rem == 1 -> 3.0
-                        else -> 0.0
-                    }
-                    dragonPairs++
-                }
-            }
-        }
-        // Seat wind (if not already in pungsKongs)
-        if (isClosed || pungsKongs[seatWind] == PlayerState.PK_NONE) {
-            val c = concealed[seatWind]
-            if (c >= 3) {
-                score += 10.0
-            } else if (c == 2) {
-                val rem = remaining[seatWind]
-                score += when {
-                    rem >= 2 -> 6.5
-                    rem == 1 -> 3.0
-                    else -> 0.0
-                }
-            }
-        }
         // Small / Big Three Dragons (3.2.1 +40 / 3.2.2 +130)
         if (dragonSets == 2 && dragonPairs >= 1) {
             score += 22.0
@@ -815,8 +855,6 @@ class EvEngine(
 
         // 5. All Chows (1.3: +5) — no pungs/kongs, no value-honor eyes
         if (openPungKongTotal == 0 && concealedTriplets == 0) {
-            var totalHonors = 0
-            for (h in honorCounts) totalHonors += h
             if (totalHonors == 0) {
                 score += 3.5
             } else if (totalHonors == 1) {
@@ -846,8 +884,6 @@ class EvEngine(
             val suitedTotal = suitCounts[0] + suitCounts[1] + suitCounts[2]
             val maxSuit = suitCounts[targetSuit]
             val otherSuited = suitedTotal - maxSuit
-            var totalHonors = 0
-            for (h in honorCounts) totalHonors += h
 
             val pureCredit = if (openHonors == 0) {
                 when (otherSuited + totalHonors) {
@@ -894,7 +930,11 @@ class EvEngine(
 
         // 9. Seven Pairs (8.1: +30, closed only — stacks with Concealed, All Simples, Flush)
         if (isClosed) {
-            val sp7 = Deficiency.sevenPairsDeficiency(ps.concealed)
+            val sp7 = if (sp7Odd == 0) {
+                if (sp7Total == 14) -1 else (14 - sp7Total + 1) / 2
+            } else {
+                (sp7Odd - 1) / 2
+            }
             if (sp7 <= def + 1) {
                 val sp7Base = when (sp7) {
                     0 -> 30.0
@@ -916,125 +956,133 @@ class EvEngine(
     }
 
     /**
-     * Concealed + open sequence synergy: Three Similar Sequences (+35), Pure Double Chow (+10),
-     * and Nine-Tile Straight (+40). Subtracts any portion already locked in open melds so
-     * open patterns are never double-counted.
+     * Fused single-pass concealed + open sequence synergy: Three Similar Sequences (+35),
+     * Pure Double Chow (+10), and Nine-Tile Straight (+40).
      */
     private fun estimateSequencePatterns(ps: PlayerState, remaining: IntArray, hasOpenChows: Boolean): Double {
         val c = ps.concealed
         val openChows = ps.openChows
-        for (s in 0 until 3) {
-            val suitBase = s * 9
-            val chowBase = s * 7
-            for (r in 0 until 7) {
-                val ci = chowBase + r
-                if (hasOpenChows && openChows[ci] > 0) {
-                    chowPresence[ci] = 3
-                    continue
-                }
-                val t0 = suitBase + r
-                val h0 = if (c[t0] > 0) 1 else 0
-                val h1 = if (c[t0 + 1] > 0) 1 else 0
-                val h2 = if (c[t0 + 2] > 0) 1 else 0
-                val sum = h0 + h1 + h2
-                if (sum == 2) {
-                    val missing = when {
-                        h0 == 0 -> t0
-                        h1 == 0 -> t0 + 1
-                        else -> t0 + 2
-                    }
-                    chowPresence[ci] = if (remaining[missing] > 0) 2 else 1
-                } else {
-                    chowPresence[ci] = sum
-                }
-            }
-        }
 
-        var bonus = 0.0
-
-        // 6.1 Three Similar Sequences (+35)
-        var openHas3Sim = false
-        var best3Sim = 0.0
-        for (r in 0 until 7) {
-            if (hasOpenChows && openChows[r] > 0 && openChows[7 + r] > 0 && openChows[14 + r] > 0) {
-                openHas3Sim = true
-                break
-            }
-            val p0 = chowPresence[r]
-            val p1 = chowPresence[7 + r]
-            val p2 = chowPresence[14 + r]
-            val total = p0 + p1 + p2
-            val minP = min(p0, min(p1, p2))
-            val est = when {
-                total == 9 -> 33.0
-                total == 8 -> 17.0
-                total == 7 && minP >= 2 -> 6.5
-                total == 7 -> 2.5
-                else -> 0.0
-            }
-            if (est > best3Sim) best3Sim = est
-        }
-        if (!openHas3Sim) bonus += best3Sim
-
-        // 7.1 Nine-Tile Straight (+40)
-        var openHasStraight = false
-        var bestStraight = 0.0
-        for (s in 0 until 3) {
-            val base = s * 7
-            if (hasOpenChows && openChows[base] > 0 && openChows[base + 3] > 0 && openChows[base + 6] > 0) {
-                openHasStraight = true
-                break
-            }
-            val p0 = chowPresence[base]
-            val p1 = chowPresence[base + 3]
-            val p2 = chowPresence[base + 6]
-            val total = p0 + p1 + p2
-            val minP = min(p0, min(p1, p2))
-            val est = when {
-                total == 9 -> 37.0
-                total == 8 -> 18.0
-                total == 7 && minP >= 2 -> 6.5
-                total == 7 -> 2.5
-                else -> 0.0
-            }
-            if (est > bestStraight) bestStraight = est
-        }
-        if (!openHasStraight) bonus += bestStraight
-
-        // 5.1.1 Pure Double Chow (+10) — only add delta above already-locked open identical chows
         var maxOpenIdentical = 0
         if (hasOpenChows) {
             for (count in openChows) {
                 if (count > maxOpenIdentical) maxOpenIdentical = count
             }
         }
-        if (maxOpenIdentical < 2) {
-            var bestDouble = 0.0
-            for (s in 0 until 3) {
-                val suitBase = s * 9
-                val chowBase = s * 7
-                for (r in 0 until 7) {
-                    val openCount = if (hasOpenChows) openChows[chowBase + r] else 0
-                    val t0 = suitBase + r
-                    val c0 = c[t0]
-                    val c1 = c[t0 + 1]
-                    val c2 = c[t0 + 2]
+        val checkDouble = maxOpenIdentical < 2
+        val check3Sim = suitCounts[0] > 0 && suitCounts[1] > 0 && suitCounts[2] > 0
+        val checkStraightAny = suitCounts[0] >= 7 || suitCounts[1] >= 7 || suitCounts[2] >= 7
+        val needPresence = check3Sim || checkStraightAny
+
+        var bestDouble = 0.0
+        for (s in 0 until 3) {
+            if (suitCounts[s] == 0) {
+                if (needPresence) {
+                    val cb = s * 7
+                    for (r in 0 until 7) chowPresence[cb + r] = 0
+                }
+                continue
+            }
+            val suitBase = s * 9
+            val chowBase = s * 7
+            for (r in 0 until 7) {
+                val ci = chowBase + r
+                val openCount = if (hasOpenChows) openChows[ci] else 0
+                val t0 = suitBase + r
+                val c0 = c[t0]
+                val c1 = c[t0 + 1]
+                val c2 = c[t0 + 2]
+
+                if (needPresence) {
+                    if (openCount > 0) {
+                        chowPresence[ci] = 3
+                    } else {
+                        val h0 = if (c0 > 0) 1 else 0
+                        val h1 = if (c1 > 0) 1 else 0
+                        val h2 = if (c2 > 0) 1 else 0
+                        val sum = h0 + h1 + h2
+                        if (sum == 2) {
+                            val missing = when {
+                                h0 == 0 -> t0
+                                h1 == 0 -> t0 + 1
+                                else -> t0 + 2
+                            }
+                            chowPresence[ci] = if (remaining[missing] > 0) 2 else 1
+                        } else {
+                            chowPresence[ci] = sum
+                        }
+                    }
+                }
+
+                if (checkDouble && bestDouble < 9.5) {
                     val concealedComplete = min(c0, min(c1, c2))
                     val totalComplete = openCount + concealedComplete
-                    val est = if (totalComplete >= 2) {
-                        9.5
-                    } else if (totalComplete == 1) {
+                    if (totalComplete >= 2) {
+                        bestDouble = 9.5
+                    } else if (totalComplete == 1 && bestDouble < 4.0) {
                         val rem0 = if (c0 > concealedComplete) 1 else 0
                         val rem1 = if (c1 > concealedComplete) 1 else 0
                         val rem2 = if (c2 > concealedComplete) 1 else 0
-                        if (rem0 + rem1 + rem2 >= 2) 4.0 else 0.0
-                    } else {
-                        0.0
+                        if (rem0 + rem1 + rem2 >= 2) bestDouble = 4.0
                     }
-                    if (est > bestDouble) bestDouble = est
                 }
             }
-            bonus += bestDouble
+        }
+
+        var bonus = bestDouble
+
+        // 6.1 Three Similar Sequences (+35)
+        if (check3Sim) {
+            var openHas3Sim = false
+            var best3Sim = 0.0
+            for (r in 0 until 7) {
+                if (hasOpenChows && openChows[r] > 0 && openChows[7 + r] > 0 && openChows[14 + r] > 0) {
+                    openHas3Sim = true
+                    break
+                }
+                val p0 = chowPresence[r]
+                val p1 = chowPresence[7 + r]
+                val p2 = chowPresence[14 + r]
+                val total = p0 + p1 + p2
+                if (total < 7) continue
+                val minP = min(p0, min(p1, p2))
+                val est = when {
+                    total == 9 -> 33.0
+                    total == 8 -> 17.0
+                    minP >= 2 -> 6.5
+                    else -> 2.5
+                }
+                if (est > best3Sim) best3Sim = est
+            }
+            if (!openHas3Sim) bonus += best3Sim
+        }
+
+        // 7.1 Nine-Tile Straight (+40)
+        if (checkStraightAny) {
+            var openHasStraight = false
+            var bestStraight = 0.0
+            for (s in 0 until 3) {
+                if (suitCounts[s] < 7) continue
+                val base = s * 7
+                if (hasOpenChows && openChows[base] > 0 && openChows[base + 3] > 0 && openChows[base + 6] > 0) {
+                    openHasStraight = true
+                    break
+                }
+                val p0 = chowPresence[base]
+                val p1 = chowPresence[base + 3]
+                val p2 = chowPresence[base + 6]
+                val total = p0 + p1 + p2
+                if (total < 7) continue
+                val minP = min(p0, min(p1, p2))
+                val est = when {
+                    total == 9 -> 37.0
+                    total == 8 -> 18.0
+                    minP >= 2 -> 6.5
+                    else -> 2.5
+                }
+                if (est > bestStraight) bestStraight = est
+            }
+            if (!openHasStraight) bonus += bestStraight
         }
 
         return bonus
@@ -1152,76 +1200,6 @@ class EvEngine(
             else -> 0
         }
         return total
-    }
-
-    /**
-     * Clean tile-efficiency tie-breaker without unconditional flush bias.
-     *
-     * Penalizes isolated honors (strictly worse than connected suited tiles) and isolated
-     * terminals, and rewards middle/open-ended (`ryanmen`) connectivity and complex blocks.
-     */
-    private fun shapeQuality(
-        ps: PlayerState,
-        seatWind: Int,
-        remaining: IntArray,
-    ): Double {
-        val c = ps.concealed
-        var q = 0.0
-
-        for (s in 0 until 3) {
-            val base = s * 9
-            for (r in 0 until 9) {
-                val t = base + r
-                val cnt = c[t]
-                if (cnt <= 0) continue
-
-                val hasLeft1 = r >= 1 && c[t - 1] > 0
-                val hasRight1 = r <= 7 && c[t + 1] > 0
-                val hasLeft2 = r >= 2 && c[t - 2] > 0
-                val hasRight2 = r <= 6 && c[t + 2] > 0
-
-                if (cnt == 1 && !hasLeft1 && !hasRight1 && !hasLeft2 && !hasRight2) {
-                    // Isolated suited tile: terminals worst, 2/8 next, middle tiles best.
-                    q -= when (r) {
-                        0, 8 -> 2.8
-                        1, 7 -> 1.4
-                        else -> 0.5
-                    }
-                } else {
-                    // Reward open-ended adjacencies (ryanmen) over edge/gap waits.
-                    if (hasRight1) {
-                        q += if (r in 1..6) 1.4 else 0.6
-                    }
-                    if (hasRight2) {
-                        q += 0.45
-                    }
-                    // Extra credit for complex pair+adjacent blocks like 778 or 67788.
-                    if (cnt >= 2 && (hasLeft1 || hasRight1)) {
-                        q += 1.2
-                    }
-                }
-            }
-        }
-
-        // Honors: penalize isolated singletons strictly more than any connected suited tile.
-        for (t in Tiles.EAST..Tiles.WHITE) {
-            val cnt = c[t]
-            if (cnt <= 0) continue
-            val isValue = (t >= Tiles.RED) || (t == seatWind)
-            val rem = remaining[t].coerceIn(0, 3)
-            if (cnt == 1) {
-                val scarcity = (3 - rem) * 0.8
-                q -= if (isValue) (2.4 + scarcity) else (4.2 + scarcity)
-            } else if (cnt == 2) {
-                if (rem == 0) {
-                    q -= 1.0 // dead pair: fine as eyes, cannot pung
-                } else if (isValue) {
-                    q += 1.5
-                }
-            }
-        }
-
-        return q
     }
 
     /**

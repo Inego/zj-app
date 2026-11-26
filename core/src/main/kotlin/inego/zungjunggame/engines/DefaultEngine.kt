@@ -99,6 +99,9 @@ class DefaultEngine(
     /** [extrasAfterDiscard] writes value / pattern / locked here. */
     private val extrasOut = IntArray(3)
 
+    /** Reusable per-tile discard deficiency table for Phase 1 sweeps. */
+    private val discardDefs = IntArray(NUM_TILE_TYPES)
+
     /** Kong / promote scoring without allocating a fresh [GameState] each rank. */
     private val kongWork = GameState()
 
@@ -106,6 +109,7 @@ class DefaultEngine(
 
     override fun rank(state: GameState, choices: ChoiceList): IntArray {
         check(!choices.isEmpty())
+        if (choices.size == 1) return intArrayOf(0)
 
         for ((kind) in choices) {
             if (kind == ChoiceKind.Hu) {
@@ -133,13 +137,13 @@ class DefaultEngine(
 
         return rankActOnHand(
             state, state.currentPlayer, choices, rankCache, config,
-            trialHand, suitCounts, honorCounts, extrasOut, kongWork,
+            trialHand, suitCounts, honorCounts, extrasOut, discardDefs, kongWork,
         )
     }
 
     /** Observation-based ranking for online play (additive, not on PlayingEngine). */
     fun rank(obs: SeatObservation, decisionType: DecisionType, choices: ChoiceList): IntArray {
-        if (choices.isEmpty()) return intArrayOf(0)
+        if (choices.isEmpty() || choices.size == 1) return intArrayOf(0)
 
         for ((kind) in choices) {
             if (kind == ChoiceKind.Hu) {
@@ -174,6 +178,7 @@ class DefaultEngine(
             suitCounts = suitCounts,
             honorCounts = honorCounts,
             extrasOut = extrasOut,
+            discardDefs = discardDefs,
         )
     }
 
@@ -316,64 +321,88 @@ class DefaultEngine(
             else -> 0
         }
 
+        private val suitedTripletScratch = ThreadLocal.withInitial { IntArray(27) }
+
         /**
          * Strict L floor: pattern points guaranteed by open melds + declared kongs.
          * Series-aware (one score per series; 3.1 stacks per set). No eyes-dependent
          * patterns (Small Three Dragons/Winds, Small Similar Triplets, etc.).
          */
         internal fun strictLockedPatternPoints(ps: PlayerState, seatWind: Int): Int {
+            // Fast path: closed hand with no declared kongs has 0 strictly locked points.
+            var hasAnyPungKong = false
+            var hasAnyOpenChow = false
+            for (v in ps.pungsKongs) {
+                if (v != PlayerState.PK_NONE) {
+                    hasAnyPungKong = true
+                    break
+                }
+            }
+            for (c in ps.openChows) {
+                if (c > 0) {
+                    hasAnyOpenChow = true
+                    break
+                }
+            }
+            if (!hasAnyPungKong && !hasAnyOpenChow) return 0
+
             var total = 0
 
-            // 3.1 Value Honor (stackable)
-            total += lockedValueHonorPoints(ps, seatWind)
+            if (hasAnyPungKong) {
+                // 3.1 Value Honor (stackable)
+                total += lockedValueHonorPoints(ps, seatWind)
 
-            // 3.2.2 Big Three Dragons (open/declared dragon sets only)
-            var dragonSets = 0
-            for (t in Tiles.RED..Tiles.WHITE) {
-                if (ps.pungsKongs[t] != PlayerState.PK_NONE) ++dragonSets
-            }
-            if (dragonSets >= 3) total += 130
-
-            // 3.3.2 Big Three Winds / 3.3.4 Big Four Winds (no eyes → skip Small *)
-            var windSets = 0
-            for (t in Tiles.EAST..Tiles.NORTH) {
-                if (ps.pungsKongs[t] != PlayerState.PK_NONE) ++windSets
-            }
-            total += when {
-                windSets >= 4 -> 400
-                windSets == 3 -> 120
-                else -> 0
-            }
-
-            var kongCount = 0
-            var concealedKongCount = 0
-            val suitedTripletPresent = IntArray(27)
-            for (t in 0 until NUM_TILE_TYPES) {
-                val pk = ps.pungsKongs[t]
-                if (pk == PlayerState.PK_NONE) continue
-                if (pk == PlayerState.PK_OPEN_KONG || pk == PlayerState.PK_CONCEALED_KONG) {
-                    ++kongCount
-                    if (pk == PlayerState.PK_CONCEALED_KONG) ++concealedKongCount
+                // 3.2.2 Big Three Dragons (open/declared dragon sets only)
+                var dragonSets = 0
+                for (t in Tiles.RED..Tiles.WHITE) {
+                    if (ps.pungsKongs[t] != PlayerState.PK_NONE) ++dragonSets
                 }
-                if (t < 27) suitedTripletPresent[t] = 1
+                if (dragonSets >= 3) total += 130
+
+                // 3.3.2 Big Three Winds / 3.3.4 Big Four Winds (no eyes → skip Small *)
+                var windSets = 0
+                for (t in Tiles.EAST..Tiles.NORTH) {
+                    if (ps.pungsKongs[t] != PlayerState.PK_NONE) ++windSets
+                }
+                total += when {
+                    windSets >= 4 -> 400
+                    windSets == 3 -> 120
+                    else -> 0
+                }
+
+                var kongCount = 0
+                var concealedKongCount = 0
+                val suitedTripletPresent = suitedTripletScratch.get()
+                suitedTripletPresent.fill(0)
+                for (t in 0 until NUM_TILE_TYPES) {
+                    val pk = ps.pungsKongs[t]
+                    if (pk == PlayerState.PK_NONE) continue
+                    if (pk == PlayerState.PK_OPEN_KONG || pk == PlayerState.PK_CONCEALED_KONG) {
+                        ++kongCount
+                        if (pk == PlayerState.PK_CONCEALED_KONG) ++concealedKongCount
+                    }
+                    if (t < 27) suitedTripletPresent[t] = 1
+                }
+
+                // 4.2 Concealed triplets floor (concealed kongs only)
+                total += concealedTripletsSeriesLocked(concealedKongCount)
+                // 4.3 Kongs
+                total += kongsSeriesLocked(kongCount)
+
+                // 6.2.2 Three Similar Triplets (no 6.2.1 — needs eyes)
+                total += threeSimilarTripletsLocked(suitedTripletPresent)
+                // 7.2 Consecutive Triplets
+                total += consecutiveTripletsLocked(suitedTripletPresent)
             }
 
-            // 4.2 Concealed triplets floor (concealed kongs only)
-            total += concealedTripletsSeriesLocked(concealedKongCount)
-            // 4.3 Kongs
-            total += kongsSeriesLocked(kongCount)
-
-            // 5.1 Identical sequences (open chows)
-            total += identicalSequencesLocked(ps.openChows)
-            // 6.1 Three Similar Sequences
-            if (hasThreeSimilarSequencesLocked(ps.openChows)) total += 35
-            // 7.1 Nine-Tile Straight
-            if (hasNineTileStraightLocked(ps.openChows)) total += 40
-
-            // 6.2.2 Three Similar Triplets (no 6.2.1 — needs eyes)
-            total += threeSimilarTripletsLocked(suitedTripletPresent)
-            // 7.2 Consecutive Triplets
-            total += consecutiveTripletsLocked(suitedTripletPresent)
+            if (hasAnyOpenChow) {
+                // 5.1 Identical sequences (open chows)
+                total += identicalSequencesLocked(ps.openChows)
+                // 6.1 Three Similar Sequences
+                if (hasThreeSimilarSequencesLocked(ps.openChows)) total += 35
+                // 7.1 Nine-Tile Straight
+                if (hasNineTileStraightLocked(ps.openChows)) total += 40
+            }
 
             return total
         }
@@ -793,9 +822,11 @@ class DefaultEngine(
             }
             if (!hasPass) return intArrayOf(0)
 
+            // Phase 1: check pass deficiency & locked points only — skip pass acceptance/extras
+            // when no reaction call passes the call-gate (the common case).
             val pass = scoreReactionChoice(
                 hand, passIndex, choices[passIndex], discarded, seatWind, remaining,
-                withAcceptance = true, withExtras = true, cache = cache, cfg = cfg,
+                withAcceptance = false, withExtras = false, cache = cache, cfg = cfg,
                 trialHand = trialHand, suitCounts = suitCounts, honorCounts = honorCounts,
             )
 
@@ -831,6 +862,11 @@ class DefaultEngine(
 
             if (improving.isEmpty()) return intArrayOf(passIndex)
 
+            // Now compute full pass metrics once for Phase 2 comparison.
+            pass.acceptance = DeficiencyFast.acceptanceCountFast(hand, remaining, pass.deficiency, cache)
+            pass.value = shapeValue(hand, seatWind, cfg, remaining, suitCounts, honorCounts)
+            pass.patternValue = patternFloorPoints(hand, seatWind)
+
             var minDef = pass.deficiency
             for ((_, deficiency) in improving) minDef = min(minDef, deficiency)
 
@@ -863,6 +899,7 @@ class DefaultEngine(
             suitCounts: IntArray,
             honorCounts: IntArray,
             extrasOut: IntArray,
+            discardDefs: IntArray,
             kongWork: GameState,
         ): IntArray {
             val remaining = state.unknownTileCountsByPlayer[actor]
@@ -872,13 +909,19 @@ class DefaultEngine(
             val phase1 = ArrayList<ScoredIndex>()
 
             var needsWork = false
+            var hasDiscards = false
             for ((kind) in choices) {
+                if (kind == ChoiceKind.Discard) hasDiscards = true
                 if (kind == ChoiceKind.ConcealedKong ||
                     kind == ChoiceKind.PromoteKong ||
                     kind == ChoiceKind.Keep
                 ) {
                     needsWork = true
                 }
+            }
+
+            if (hasDiscards) {
+                DeficiencyFast.discardDeficienciesFast(hand, discardDefs)
             }
 
             val work = if (needsWork) {
@@ -891,9 +934,12 @@ class DefaultEngine(
             for ((i, element) in choices.withIndex()) {
                 when (element.kind) {
                     ChoiceKind.Discard -> {
+                        val tile = element.tile()
+                        check(tile in 0 until NUM_TILE_TYPES)
+                        check(hand.concealed[tile] > 0)
                         val s = ScoredIndex()
                         s.index = i
-                        s.deficiency = deficiencyAfterDiscard(hand, element.tile(), cache, trialHand)
+                        s.deficiency = discardDefs[tile]
                         phase1.add(s)
                     }
                     ChoiceKind.ConcealedKong, ChoiceKind.PromoteKong -> {
@@ -906,8 +952,6 @@ class DefaultEngine(
                         )
                     }
                     ChoiceKind.Keep -> {
-                        // Keep = decline this concealed kong; score as best discard from current hand
-                        // (further sequential kong gates are resolved on later decisions).
                         phase1.add(
                             scoreKeepAsBestDiscard(
                                 hand = hand,
@@ -922,6 +966,7 @@ class DefaultEngine(
                                 suitCounts = suitCounts,
                                 honorCounts = honorCounts,
                                 extrasOut = extrasOut,
+                                discardDefs = discardDefs,
                             ),
                         )
                     }
@@ -934,6 +979,14 @@ class DefaultEngine(
             var minDef = phase1[0].deficiency
             for (i in 1 until phase1.size) minDef = min(minDef, phase1[i].deficiency)
 
+            // Copy hand once and mutate concealed[tile] in place across all Discard finalists.
+            if (hasDiscards) {
+                trialHand.copyFrom(hand)
+                trialHand.activeConcealedTileCount = -1
+            }
+            val basePatternFloor = if (hasDiscards) patternFloorPoints(hand, seatWind) else 0
+            val baseLockedVH = if (hasDiscards) lockedValueHonorPoints(hand, seatWind) else 0
+
             val finalists = ArrayList<ScoredIndex>()
             for ((index, deficiency) in phase1) {
                 if (deficiency != minDef) continue
@@ -945,16 +998,14 @@ class DefaultEngine(
                             index = index,
                             deficiency = deficiency,
                         )
-                        out.acceptance = acceptanceAfterDiscard(
-                            hand, tile, remaining, minDef, cache, trialHand,
+                        --trialHand.concealed[tile]
+                        out.acceptance = DeficiencyFast.acceptanceCountFast(
+                            trialHand, remaining, minDef, cache,
                         )
-                        extrasAfterDiscard(
-                            hand, tile, seatWind, remaining, cfg,
-                            trialHand, suitCounts, honorCounts, extrasOut,
-                        )
-                        out.value = extrasOut[0]
-                        out.patternValue = extrasOut[1]
-                        out.lockedPoints = extrasOut[2]
+                        out.value = shapeValue(trialHand, seatWind, cfg, remaining, suitCounts, honorCounts)
+                        ++trialHand.concealed[tile]
+                        out.patternValue = basePatternFloor
+                        out.lockedPoints = baseLockedVH
                         finalists.add(out)
                     }
                     ChoiceKind.Keep -> {
@@ -972,6 +1023,7 @@ class DefaultEngine(
                                 suitCounts = suitCounts,
                                 honorCounts = honorCounts,
                                 extrasOut = extrasOut,
+                                discardDefs = discardDefs,
                             ),
                         )
                     }
@@ -1007,27 +1059,36 @@ class DefaultEngine(
             suitCounts: IntArray,
             honorCounts: IntArray,
             extrasOut: IntArray,
+            discardDefs: IntArray,
         ): ScoredIndex {
             hand.ensureActiveConcealedTiles()
+            DeficiencyFast.discardDeficienciesFast(hand, discardDefs)
+            if (withAcceptance || withExtras) {
+                trialHand.copyFrom(hand)
+                trialHand.activeConcealedTileCount = -1
+            }
+            val basePatternFloor = if (withExtras) patternFloorPoints(hand, seatWind) else 0
+            val baseLockedVH = if (withExtras) lockedValueHonorPoints(hand, seatWind) else 0
+
             var best: ScoredIndex? = null
             for (idx in 0 until hand.activeConcealedTileCount) {
                 val tile = hand.activeConcealedTiles[idx]
                 if (hand.concealed[tile] <= 0) continue
-                val def = deficiencyAfterDiscard(hand, tile, cache, trialHand)
+                val def = discardDefs[tile]
                 val cand = ScoredIndex(index = choiceIndex, deficiency = def)
-                if (withAcceptance) {
-                    cand.acceptance = acceptanceAfterDiscard(
-                        hand, tile, remaining, def, cache, trialHand,
-                    )
-                }
-                if (withExtras) {
-                    extrasAfterDiscard(
-                        hand, tile, seatWind, remaining, cfg,
-                        trialHand, suitCounts, honorCounts, extrasOut,
-                    )
-                    cand.value = extrasOut[0]
-                    cand.patternValue = extrasOut[1]
-                    cand.lockedPoints = extrasOut[2]
+                if (withAcceptance || withExtras) {
+                    --trialHand.concealed[tile]
+                    if (withAcceptance) {
+                        cand.acceptance = DeficiencyFast.acceptanceCountFast(
+                            trialHand, remaining, def, cache,
+                        )
+                    }
+                    if (withExtras) {
+                        cand.value = shapeValue(trialHand, seatWind, cfg, remaining, suitCounts, honorCounts)
+                        cand.patternValue = basePatternFloor
+                        cand.lockedPoints = baseLockedVH
+                    }
+                    ++trialHand.concealed[tile]
                 }
                 if (best == null) {
                     best = cand
@@ -1052,6 +1113,7 @@ class DefaultEngine(
             suitCounts: IntArray,
             honorCounts: IntArray,
             extrasOut: IntArray,
+            discardDefs: IntArray,
         ): IntArray {
             val hand = obs.player
             val remaining = obs.remainingTiles
@@ -1079,14 +1141,19 @@ class DefaultEngine(
                 return intArrayOf(0)
             }
 
+            DeficiencyFast.discardDeficienciesFast(hand, discardDefs)
+
             // Mixed with discards: Phase 1 min deficiency of Discard and Keep
             val phase1 = ArrayList<ScoredIndex>()
             for ((i, element) in choices.withIndex()) {
                 when (element.kind) {
                     ChoiceKind.Discard -> {
+                        val tile = element.tile()
+                        check(tile in 0 until NUM_TILE_TYPES)
+                        check(hand.concealed[tile] > 0)
                         val s = ScoredIndex()
                         s.index = i
-                        s.deficiency = deficiencyAfterDiscard(hand, element.tile(), cache, trialHand)
+                        s.deficiency = discardDefs[tile]
                         phase1.add(s)
                     }
                     ChoiceKind.Keep -> {
@@ -1104,6 +1171,7 @@ class DefaultEngine(
                                 suitCounts = suitCounts,
                                 honorCounts = honorCounts,
                                 extrasOut = extrasOut,
+                                discardDefs = discardDefs,
                             ),
                         )
                     }
@@ -1158,6 +1226,11 @@ class DefaultEngine(
             var minDef = phase1[0].deficiency
             for (i in 1 until phase1.size) minDef = min(minDef, phase1[i].deficiency)
 
+            trialHand.copyFrom(hand)
+            trialHand.activeConcealedTileCount = -1
+            val basePatternFloor = patternFloorPoints(hand, seatWind)
+            val baseLockedVH = lockedValueHonorPoints(hand, seatWind)
+
             val finalists = ArrayList<ScoredIndex>()
             for ((index, deficiency) in phase1) {
                 if (deficiency != minDef) continue
@@ -1169,16 +1242,14 @@ class DefaultEngine(
                             index = index,
                             deficiency = deficiency,
                         )
-                        out.acceptance = acceptanceAfterDiscard(
-                            hand, tile, remaining, minDef, cache, trialHand,
+                        --trialHand.concealed[tile]
+                        out.acceptance = DeficiencyFast.acceptanceCountFast(
+                            trialHand, remaining, minDef, cache,
                         )
-                        extrasAfterDiscard(
-                            hand, tile, seatWind, remaining, cfg,
-                            trialHand, suitCounts, honorCounts, extrasOut,
-                        )
-                        out.value = extrasOut[0]
-                        out.patternValue = extrasOut[1]
-                        out.lockedPoints = extrasOut[2]
+                        out.value = shapeValue(trialHand, seatWind, cfg, remaining, suitCounts, honorCounts)
+                        ++trialHand.concealed[tile]
+                        out.patternValue = basePatternFloor
+                        out.lockedPoints = baseLockedVH
                         finalists.add(out)
                     }
                     ChoiceKind.Keep -> {
@@ -1196,6 +1267,7 @@ class DefaultEngine(
                                 suitCounts = suitCounts,
                                 honorCounts = honorCounts,
                                 extrasOut = extrasOut,
+                                discardDefs = discardDefs,
                             ),
                         )
                     }
