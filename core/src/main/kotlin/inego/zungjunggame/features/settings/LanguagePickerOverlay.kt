@@ -12,6 +12,7 @@ import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.ui.CloseButton
+import inego.zungjunggame.render.ui.FittedLabel
 import inego.zungjunggame.render.ui.OverlayChrome
 import inego.zungjunggame.render.ui.OverlayForm
 import inego.zungjunggame.ui.GestureSurface
@@ -170,18 +171,11 @@ class LanguagePickerOverlay : Disposable, GestureSurface<ModalVerdict> {
         val titleFont = Fonts.labelActive
         val itemFont = Fonts.button
         val title = L10n.get("menu.language_title")
-        val titleW = Fonts.textWidth(titleFont, title)
 
-        // The ✕ sits in the title's band, so its slot is part of the header the
-        // card must be wide enough to hold. Sizes are read from the control, not
-        // its last layout, which is 0 on the first frame.
-        val closeInset = CloseButton.cornerInset()
-        val closeSide = CloseButton.defaultSide()
-        val closeSlot = closeInset + closeSide + Fonts.px(10f)
         itemH = max(Fonts.px(48f), itemFont.lineHeight + Fonts.px(22f))
         itemGap = Fonts.px(8f)
 
-        var contentW = titleW
+        var contentW = 0f
         for (locale in locales) {
             val label = LocaleController.endonym(locale)
             contentW = max(contentW, Fonts.textWidth(itemFont, label))
@@ -192,8 +186,7 @@ class LanguagePickerOverlay : Disposable, GestureSurface<ModalVerdict> {
             title = title,
             minWidth = if (touch) max(Fonts.px(240f), screenW * 0.36f) else Fonts.px(240f),
             chrome = OverlayForm.Chrome.StickyHeader,
-            closeWidth = closeSlot,
-            closeHeight = closeSide,
+            hasClose = true,
             sections = { rhythm, _ ->
                 itemH = max(rhythm.rowH, Fonts.px(44f))
                 itemGap = Fonts.px(8f)
@@ -222,24 +215,25 @@ class LanguagePickerOverlay : Disposable, GestureSurface<ModalVerdict> {
             batch, px, panel.left, panel.bottom, panel.width, panel.height,
             AppPalette.panel,
         )
-        // The title is sticky chrome, so the ✕ is the card's corner control, not
-        // part of the scrolled list.
-        closeButton.layoutTopRight(panel.left, panel.bottom, panel.width, panel.height, closeInset)
-
-        Fonts.drawText(
-            batch,
-            titleFont,
-            title,
-            geometry.title.left + (geometry.title.width - titleW) * 0.5f,
-            geometry.header.top,
-            Color.WHITE,
-        )
-        closeButton.render(
+        FittedLabel.draw(
             batch = batch,
-            whitePixel = px,
-            pointerWorldX = pointerWorldX,
-            pointerWorldY = pointerWorldY,
+            font = titleFont,
+            text = title,
+            left = geometry.title.left,
+            centerY = geometry.title.bottom + geometry.title.height * 0.5f,
+            maxWidth = geometry.title.width,
+            color = Color.WHITE,
+            align = FittedLabel.Align.Center,
         )
+        geometry.close?.let { close ->
+            closeButton.layoutAt(close.left, close.bottom, close.width)
+            closeButton.render(
+                batch = batch,
+                whitePixel = px,
+                pointerWorldX = pointerWorldX,
+                pointerWorldY = pointerWorldY,
+            )
+        }
 
         val hoverLocale = localeAt(body.hoverX(pointerWorldX), body.hoverY(pointerWorldY))
 

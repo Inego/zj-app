@@ -103,19 +103,25 @@ class OverlayBodyScroll {
     // ── Fit ─────────────────────────────────────────────────────────────────
 
     /**
-     * Width available to content inside a [panelW]-wide card, after [insetX]
-     * horizontal inset **and** the scrollbar strip.
+     * Width available to content inside a [panelW]-wide card, with [leftInset]
+     * on the left and at least [rightInset] on the right — floored at
+     * `[rim] + [VerticalScrollbar.gutterWidth]` so the right edge always clears
+     * the scrollbar strip without stacking a second dead gutter on top of
+     * padding that already clears it.
      *
-     * The strip is subtracted unconditionally, whether or not this body happens
-     * to be overflowing. A width that depended on the answer it helps decide is
-     * circular: measuring at the full gutter and narrowing once the content
+     * The floor applies unconditionally, whether or not this body happens to be
+     * overflowing. A width that depended on the answer it helps decide is
+     * circular: measuring without the strip and narrowing once the content
      * overflowed re-wraps every line of prose at the moment the bar appears, so
      * the content changes height because of the change in width, and the whole
-     * column jumps — the control that was just pressed included. [gutter] is the
-     * price of not being able to jump, and it is the same few px either way.
+     * column jumps — the control that was just pressed included.
      */
-    fun measureWidth(panelW: Float, insetX: Float): Float =
-        (panelW - insetX - VerticalScrollbar.gutterWidth()).coerceAtLeast(0f)
+    fun measureWidth(
+        panelW: Float,
+        leftInset: Float,
+        rightInset: Float = leftInset,
+        rim: Float = 0f,
+    ): Float = (panelW - leftInset - max(rightInset, rim + VerticalScrollbar.gutterWidth())).coerceAtLeast(0f)
 
     /**
      * Size the card around sticky [chromeH] and a hugging body, center it in

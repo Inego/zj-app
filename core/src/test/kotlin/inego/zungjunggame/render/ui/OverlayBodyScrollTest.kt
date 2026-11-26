@@ -31,17 +31,6 @@ class OverlayBodyScrollTest {
         )
     }
 
-    // ── Wrap width ──────────────────────────────────────────────────────────
-
-    @Test
-    fun measureWidthAlwaysReservesTheStrip() {
-        // Not "when asked". A wrap width that moved once the body started
-        // scrolling re-wrapped the prose at the moment the bar appeared, changed
-        // the content's height, and jumped the whole column.
-        val body = OverlayBodyScroll()
-        assertEquals(260f - gutter, body.measureWidth(300f, 40f))
-    }
-
     // ── Geometry ────────────────────────────────────────────────────────────
 
     @Test

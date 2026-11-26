@@ -514,21 +514,18 @@ class SettingsOverlay : Disposable, GestureSurface<SettingsVerdict> {
         } else {
             0f
         }
-        val sliderContentW = max(sliderHeaderWidth(volumeLabel, ""), digestHeaderW)
-        val contentW = max(Fonts.textWidth(titleFont, title), max(rowContentW, sliderContentW))
+        val sliderContentW = max(Fonts.px(220f), max(sliderHeaderWidth(volumeLabel, ""), digestHeaderW))
+        val contentW = max(rowContentW, sliderContentW)
         // Keep each slider's header fitted to the widest value it can show, so
         // the scale does not breathe as the digest cadence changes.
         slider.headerFitWidth = sliderHeaderRunW(volumeLabel, "")
         digestSlider.headerFitWidth = digestHeaderRunW
 
-        val closeInset = CloseButton.cornerInset()
-        val closeSide = CloseButton.defaultSide()
         val spec = OverlayForm.Spec(
             title = title,
-            minWidth = Fonts.px(280f),
+            minWidth = 0f,
             chrome = OverlayForm.Chrome.WholeCard,
-            closeWidth = closeInset + closeSide + Fonts.px(10f),
-            closeHeight = closeSide,
+            hasClose = true,
             sections = { rhythm, rowWidth ->
                 val labelInset = Fonts.px(4f) + checkBox + checkGap
                 val labelAvail = (rowWidth - labelInset).coerceAtLeast(1f)
@@ -597,21 +594,24 @@ class SettingsOverlay : Disposable, GestureSurface<SettingsVerdict> {
         body.drawBody(batch, camera, px, pointerWorldX, pointerWorldY) {
             // Chrome belongs to the column: it sits at the content's top and is
             // clipped with the rows by the card's inner box.
-            glyphLayout.setText(titleFont, title)
-            titleFont.draw(
-                batch,
-                title,
-                geometry.title.left + (geometry.title.width - glyphLayout.width) * 0.5f,
-                geometry.header.top,
+            FittedLabel.draw(
+                batch = batch,
+                font = titleFont,
+                text = title,
+                left = geometry.title.left,
+                centerY = geometry.title.bottom + geometry.title.height * 0.5f,
+                maxWidth = geometry.title.width,
+                color = Color.WHITE,
+                align = FittedLabel.Align.Center,
             )
 
-            geometry.trailing?.let { trailing ->
-                closeButton.layoutAt(trailing.left, trailing.bottom, closeSide)
+            geometry.close?.let { close ->
+                closeButton.layoutAt(close.left, close.bottom, close.width)
                 closeButton.render(
                     batch = batch,
                     whitePixel = px,
-                    pointerWorldX = pointerWorldX,
-                    pointerWorldY = pointerWorldY,
+                    pointerWorldX = hoverX,
+                    pointerWorldY = hoverY,
                 )
             }
 

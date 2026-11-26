@@ -81,7 +81,7 @@ class OverlayForm {
             val line = Fonts.button.lineHeight
             return when (density) {
                 Density.Comfortable -> Rhythm(
-                    padX = Fonts.px(28f),
+                    padX = Fonts.px(20f),
                     padY = Fonts.px(20f),
                     titleGap = Fonts.px(16f),
                     sectionLabelGap = Fonts.px(10f),
@@ -169,9 +169,8 @@ class OverlayForm {
         val actions: Actions = Actions.None,
         /** Width of the action pair; the card is never narrower than it. */
         val actionWidth: Float = 0f,
-        /** A persistent top-right control (the ✕), present in every density. */
-        val closeWidth: Float = 0f,
-        val closeHeight: Float = 0f,
+        /** Whether the card carries the standard top-right [CloseButton] (✕). */
+        val hasClose: Boolean = false,
         /** Widest block under [tail]; 0 when the tail is narrower than the sections. */
         val tailWidth: Float = 0f,
         val sections: (Rhythm, rowWidth: Float) -> List<Section>,
@@ -193,12 +192,12 @@ class OverlayForm {
         val chrome: Chrome,
         val actions: Actions,
         val rhythm: Rhythm,
-        /** The title band: draw the title at its top, inside [title] horizontally. */
+        /** The header band spanning the title and optional close control. */
         val header: Rect,
-        /** The title's own slot, clear of a trailing control. */
+        /** The title's own slot (centred horizontally and vertically in the header, clear of [close]). */
         val title: Rect,
-        /** The ✕, top-right of the header. */
-        val trailing: Rect?,
+        /** The standard top-right [CloseButton] rect, present when [Spec.hasClose] is true. */
+        val close: Rect?,
         /** The action pair's band, present only while [actions] is `Footer`. */
         val footer: Rect?,
         val sections: List<SectionPlacement>,
@@ -253,6 +252,11 @@ class OverlayForm {
         return last ?: error("OverlayForm has no candidate")
     }
 
+    private fun horizontalInset(rhythm: Rhythm, chrome: Chrome): Float {
+        val rim = if (chrome == Chrome.WholeCard) OverlayChrome.borderPx() else 0f
+        return rhythm.padX + max(rhythm.padX, rim + VerticalScrollbar.gutterWidth())
+    }
+
     private fun canSplit(
         spec: Spec,
         rhythm: Rhythm,
@@ -261,8 +265,7 @@ class OverlayForm {
     ): Boolean {
         val probe = spec.sections(rhythm, avail.width)
         if (probe.size < 2) return false
-        return splitWidth(probe, rhythm) + rhythm.padX * 2f +
-            VerticalScrollbar.gutterWidth() <= cap
+        return splitWidth(probe, rhythm) + horizontalInset(rhythm, spec.chrome) <= cap
     }
 
     private fun place(
@@ -275,8 +278,12 @@ class OverlayForm {
     ): Result {
         val rhythm = rhythm(density)
         val resolved = spec.actions
-        val trailingW = spec.closeWidth
-        val trailingH = spec.closeHeight
+        val rim = if (spec.chrome == Chrome.WholeCard) OverlayChrome.borderPx() else 0f
+        val horizInset = horizontalInset(rhythm, spec.chrome)
+        val closeInset = if (spec.hasClose) CloseButton.cornerInset() else 0f
+        val closeSide = if (spec.hasClose) CloseButton.defaultSide() else 0f
+        val titleCloseGap = Fonts.px(10f)
+        val closeClearance = if (spec.hasClose) closeInset + closeSide + titleCloseGap else 0f
 
         val probe = spec.sections(rhythm, avail.width)
         val contentW = if (mode == Mode.SideBySide) {
@@ -285,14 +292,20 @@ class OverlayForm {
             columnWidth(probe, rhythm)
         }
         val titleW = Fonts.textWidth(Fonts.labelActive, spec.title)
+        val titleOwnedW = if (spec.hasClose) {
+            // Symmetrical clearance on both sides so a centred title stays clear of ✕.
+            titleW + closeClearance * 2f
+        } else {
+            titleW + horizInset
+        }
         val actionW = if (resolved == Actions.Footer) spec.actionWidth else 0f
         val ownedW = max(
-            max(contentW, max(spec.tailWidth, actionW)) + rhythm.padX * 2f,
-            titleW + rhythm.padX * 2f + trailingW,
+            max(contentW, max(spec.tailWidth, actionW)) + horizInset,
+            titleOwnedW,
         )
-        val desiredW = max(spec.minWidth, ownedW) + VerticalScrollbar.gutterWidth()
+        val desiredW = max(spec.minWidth, ownedW)
         val panelW = desiredW.coerceAtMost(cap).coerceAtMost(avail.width)
-        val rowWidth = body.measureWidth(panelW, rhythm.padX * 2f)
+        val rowWidth = body.measureWidth(panelW, rhythm.padX, rhythm.padX, rim)
 
         val sections = spec.sections(rhythm, rowWidth)
         val tail = spec.tail(rhythm, rowWidth)
@@ -325,7 +338,9 @@ class OverlayForm {
         val bodyContentH = sectionsH + tailH
 
         val titleLineH = Fonts.labelActive.lineHeight
-        val headerH = rhythm.padY + max(titleLineH, trailingH) + rhythm.titleGap
+        val headerTopInset = if (spec.hasClose) closeInset else rhythm.padY
+        val headerContentH = max(titleLineH, closeSide)
+        val headerFromPanelTop = headerTopInset + headerContentH + rhythm.titleGap
         val footerBand = if (resolved == Actions.Footer) {
             rhythm.blockGap + rhythm.actionH + rhythm.padY
         } else {
@@ -334,13 +349,17 @@ class OverlayForm {
 
         val panel: Rect
         val contentTop: Float
+        val wholeCardHeaderH = (headerFromPanelTop - rim).coerceAtLeast(0f)
         if (spec.chrome == Chrome.WholeCard) {
-            // The title is part of the column: it scrolls with the rows and only
-            // the card's rim stays fixed.
+            // The title and close button belong to the column: they scroll with
+            // the rows and only the card's rim stays fixed. The rim is added
+            // outside by [fitWholeCard], so subtract it from the top/bottom
+            // chrome heights so outer insets match [headerTopInset] and [padY].
+            val bottomPad = (rhythm.padY - rim).coerceAtLeast(0f)
             val fit = body.fitWholeCard(
                 avail = avail,
                 panelW = panelW,
-                chromeH = headerH + rhythm.padY,
+                chromeH = wholeCardHeaderH + bottomPad,
                 bodyContentH = bodyContentH,
                 scrollY = scrollY,
             )
@@ -355,7 +374,7 @@ class OverlayForm {
             val fit = body.fitAndPlace(
                 avail = avail,
                 panelW = panelW,
-                chromeH = headerH + footerBand,
+                chromeH = headerFromPanelTop + footerBand,
                 bodyContentH = bodyContentH,
                 bodyInset = bodyInset,
                 scrollY = scrollY,
@@ -364,35 +383,54 @@ class OverlayForm {
             contentTop = body.contentTop
         }
 
-        val rowsTop = contentTop - if (spec.chrome == Chrome.WholeCard) headerH else 0f
-        val headerTop = if (spec.chrome == Chrome.WholeCard) {
-            contentTop - rhythm.padY
-        } else {
-            panel.top - rhythm.padY
-        }
-        val trailing = if (trailingW > 0f) {
+        val rowsTop = contentTop - if (spec.chrome == Chrome.WholeCard) wholeCardHeaderH else 0f
+        val cardTop = if (spec.chrome == Chrome.WholeCard) contentTop + rim else panel.top
+        val headerTop = cardTop - headerTopInset
+        val headerCenterY = headerTop - headerContentH * 0.5f
+        val close = if (spec.hasClose) {
             Rect(
-                left = panel.right - rhythm.padX - trailingW,
-                bottom = headerTop - trailingH,
-                width = trailingW,
-                height = trailingH,
+                left = panel.right - closeInset - closeSide,
+                bottom = headerCenterY - closeSide * 0.5f,
+                width = closeSide,
+                height = closeSide,
             )
         } else {
             null
         }
-        val titleRight = if (trailing != null) trailing.left - rhythm.padX else panel.right - rhythm.padX
-        val titleSlotW = (titleRight - (panel.left + rhythm.padX)).coerceAtLeast(1f)
-        val title = Rect(
-            left = panel.left + rhythm.padX,
-            bottom = headerTop - titleLineH,
-            width = titleSlotW,
-            height = titleLineH,
-        )
+        val titleBottom = headerCenterY - titleLineH * 0.5f
+        val title = if (close != null) {
+            val symLeft = panel.left + closeClearance
+            val symW = (panel.right - closeClearance - symLeft).coerceAtLeast(0f)
+            if (symW >= titleW) {
+                Rect(
+                    left = symLeft,
+                    bottom = titleBottom,
+                    width = symW.coerceAtLeast(1f),
+                    height = titleLineH,
+                )
+            } else {
+                val asymLeft = panel.left + rhythm.padX
+                val asymRight = close.left - titleCloseGap
+                Rect(
+                    left = asymLeft,
+                    bottom = titleBottom,
+                    width = (asymRight - asymLeft).coerceAtLeast(1f),
+                    height = titleLineH,
+                )
+            }
+        } else {
+            Rect(
+                left = panel.left + rhythm.padX,
+                bottom = titleBottom,
+                width = (panelW - horizInset).coerceAtLeast(1f),
+                height = titleLineH,
+            )
+        }
         val header = Rect(
             left = panel.left + rhythm.padX,
-            bottom = headerTop - max(titleLineH, trailingH),
-            width = (panelW - rhythm.padX * 2f).coerceAtLeast(1f),
-            height = max(titleLineH, trailingH),
+            bottom = headerTop - headerContentH,
+            width = (panelW - horizInset).coerceAtLeast(1f),
+            height = headerContentH,
         )
         val footer = if (resolved == Actions.Footer) {
             Rect(
@@ -492,7 +530,7 @@ class OverlayForm {
             rhythm = rhythm,
             header = header,
             title = title,
-            trailing = trailing,
+            close = close,
             footer = footer,
             sections = placed,
             tail = tailRects,

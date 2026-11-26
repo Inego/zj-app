@@ -538,12 +538,15 @@ class NewGameSetupOverlay(
         )
 
         // Title, centred on the card whatever the density.
-        glyphLayout.setText(titleFont, title)
-        titleFont.draw(
-            batch,
-            title,
-            panel.left + (panel.width - glyphLayout.width) * 0.5f,
-            geometry.header.top,
+        FittedLabel.draw(
+            batch = batch,
+            font = titleFont,
+            text = title,
+            left = geometry.title.left,
+            centerY = geometry.title.bottom + geometry.title.height * 0.5f,
+            maxWidth = geometry.title.width,
+            color = Color.WHITE,
+            align = FittedLabel.Align.Center,
         )
 
         val hoverX = body.hoverX(pointerWorldX)
