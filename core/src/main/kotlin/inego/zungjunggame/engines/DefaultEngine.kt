@@ -102,6 +102,12 @@ class DefaultEngine(
     /** Reusable per-tile discard deficiency table for Phase 1 sweeps. */
     private val discardDefs = IntArray(NUM_TILE_TYPES)
 
+    /** Reusable 14-tile frontier snapshot for Phase 2 acceptance sweeps. */
+    private val discardCtx = DeficiencyFast.DiscardContext()
+
+    /** Reusable buffer for co-best choice indices on the discard fast path. */
+    private val bestIndicesBuf = IntArray(64)
+
     /** Kong / promote scoring without allocating a fresh [GameState] each rank. */
     private val kongWork = GameState()
 
@@ -117,9 +123,8 @@ class DefaultEngine(
             }
         }
 
-        rankCache.clear()
-
         if (state.decisionType == DecisionType.ReactToDiscard) {
+            rankCache.clear()
             return rankReact(
                 hand = state.players[state.currentPlayer],
                 remaining = state.unknownTileCountsByPlayer[state.currentPlayer],
@@ -137,7 +142,7 @@ class DefaultEngine(
 
         return rankActOnHand(
             state, state.currentPlayer, choices, rankCache, config,
-            trialHand, suitCounts, honorCounts, extrasOut, discardDefs, kongWork,
+            trialHand, suitCounts, honorCounts, extrasOut, discardDefs, discardCtx, bestIndicesBuf, kongWork,
         )
     }
 
@@ -900,13 +905,13 @@ class DefaultEngine(
             honorCounts: IntArray,
             extrasOut: IntArray,
             discardDefs: IntArray,
+            discardCtx: DeficiencyFast.DiscardContext,
+            bestIndicesBuf: IntArray,
             kongWork: GameState,
         ): IntArray {
             val remaining = state.unknownTileCountsByPlayer[actor]
             val hand = state.players[actor]
             val seatWind = state.seatWindTile(actor)
-
-            val phase1 = ArrayList<ScoredIndex>()
 
             var needsWork = false
             var hasDiscards = false
@@ -919,6 +924,64 @@ class DefaultEngine(
                     needsWork = true
                 }
             }
+
+            // Common-case zero-allocation fast path: pure discard turn (no kongs/keep).
+            if (hasDiscards && !needsWork) {
+                val openMelds = Deficiency.countOpenMelds(hand)
+                DeficiencyFast.discardDeficienciesFast(hand, openMelds, discardDefs, discardCtx)
+
+                var minDef = Int.MAX_VALUE
+                var minDefCount = 0
+                var singleMinDefIdx = -1
+                for (i in 0 until choices.size) {
+                    val element = choices[i]
+                    if (element.kind != ChoiceKind.Discard) continue
+                    val tile = element.tile()
+                    check(tile in 0 until NUM_TILE_TYPES)
+                    check(hand.concealed[tile] > 0)
+                    val d = discardDefs[tile]
+                    if (d < minDef) {
+                        minDef = d
+                        minDefCount = 1
+                        singleMinDefIdx = i
+                    } else if (d == minDef) {
+                        minDefCount++
+                    }
+                }
+                if (minDefCount == 0) return intArrayOf(0)
+                if (minDefCount == 1) return intArrayOf(singleMinDefIdx)
+
+                trialHand.copyFrom(hand)
+                trialHand.activeConcealedTileCount = -1
+                val basePatternWeighted = cfg.patternWeight * patternFloorPoints(hand, seatWind)
+                val accWeight = cfg.acceptanceWeight
+                var bestUtil = Int.MIN_VALUE
+                var bestCount = 0
+                val bestIdx = if (choices.size <= bestIndicesBuf.size) bestIndicesBuf else IntArray(choices.size)
+
+                for (i in 0 until choices.size) {
+                    val element = choices[i]
+                    if (element.kind != ChoiceKind.Discard) continue
+                    val tile = element.tile()
+                    if (discardDefs[tile] != minDef) continue
+                    val acc = DeficiencyFast.acceptanceCountAfterDiscard(discardCtx, tile, remaining, minDef)
+                    --trialHand.concealed[tile]
+                    val shape = shapeValue(trialHand, seatWind, cfg, remaining, suitCounts, honorCounts)
+                    ++trialHand.concealed[tile]
+                    val u = accWeight * acc + basePatternWeighted + shape
+                    if (u > bestUtil) {
+                        bestUtil = u
+                        bestIdx[0] = i
+                        bestCount = 1
+                    } else if (u == bestUtil) {
+                        bestIdx[bestCount++] = i
+                    }
+                }
+                return bestIdx.copyOf(bestCount)
+            }
+
+            cache.clear()
+            val phase1 = ArrayList<ScoredIndex>()
 
             if (hasDiscards) {
                 DeficiencyFast.discardDeficienciesFast(hand, discardDefs)

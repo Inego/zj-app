@@ -43,7 +43,7 @@ data class EvEngineConfig(
     /** Weight on opponent discard-danger penalty. */
     val dangerWeight: Double = 1.0,
     /** Extra EV bonus for declaring a kong that preserves or improves deficiency. */
-    val kongBonus: Double = 8.0,
+    val kongBonus: Double = 4.0,
 ) {
     companion object {
         fun defaults(): EvEngineConfig = EvEngineConfig()
@@ -66,6 +66,8 @@ class EvEngine(
     private val acceptBuf = BooleanArray(NUM_TILE_TYPES)
     private val discardDefs = IntArray(NUM_TILE_TYPES)
     private val postCallDefs = IntArray(NUM_TILE_TYPES)
+    private val discardCtx = DeficiencyFast.DiscardContext()
+    private val postCallCtx = DeficiencyFast.DiscardContext()
     private val suitCounts = IntArray(3)
     private val openSuitCounts = IntArray(3)
     private val suitedTripletPresent = IntArray(27)
@@ -75,10 +77,12 @@ class EvEngine(
     private val chowPresence = IntArray(NUM_CHOW_TYPES)
     private val bestIndicesBuf = IntArray(64)
     private val viableCallIndices = IntArray(16)
+    private val viableCallDefs = IntArray(16)
     private val kongWork = GameState()
 
     private var discardStamp: Int = 0
     private var anyOppThreat: Boolean = false
+    private var maxOppScaledThreat: Double = 0.0
 
     override fun name(): String = "ev-v3"
 
@@ -148,12 +152,14 @@ class EvEngine(
             }
         }
 
-        // Phase 1: compute exact deficiency for every discard in one incremental sweep.
+        // Phase 1: compute exact deficiency for every discard in one incremental sweep,
+        // saving the 14-tile frontier snapshot in discardCtx for Phase 2 acceptance reuse.
+        val openMelds = Deficiency.countOpenMelds(hand)
         var minDef = 99
         var minDefCount = 0
         var singleMinDefIdx = -1
         if (hasDiscards || needsKongWork) {
-            DeficiencyFast.discardDeficienciesFast(hand, discardDefs)
+            DeficiencyFast.discardDeficienciesFast(hand, openMelds, discardDefs, discardCtx)
             if (hasDiscards) {
                 for (i in 0 until choices.size) {
                     val c = choices[i]
@@ -184,8 +190,9 @@ class EvEngine(
         val allowPlusOne = liveWall > 12 && minDef > 0
 
         // Fast path: when there is only one minDef discard, no Phase 2b shanten regression,
-        // and no kong/keep alternatives, that single discard is guaranteed to win.
-        if (hasDiscards && !hasNonDiscard && !allowPlusOne && minDefCount == 1) {
+        // no late-wall fold check, and no kong/keep alternatives, that single discard wins.
+        val maybeLateFold = liveWall <= 16 && minDef >= 2 && config.dangerWeight != 0.0
+        if (hasDiscards && !hasNonDiscard && !allowPlusOne && !maybeLateFold && minDefCount == 1) {
             return intArrayOf(singleMinDefIdx)
         }
 
@@ -193,6 +200,7 @@ class EvEngine(
             analyzeOpponents(state, actor, liveWall)
         } else {
             anyOppThreat = false
+            maxOppScaledThreat = 0.0
         }
 
         val work = if (needsKongWork) {
@@ -209,7 +217,6 @@ class EvEngine(
         // Copy hand once and mutate concealed[tile] in place across all discards.
         trialHand.copyFrom(hand)
         trialHand.activeConcealedTileCount = -1
-        val openMelds = Deficiency.countOpenMelds(trialHand)
         val lockedBase = if (openMelds == 0) 0 else lockedPatternPoints(trialHand, seatWind)
         val eastSeat = state.eastSeat
         val allowChicken = state.allowChickenHands
@@ -224,18 +231,14 @@ class EvEngine(
             if (def != minDef) continue
 
             --trialHand.concealed[tile]
-            val handEv = evaluate13TileHandKnownDef(
-                hand = trialHand,
-                remaining = remaining,
-                actor = actor,
-                eastSeat = eastSeat,
-                seatWind = seatWind,
-                liveWall = liveWall,
-                allowChickenHands = allowChicken,
-                def = def,
-                openMelds = openMelds,
-                lockedBase = lockedBase,
-            )
+            val handEv = if (def <= 0) {
+                evaluateTenpai(trialHand, remaining, actor, eastSeat, liveWall, allowChicken, openMelds)
+            } else {
+                val acc = DeficiencyFast.acceptanceCountAfterDiscard(discardCtx, tile, remaining, def)
+                val estScore = estimatePatternScore(trialHand, seatWind, remaining, def, openMelds, lockedBase)
+                val winProb = completionProbability(def, acc, liveWall)
+                winProb * (3.0 * estScore + config.denialBonus) + 0.015 * acc
+            }
             ++trialHand.concealed[tile]
 
             val ev = if (anyOppThreat && config.dangerWeight != 0.0) {
@@ -284,11 +287,35 @@ class EvEngine(
                     ++trialHand.concealed[tile]
                     continue
                 }
-                val acc = DeficiencyFast.acceptanceCountFast(trialHand, remaining, plusOneDef)
+                val acc = DeficiencyFast.acceptanceCountAfterDiscard(discardCtx, tile, remaining, plusOneDef)
                 ++trialHand.concealed[tile]
 
                 val winProb = completionProbability(plusOneDef, acc, liveWall)
                 val ev = winProb * winValue + 0.015 * acc - dangerCost
+                if (ev > bestEv + EV_EPS) {
+                    bestEv = ev
+                    bestIndices[0] = i
+                    bestCount = 1
+                } else if (ev >= bestEv - EV_EPS) {
+                    bestIndices[bestCount++] = i
+                }
+            }
+        }
+
+        // Phase 2b-fold: late-wall defensive bailout when holding a hopeless 2+ shanten hand
+        // against a dangerous opponent (e.g. open flush / 3-meld threat).
+        if (maybeLateFold && maxOppScaledThreat >= 15.0) {
+            for (i in 0 until choices.size) {
+                val choice = choices[i]
+                if (choice.kind != ChoiceKind.Discard) continue
+                val tile = choice.tile()
+                if (hand.concealed[tile] <= 0) continue
+                val d = discardDefs[tile]
+                if (d <= minDef || (allowPlusOne && d == minDef + 1)) continue
+
+                val dangerCost = config.dangerWeight * discardDanger(tile, remaining)
+                // Hopeless >= 3-shanten hand in late wall has negligible win probability (~0.05 EV).
+                val ev = 0.05 - dangerCost
                 if (ev > bestEv + EV_EPS) {
                     bestEv = ev
                     bestIndices[0] = i
@@ -306,6 +333,7 @@ class EvEngine(
                 ChoiceKind.Keep -> {
                     bestDiscardEvFromHand(
                         hand = hand,
+                        openMelds = openMelds,
                         remaining = remaining,
                         actor = actor,
                         eastSeat = eastSeat,
@@ -314,6 +342,7 @@ class EvEngine(
                         allowChickenHands = allowChicken,
                         withDanger = true,
                         defBuf = discardDefs,
+                        ctx = discardCtx,
                     )
                 }
                 ChoiceKind.ConcealedKong, ChoiceKind.PromoteKong -> {
@@ -399,8 +428,11 @@ class EvEngine(
         // Phase 1: fast deficiency gate on each claim BEFORE opponent analysis or pass acceptance.
         // Any post-call discard has def >= def(postCallHand), so calls with callDef > passDef
         // strictly worsen shanten while exposing the hand and can be pruned immediately.
-        val passDef = DeficiencyFast.handDeficiencyFast(hand)
+        val openMelds = Deficiency.countOpenMelds(hand)
+        val postOpen = openMelds + 1
+        val passDef = DeficiencyFast.handDeficiencyFast(hand, openMelds)
         var viableCount = 0
+        var lastAppliedIdx = -1
         for (i in 0 until choices.size) {
             val kind = choices[i].kind
             if (kind != ChoiceKind.Chow && kind != ChoiceKind.Pung && kind != ChoiceKind.Kong) {
@@ -408,9 +440,12 @@ class EvEngine(
             }
             postCallHand.copyFrom(hand)
             if (!applyCallLocally(postCallHand, choices[i], discarded)) continue
-            val callDef = DeficiencyFast.handDeficiencyFast(postCallHand)
+            lastAppliedIdx = i
+            val callDef = DeficiencyFast.handDeficiencyFast(postCallHand, postOpen)
             if (callDef <= passDef) {
-                viableCallIndices[viableCount++] = i
+                viableCallIndices[viableCount] = i
+                viableCallDefs[viableCount] = callDef
+                viableCount++
             }
         }
         if (viableCount == 0) {
@@ -423,7 +458,6 @@ class EvEngine(
         } else {
             anyOppThreat = false
         }
-        val openMelds = Deficiency.countOpenMelds(hand)
         val lockedBase = if (openMelds == 0) 0 else lockedPatternPoints(hand, seatWind)
         val passEv = evaluate13TileHandKnownDef(
             hand = hand,
@@ -451,12 +485,14 @@ class EvEngine(
             val choice = choices[i]
             val kind = choice.kind
 
-            postCallHand.copyFrom(hand)
-            if (!applyCallLocally(postCallHand, choice, discarded)) continue
+            if (i != lastAppliedIdx) {
+                postCallHand.copyFrom(hand)
+                if (!applyCallLocally(postCallHand, choice, discarded)) continue
+                lastAppliedIdx = i
+            }
 
             val callEv = if (kind == ChoiceKind.Kong) {
-                val def = DeficiencyFast.handDeficiencyFast(postCallHand)
-                val postOpen = openMelds + 1
+                val def = viableCallDefs[v]
                 val postLocked = lockedPatternPoints(postCallHand, seatWind)
                 val baseEv = evaluate13TileHandKnownDef(
                     hand = postCallHand,
@@ -475,6 +511,7 @@ class EvEngine(
                 // Chow/Pung leaves a 14-tile-equivalent hand: compare after the best post-call discard!
                 val rawCallEv = bestDiscardEvFromHand(
                     hand = postCallHand,
+                    openMelds = postOpen,
                     remaining = remaining,
                     actor = actor,
                     eastSeat = state.eastSeat,
@@ -483,9 +520,10 @@ class EvEngine(
                     allowChickenHands = state.allowChickenHands,
                     withDanger = true,
                     defBuf = postCallDefs,
+                    ctx = postCallCtx,
                 )
                 val openPenalty = if (wasClosed) {
-                    (if (kind == ChoiceKind.Chow) 2.2 else 1.2) * earlyFactor
+                    (if (kind == ChoiceKind.Chow) 1.1 else 0.6) * earlyFactor
                 } else {
                     0.0
                 }
@@ -508,6 +546,7 @@ class EvEngine(
 
     private fun bestDiscardEvFromHand(
         hand: PlayerState,
+        openMelds: Int,
         remaining: IntArray,
         actor: Int,
         eastSeat: Int,
@@ -516,8 +555,9 @@ class EvEngine(
         allowChickenHands: Boolean,
         withDanger: Boolean,
         defBuf: IntArray,
+        ctx: DeficiencyFast.DiscardContext,
     ): Double {
-        DeficiencyFast.discardDeficienciesFast(hand, defBuf)
+        DeficiencyFast.discardDeficienciesFast(hand, openMelds, defBuf, ctx)
         var minDef = 99
         for (t in 0 until NUM_TILE_TYPES) {
             if (hand.concealed[t] > 0 && defBuf[t] < minDef) {
@@ -528,25 +568,20 @@ class EvEngine(
 
         trialHand.copyFrom(hand)
         trialHand.activeConcealedTileCount = -1
-        val openMelds = Deficiency.countOpenMelds(trialHand)
         val lockedBase = if (openMelds == 0) 0 else lockedPatternPoints(trialHand, seatWind)
 
         var best = Double.NEGATIVE_INFINITY
         for (tile in 0 until NUM_TILE_TYPES) {
             if (hand.concealed[tile] <= 0 || defBuf[tile] != minDef) continue
             --trialHand.concealed[tile]
-            var ev = evaluate13TileHandKnownDef(
-                hand = trialHand,
-                remaining = remaining,
-                actor = actor,
-                eastSeat = eastSeat,
-                seatWind = seatWind,
-                liveWall = liveWall,
-                allowChickenHands = allowChickenHands,
-                def = minDef,
-                openMelds = openMelds,
-                lockedBase = lockedBase,
-            )
+            var ev = if (minDef <= 0) {
+                evaluateTenpai(trialHand, remaining, actor, eastSeat, liveWall, allowChickenHands, openMelds)
+            } else {
+                val acc = DeficiencyFast.acceptanceCountAfterDiscard(ctx, tile, remaining, minDef)
+                val estScore = estimatePatternScore(trialHand, seatWind, remaining, minDef, openMelds, lockedBase)
+                val winProb = completionProbability(minDef, acc, liveWall)
+                winProb * (3.0 * estScore + config.denialBonus) + 0.015 * acc
+            }
             ++trialHand.concealed[tile]
             if (withDanger && anyOppThreat && config.dangerWeight != 0.0) {
                 ev -= config.dangerWeight * discardDanger(tile, remaining)
@@ -576,7 +611,7 @@ class EvEngine(
             return evaluateTenpai(hand, remaining, actor, eastSeat, liveWall, allowChickenHands, openMelds)
         }
 
-        val acc = DeficiencyFast.acceptanceCountFast(hand, remaining, def)
+        val acc = DeficiencyFast.acceptanceCountFast(hand, remaining, def, openMelds)
         val estScore = estimatePatternScore(hand, seatWind, remaining, def, openMelds, lockedBase)
         val winProb = completionProbability(def, acc, liveWall)
         val winValue = 3.0 * estScore + config.denialBonus
@@ -945,7 +980,9 @@ class EvEngine(
 
         // 8. Sequence Theme Patterns: Three Similar Sequences (6.1 +35),
         //    Pure Double Chow (5.1.1 +10), Nine-Tile Straight (7.1 +40).
-        score += estimateSequencePatterns(ps, remaining, openChowTotal > 0)
+        if (openPungKongTotal < 3) {
+            score += estimateSequencePatterns(ps, remaining, openChowTotal > 0, openPungKongTotal)
+        }
 
         // 9. Seven Pairs (8.1: +30, closed only — stacks with Concealed, All Simples, Flush)
         if (isClosed) {
@@ -978,7 +1015,12 @@ class EvEngine(
      * Fused single-pass concealed + open sequence synergy: Three Similar Sequences (+35),
      * Pure Double Chow (+10), and Nine-Tile Straight (+40).
      */
-    private fun estimateSequencePatterns(ps: PlayerState, remaining: IntArray, hasOpenChows: Boolean): Double {
+    private fun estimateSequencePatterns(
+        ps: PlayerState,
+        remaining: IntArray,
+        hasOpenChows: Boolean,
+        openPungKongTotal: Int,
+    ): Double {
         val c = ps.concealed
         val openChows = ps.openChows
 
@@ -988,9 +1030,10 @@ class EvEngine(
                 if (count > maxOpenIdentical) maxOpenIdentical = count
             }
         }
+        val canMake3Chows = openPungKongTotal <= 1
         val checkDouble = maxOpenIdentical < 2
-        val check3Sim = suitCounts[0] > 0 && suitCounts[1] > 0 && suitCounts[2] > 0
-        val checkStraightAny = suitCounts[0] >= 7 || suitCounts[1] >= 7 || suitCounts[2] >= 7
+        val check3Sim = canMake3Chows && suitCounts[0] > 0 && suitCounts[1] > 0 && suitCounts[2] > 0
+        val checkStraightAny = canMake3Chows && (suitCounts[0] >= 7 || suitCounts[1] >= 7 || suitCounts[2] >= 7)
         val needPresence = check3Sim || checkStraightAny
 
         var bestDouble = 0.0
@@ -1234,6 +1277,7 @@ class EvEngine(
             discardStamp = 1
         }
         anyOppThreat = false
+        maxOppScaledThreat = 0.0
 
         for (opp in 0 until NUM_PLAYERS) {
             if (opp == actor) {
@@ -1285,9 +1329,10 @@ class EvEngine(
             val melds = openChows + openPungs
             if (melds == 0) {
                 oppFlushSuit[opp] = -1
-                val threat = 0.02 + 0.24 * lateFactor
                 // Closed estVal = 12.0 <= 25 -> dealInPenalty = 12.0 * 1.4 = 16.8
-                oppScaledThreat[opp] = threat * 16.8
+                val scaled = (0.02 + 0.24 * lateFactor) * 16.8
+                oppScaledThreat[opp] = scaled
+                if (scaled > maxOppScaledThreat) maxOppScaledThreat = scaled
                 anyOppThreat = true
                 continue
             }
@@ -1331,7 +1376,9 @@ class EvEngine(
             } else {
                 estVal * 1.4
             }
-            oppScaledThreat[opp] = tenpaiProb * dealInPenalty
+            val scaled = tenpaiProb * dealInPenalty
+            oppScaledThreat[opp] = scaled
+            if (scaled > maxOppScaledThreat) maxOppScaledThreat = scaled
             anyOppThreat = true
         }
     }

@@ -199,6 +199,34 @@ object DeficiencyFast {
     /** Base-5 positional weights `5^(8 - r)` for suits and `5^(6 - r)` for honors. */
     private val POW5_SUIT = intArrayOf(390625, 78125, 15625, 3125, 625, 125, 25, 5, 1)
     private val POW5_HONOR = intArrayOf(15625, 3125, 625, 125, 25, 5, 1)
+    private val EMPTY_INT_ARRAY = IntArray(0)
+
+    /**
+     * Reusable per-decision 14-tile frontier snapshot populated by
+     * [discardDeficienciesFast] and consumed by [acceptanceCountAfterDiscard]
+     * so Phase 2 sweeps reuse the 3 unmodified suit/honor frontiers and the
+     * unmodified half-pair combination instead of re-analyzing all 4 groups.
+     */
+    class DiscardContext {
+        internal var openMelds: Int = 0
+        internal var meldsNeeded: Int = 0
+        internal var sp7Total: Int = 0
+        internal var sp7Odd: Int = 0
+        internal var sp13Base: Int = 99
+        internal var baseKey0: Int = -1
+        internal var baseKey1: Int = -1
+        internal var baseKey2: Int = -1
+        internal var baseKey3: Int = -1
+        internal var baseG0: IntArray = EMPTY_INT_ARRAY
+        internal var baseG1: IntArray = EMPTY_INT_ARRAY
+        internal var baseG2: IntArray = EMPTY_INT_ARRAY
+        internal var baseG3: IntArray = EMPTY_INT_ARRAY
+        internal val baseG01: IntArray = IntArray(10)
+        internal var baseG01Len: Int = 0
+        internal val baseG23: IntArray = IntArray(10)
+        internal var baseG23Len: Int = 0
+        internal val concealed: IntArray = IntArray(NUM_TILE_TYPES)
+    }
 
     /** Per-thread reusable buffers for acceptance sweeps. */
     private class Scratch {
@@ -249,11 +277,13 @@ object DeficiencyFast {
         return regularFromParts(countsIn, meldsNeeded)
     }
 
-    fun handDeficiencyFast(player: PlayerState): Int {
-        val open = Deficiency.countOpenMelds(player)
-        val meldsNeeded = max(0, 4 - open)
+    fun handDeficiencyFast(player: PlayerState): Int =
+        handDeficiencyFast(player, Deficiency.countOpenMelds(player))
+
+    fun handDeficiencyFast(player: PlayerState, openMelds: Int): Int {
+        val meldsNeeded = max(0, 4 - openMelds)
         var best = regularDeficiencyFast(player.concealed, meldsNeeded)
-        if (open == 0) {
+        if (openMelds == 0) {
             best = min(best, Deficiency.sevenPairsDeficiency(player.concealed))
             best = min(best, Deficiency.thirteenTerminalsDeficiency(player.concealed))
         }
@@ -315,14 +345,21 @@ object DeficiencyFast {
         remaining: IntArray,
         baseDeficiency: Int,
         defCache: MutableMap<Long, Int>? = null,
-    ): Int = acceptanceCountIncremental(player, remaining, baseDeficiency)
+    ): Int = acceptanceCountIncremental(player, remaining, baseDeficiency, Deficiency.countOpenMelds(player))
 
     fun acceptanceCountFast(
         player: PlayerState,
         remaining: IntArray,
         baseDeficiency: Int,
         defCache: DeficiencyCache?,
-    ): Int = acceptanceCountIncremental(player, remaining, baseDeficiency)
+    ): Int = acceptanceCountIncremental(player, remaining, baseDeficiency, Deficiency.countOpenMelds(player))
+
+    fun acceptanceCountFast(
+        player: PlayerState,
+        remaining: IntArray,
+        baseDeficiency: Int,
+        openMelds: Int,
+    ): Int = acceptanceCountIncremental(player, remaining, baseDeficiency, openMelds)
 
     /**
      * Exact incremental acceptance count: computes the 4 suit/honor Pareto frontiers
@@ -334,10 +371,10 @@ object DeficiencyFast {
         player: PlayerState,
         remaining: IntArray,
         baseDeficiency: Int,
+        open: Int,
     ): Int {
         if (baseDeficiency < 0) return 0
 
-        val open = Deficiency.countOpenMelds(player)
         val meldsNeeded = max(0, 4 - open)
         val s = scratch.get()
         val tryTile = s.tryTile
@@ -352,7 +389,7 @@ object DeficiencyFast {
                 val avail = remaining[tile]
                 if (avail <= 0) continue
                 ++trial.concealed[tile]
-                val next = handDeficiencyFast(trial)
+                val next = handDeficiencyFast(trial, open)
                 --trial.concealed[tile]
                 if (next < baseDeficiency) total += avail
             }
@@ -394,10 +431,14 @@ object DeficiencyFast {
         for (t in 27 until NUM_TILE_TYPES) if (tryTile[t]) { hasG3 = true; break }
         if (!hasG0 && !hasG1 && !hasG2 && !hasG3) return 0
 
-        val g0 = analyzeSuit(work, 0)
-        val g1 = analyzeSuit(work, 9)
-        val g2 = analyzeSuit(work, 18)
-        val g3 = analyzeHonors(work, 27)
+        val key0 = packSuit9(work, 0)
+        val key1 = packSuit9(work, 9)
+        val key2 = packSuit9(work, 18)
+        val key3 = packHonor7(work, 27)
+        val g0 = analyzeSuitKey(work, 0, key0)
+        val g1 = analyzeSuitKey(work, 9, key1)
+        val g2 = analyzeSuitKey(work, 18, key2)
+        val g3 = analyzeHonorsKey(work, 27, key3)
 
         val g01 = s.g01
         val g23 = s.g23
@@ -422,28 +463,28 @@ object DeficiencyFast {
         if (hasG0) {
             val otherLen = combineFrontiers(g1, g1.size, g23, g23Len, meldsNeeded, maxT, other)
             total += sweepGroupAcceptance(
-                work, remaining, tryTile, 0, 9, 0, meldsNeeded, baseDeficiency,
+                work, remaining, tryTile, 0, 9, 0, key0, meldsNeeded, baseDeficiency,
                 other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
             )
         }
         if (hasG1) {
             val otherLen = combineFrontiers(g0, g0.size, g23, g23Len, meldsNeeded, maxT, other)
             total += sweepGroupAcceptance(
-                work, remaining, tryTile, 9, 18, 9, meldsNeeded, baseDeficiency,
+                work, remaining, tryTile, 9, 18, 9, key1, meldsNeeded, baseDeficiency,
                 other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
             )
         }
         if (hasG2) {
             val otherLen = combineFrontiers(g01, g01Len, g3, g3.size, meldsNeeded, maxT, other)
             total += sweepGroupAcceptance(
-                work, remaining, tryTile, 18, 27, 18, meldsNeeded, baseDeficiency,
+                work, remaining, tryTile, 18, 27, 18, key2, meldsNeeded, baseDeficiency,
                 other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
             )
         }
         if (hasG3) {
             val otherLen = combineFrontiers(g01, g01Len, g2, g2.size, meldsNeeded, maxT, other)
             total += sweepGroupAcceptance(
-                work, remaining, tryTile, 27, NUM_TILE_TYPES, 27, meldsNeeded, baseDeficiency,
+                work, remaining, tryTile, 27, NUM_TILE_TYPES, 27, key3, meldsNeeded, baseDeficiency,
                 other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
             )
         }
@@ -458,9 +499,28 @@ object DeficiencyFast {
      * 3 unmodified groups are never re-analyzed across the ~11 discard candidates.
      */
     fun discardDeficienciesFast(player: PlayerState, outDefs: IntArray) {
-        val open = Deficiency.countOpenMelds(player)
-        val meldsNeeded = max(0, 4 - open)
+        discardDeficienciesFast(player, Deficiency.countOpenMelds(player), outDefs, null)
+    }
+
+    /**
+     * Same as [discardDeficienciesFast], additionally reusing precomputed [openMelds]
+     * and optionally populating [ctx] for zero-rework Phase 2 [acceptanceCountAfterDiscard]
+     * queries on the same 14-tile hand.
+     */
+    fun discardDeficienciesFast(
+        player: PlayerState,
+        openMelds: Int,
+        outDefs: IntArray,
+        ctx: DiscardContext? = null,
+    ) {
+        val meldsNeeded = max(0, 4 - openMelds)
         val s = scratch.get()
+
+        if (ctx != null) {
+            ctx.openMelds = openMelds
+            ctx.meldsNeeded = meldsNeeded
+            System.arraycopy(player.concealed, 0, ctx.concealed, 0, NUM_TILE_TYPES)
+        }
 
         if (meldsNeeded == 0) {
             val trial = s.trialHand
@@ -468,7 +528,7 @@ object DeficiencyFast {
             for (t in 0 until NUM_TILE_TYPES) {
                 if (trial.concealed[t] <= 0) continue
                 --trial.concealed[t]
-                outDefs[t] = handDeficiencyFast(trial)
+                outDefs[t] = handDeficiencyFast(trial, openMelds)
                 ++trial.concealed[t]
             }
             return
@@ -480,7 +540,7 @@ object DeficiencyFast {
         var sp7Total = 0
         var sp7Odd = 0
         var sp13Base = 99
-        if (open == 0) {
+        if (openMelds == 0) {
             for (t in 0 until NUM_TILE_TYPES) {
                 val n = work[t]
                 sp7Total += n
@@ -498,55 +558,238 @@ object DeficiencyFast {
         var hasG3 = false
         for (t in 27 until NUM_TILE_TYPES) if (work[t] > 0) { hasG3 = true; break }
 
-        val g0 = analyzeSuit(work, 0)
-        val g1 = analyzeSuit(work, 9)
-        val g2 = analyzeSuit(work, 18)
-        val g3 = analyzeHonors(work, 27)
+        val key0 = packSuit9(work, 0)
+        val key1 = packSuit9(work, 9)
+        val key2 = packSuit9(work, 18)
+        val key3 = packHonor7(work, 27)
+        val g0 = analyzeSuitKey(work, 0, key0)
+        val g1 = analyzeSuitKey(work, 9, key1)
+        val g2 = analyzeSuitKey(work, 18, key2)
+        val g3 = analyzeHonorsKey(work, 27, key3)
 
-        val g01 = s.g01
-        val g23 = s.g23
+        val g01 = ctx?.baseG01 ?: s.g01
+        val g23 = ctx?.baseG23 ?: s.g23
         val other = s.other
         val maxT = s.maxT
 
-        val g23Len = if (hasG0 || hasG1) {
+        val g23Len = if (ctx != null || hasG0 || hasG1) {
             combineFrontiers(g2, g2.size, g3, g3.size, meldsNeeded, maxT, g23)
         } else {
             0
         }
-        val g01Len = if (hasG2 || hasG3) {
+        val g01Len = if (ctx != null || hasG2 || hasG3) {
             combineFrontiers(g0, g0.size, g1, g1.size, meldsNeeded, maxT, g01)
         } else {
             0
         }
 
+        if (ctx != null) {
+            ctx.sp7Total = sp7Total
+            ctx.sp7Odd = sp7Odd
+            ctx.sp13Base = sp13Base
+            ctx.baseKey0 = key0
+            ctx.baseKey1 = key1
+            ctx.baseKey2 = key2
+            ctx.baseKey3 = key3
+            ctx.baseG0 = g0
+            ctx.baseG1 = g1
+            ctx.baseG2 = g2
+            ctx.baseG3 = g3
+            ctx.baseG01Len = g01Len
+            ctx.baseG23Len = g23Len
+        }
+
         if (hasG0) {
             val otherLen = combineFrontiers(g1, g1.size, g23, g23Len, meldsNeeded, maxT, other)
             sweepGroupDiscardDef(
-                work, outDefs, 0, 9, 0, meldsNeeded, open == 0,
+                work, outDefs, 0, 9, 0, key0, meldsNeeded, openMelds == 0,
                 other, otherLen, sp7Total, sp7Odd, sp13Base,
             )
         }
         if (hasG1) {
             val otherLen = combineFrontiers(g0, g0.size, g23, g23Len, meldsNeeded, maxT, other)
             sweepGroupDiscardDef(
-                work, outDefs, 9, 18, 9, meldsNeeded, open == 0,
+                work, outDefs, 9, 18, 9, key1, meldsNeeded, openMelds == 0,
                 other, otherLen, sp7Total, sp7Odd, sp13Base,
             )
         }
         if (hasG2) {
             val otherLen = combineFrontiers(g01, g01Len, g3, g3.size, meldsNeeded, maxT, other)
             sweepGroupDiscardDef(
-                work, outDefs, 18, 27, 18, meldsNeeded, open == 0,
+                work, outDefs, 18, 27, 18, key2, meldsNeeded, openMelds == 0,
                 other, otherLen, sp7Total, sp7Odd, sp13Base,
             )
         }
         if (hasG3) {
             val otherLen = combineFrontiers(g01, g01Len, g2, g2.size, meldsNeeded, maxT, other)
             sweepGroupDiscardDef(
-                work, outDefs, 27, NUM_TILE_TYPES, 27, meldsNeeded, open == 0,
+                work, outDefs, 27, NUM_TILE_TYPES, 27, key3, meldsNeeded, openMelds == 0,
                 other, otherLen, sp7Total, sp7Odd, sp13Base,
             )
         }
+    }
+
+    /**
+     * Exact acceptance count of `(ctx.concealed - discardTile)` reusing the 3 unmodified
+     * suit/honor frontiers and the unmodified half-pair frontier saved in [ctx] by
+     * [discardDeficienciesFast]. Bit-for-bit identical to [acceptanceCountFast] on the
+     * post-discard hand.
+     */
+    fun acceptanceCountAfterDiscard(
+        ctx: DiscardContext,
+        discardTile: Int,
+        remaining: IntArray,
+        baseDeficiency: Int,
+    ): Int {
+        if (baseDeficiency < 0) return 0
+
+        val open = ctx.openMelds
+        val meldsNeeded = ctx.meldsNeeded
+        val s = scratch.get()
+        val tryTile = s.tryTile
+        val work = s.countsWork
+        System.arraycopy(ctx.concealed, 0, work, 0, NUM_TILE_TYPES)
+        val oldDiscC = work[discardTile]
+        work[discardTile] = oldDiscC - 1
+
+        if (meldsNeeded == 0) {
+            collectAcceptanceTilesWithSpecials(work, remaining, open, baseDeficiency, 99, 99, tryTile)
+            var total = 0
+            for (tile in 0 until NUM_TILE_TYPES) {
+                if (!tryTile[tile]) continue
+                val avail = remaining[tile]
+                if (avail <= 0) continue
+                ++work[tile]
+                val next = regularDeficiencyFast(work, 0)
+                --work[tile]
+                if (next < baseDeficiency) total += avail
+            }
+            return total
+        }
+
+        // O(1) incremental Seven Pairs stats; only compute 13-Terminals when reachable
+        // (removing a tile can never decrease thirteenTerminalsDeficiency).
+        var sp7Total = 0
+        var sp7Odd = 0
+        var sp7Base = 99
+        var sp13Base = 99
+        if (open == 0) {
+            sp7Total = ctx.sp7Total - 1
+            sp7Odd = if ((oldDiscC and 1) == 1) ctx.sp7Odd - 1 else ctx.sp7Odd + 1
+            sp7Base = if (sp7Odd == 0) {
+                if (sp7Total == 14) -1 else (14 - sp7Total + 1) / 2
+            } else {
+                (sp7Odd - 1) / 2
+            }
+            if (ctx.sp13Base <= baseDeficiency + 2) {
+                sp13Base = Deficiency.thirteenTerminalsDeficiency(work)
+            }
+        }
+
+        collectAcceptanceTilesWithSpecials(work, remaining, open, baseDeficiency, sp7Base, sp13Base, tryTile)
+
+        var hasG0 = false
+        for (t in 0 until 9) if (tryTile[t]) { hasG0 = true; break }
+        var hasG1 = false
+        for (t in 9 until 18) if (tryTile[t]) { hasG1 = true; break }
+        var hasG2 = false
+        for (t in 18 until 27) if (tryTile[t]) { hasG2 = true; break }
+        var hasG3 = false
+        for (t in 27 until NUM_TILE_TYPES) if (tryTile[t]) { hasG3 = true; break }
+        if (!hasG0 && !hasG1 && !hasG2 && !hasG3) return 0
+
+        val modGroup = if (discardTile < 27) discardTile / 9 else 3
+        var key0 = ctx.baseKey0
+        var key1 = ctx.baseKey1
+        var key2 = ctx.baseKey2
+        var key3 = ctx.baseKey3
+        var g0 = ctx.baseG0
+        var g1 = ctx.baseG1
+        var g2 = ctx.baseG2
+        var g3 = ctx.baseG3
+
+        when (modGroup) {
+            0 -> {
+                key0 = if (key0 >= 0 && oldDiscC <= 4) key0 - POW5_SUIT[discardTile] else packSuit9(work, 0)
+                g0 = analyzeSuitKey(work, 0, key0)
+            }
+            1 -> {
+                key1 = if (key1 >= 0 && oldDiscC <= 4) key1 - POW5_SUIT[discardTile - 9] else packSuit9(work, 9)
+                g1 = analyzeSuitKey(work, 9, key1)
+            }
+            2 -> {
+                key2 = if (key2 >= 0 && oldDiscC <= 4) key2 - POW5_SUIT[discardTile - 18] else packSuit9(work, 18)
+                g2 = analyzeSuitKey(work, 18, key2)
+            }
+            else -> {
+                key3 = if (key3 >= 0 && oldDiscC <= 4) key3 - POW5_HONOR[discardTile - 27] else packHonor7(work, 27)
+                g3 = analyzeHonorsKey(work, 27, key3)
+            }
+        }
+
+        val other = s.other
+        val maxT = s.maxT
+
+        val g23: IntArray
+        val g23Len: Int
+        val g01: IntArray
+        val g01Len: Int
+        if (modGroup <= 1) {
+            // Groups 2 and 3 are untouched: reuse precomputed baseG23 directly.
+            g23 = ctx.baseG23
+            g23Len = ctx.baseG23Len
+            g01 = s.g01
+            g01Len = if (hasG2 || hasG3) {
+                combineFrontiers(g0, g0.size, g1, g1.size, meldsNeeded, maxT, g01)
+            } else {
+                0
+            }
+        } else {
+            // Groups 0 and 1 are untouched: reuse precomputed baseG01 directly.
+            g01 = ctx.baseG01
+            g01Len = ctx.baseG01Len
+            g23 = s.g23
+            g23Len = if (hasG0 || hasG1) {
+                combineFrontiers(g2, g2.size, g3, g3.size, meldsNeeded, maxT, g23)
+            } else {
+                0
+            }
+        }
+
+        val checkSp7 = open == 0 && sp7Base <= baseDeficiency
+        val checkSp13 = open == 0 && sp13Base <= baseDeficiency
+        var total = 0
+
+        if (hasG0) {
+            val otherLen = combineFrontiers(g1, g1.size, g23, g23Len, meldsNeeded, maxT, other)
+            total += sweepGroupAcceptance(
+                work, remaining, tryTile, 0, 9, 0, key0, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG1) {
+            val otherLen = combineFrontiers(g0, g0.size, g23, g23Len, meldsNeeded, maxT, other)
+            total += sweepGroupAcceptance(
+                work, remaining, tryTile, 9, 18, 9, key1, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG2) {
+            val otherLen = combineFrontiers(g01, g01Len, g3, g3.size, meldsNeeded, maxT, other)
+            total += sweepGroupAcceptance(
+                work, remaining, tryTile, 18, 27, 18, key2, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+        if (hasG3) {
+            val otherLen = combineFrontiers(g01, g01Len, g2, g2.size, meldsNeeded, maxT, other)
+            total += sweepGroupAcceptance(
+                work, remaining, tryTile, 27, NUM_TILE_TYPES, 27, key3, meldsNeeded, baseDeficiency,
+                other, otherLen, checkSp7, sp7Total, sp7Odd, checkSp13,
+            )
+        }
+
+        return total
     }
 
     private fun sweepGroupDiscardDef(
@@ -555,6 +798,7 @@ object DeficiencyFast {
         startTile: Int,
         endTile: Int,
         groupBase: Int,
+        baseKey: Int,
         meldsNeeded: Int,
         isClosed: Boolean,
         other: IntArray,
@@ -564,7 +808,6 @@ object DeficiencyFast {
         sp13Base: Int,
     ) {
         val isHonorGroup = groupBase == 27
-        val baseKey = if (isHonorGroup) packHonor7(work, 27) else packSuit9(work, groupBase)
         val pow5 = if (isHonorGroup) POW5_HONOR else POW5_SUIT
         val partCache = if (isHonorGroup) honorPartCache else suitPartCache
 
@@ -678,6 +921,7 @@ object DeficiencyFast {
         startTile: Int,
         endTile: Int,
         groupBase: Int,
+        baseKey: Int,
         meldsNeeded: Int,
         baseDeficiency: Int,
         other: IntArray,
@@ -689,7 +933,6 @@ object DeficiencyFast {
     ): Int {
         var total = 0
         val isHonorGroup = groupBase == 27
-        val baseKey = if (isHonorGroup) packHonor7(work, 27) else packSuit9(work, groupBase)
         val pow5 = if (isHonorGroup) POW5_HONOR else POW5_SUIT
         val partCache = if (isHonorGroup) honorPartCache else suitPartCache
 
@@ -917,19 +1160,23 @@ object DeficiencyFast {
         return out.toIntArray()
     }
 
-    private fun analyzeSuit(counts: IntArray, base: Int): IntArray {
-        val key = packSuit9(counts, base)
+    private fun analyzeSuitKey(counts: IntArray, base: Int, key: Int): IntArray {
         if (key < 0) return computeSuitParts(counts, base)
         suitPartCache.get(key)?.let { return it }
         return suitPartCache.getOrPut(key) { computeSuitParts(counts, base) }
     }
 
-    private fun analyzeHonors(counts: IntArray, base: Int): IntArray {
-        val key = packHonor7(counts, base)
+    private fun analyzeHonorsKey(counts: IntArray, base: Int, key: Int): IntArray {
         if (key < 0) return computeHonorParts(counts, base)
         honorPartCache.get(key)?.let { return it }
         return honorPartCache.getOrPut(key) { computeHonorParts(counts, base) }
     }
+
+    private fun analyzeSuit(counts: IntArray, base: Int): IntArray =
+        analyzeSuitKey(counts, base, packSuit9(counts, base))
+
+    private fun analyzeHonors(counts: IntArray, base: Int): IntArray =
+        analyzeHonorsKey(counts, base, packHonor7(counts, base))
 
     private fun scoreParts(melds: Int, tatsuIn: Int, headsIn: Int, meldsNeeded: Int): Int {
         var h = headsIn
