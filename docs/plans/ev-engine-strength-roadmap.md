@@ -1,7 +1,7 @@
 # EvEngine Strength & Architecture Roadmap
 
-**Status:** Phases A, B & C Completed; Phases D–E Proposed  
-**Baseline commit:** `0e3ad8e` (`main`) + Phase C defense & 2-step speedups (uncommitted)  
+**Status:** Phases A–D Completed; Phase E Proposed  
+**Baseline commit:** `5081aaa` (`main`) + Phase D ZJ pattern completion, exact 2-step remaining fix & `ScoringDetail` speedup (uncommitted)  
 **Canonical reference opponent:** `DefaultEngine` (`default` / Standard, 1200 Elo)  
 **Benchmark protocol:** Paired 4-round games (`rounds = 4`, 16 hands/game) vs `default`, always reporting Elo ± 95% CI and throughput (`hands/s`, `games/s`). CPU/throughput is priority #1; playing strength (Elo) is priority #2.
 
@@ -17,7 +17,25 @@
 | `2abaef2` (pre-Phase A) | 5,000 | 3,259 / 1,720 / 21 (65.39%) | +110.5 ± 10.1 `[+100.5, +120.7]` | +133.90 | 1,681 H/s cold (~1,856 warm) |
 | `3de42b2` (Phase A calibrated danger) | 5,000 | 3,315 / 1,667 / 18 (66.48%) | +119.0 ± 10.2 `[+108.9, +129.2]` | +133.19 | 1,624 H/s cold (~1,950 warm) |
 | `0e3ad8e` (Phase B blended 2-step) | 5,000 | 3,425 / 1,551 / 24 (68.74%) | +136.9 ± 10.4 `[+126.6, +147.4]` | +169.90 | 1,174 H/s cold (~1,260 warm) |
-| **Phase C (unified bailout + exact fast tenpai/2-step)** | **5,000** | **3,426 / 1,551 / 23 (68.75%)** | **+137.0 ± 10.4** `[+126.7, +147.4]` | **+170.19** | **1,278 H/s cold (~1,380–1,420 warm)** |
+| `5081aaa` (Phase C bailout + fast 2-step) | 5,000 | 3,426 / 1,551 / 23 (68.75%) | +137.0 ± 10.4 `[+126.7, +147.4]` | +170.19 | 1,278 H/s cold (~1,380 warm) |
+| **Phase D (ZJ patterns + remY fix + fast ScoringDetail)** | **5,000** | **3,462 / 1,519 / 19 (69.43%)** | **+142.5 ± 10.4** `[+132.2, +153.1]` | **+175.40** | **1,330 H/s cold (~1,420–1,465 warm)** |
+
+### Phase D findings (Complete Zung Jung Patterns, Exact 2-Step `remaining[y]` Fix & Zero-Loss `ScoringDetail` Speedup)
+- **Merged wins (verified positive across all 3 seeds — 12,000 paired 4-round games total, 192,000 hands: `8,295 / 3,650 / 55`, `69.35%`, `+141.9 ± 6.7 Elo` (+7.3 Elo), `+174.54 pts/game` (+8.87 pts/game)):**
+  - `seed=20261126` (2,000 games): `+135.8 → +149.9 Elo` (**`+14.1`**), `+171.45 → +182.99 pts/gm` (**`+11.54`**)
+  - `seed=20261127` (5,000 games): `+137.0 → +142.5 Elo` (**`+5.5`**), `+170.19 → +175.40 pts/gm` (**`+5.21`**)
+  - `seed=20261128` (5,000 games, unseen holdout): `+131.7 → +138.1 Elo` (**`+6.4`**), `+158.83 → +170.30 pts/gm` (**`+11.47`**)
+  1. **Missing Zung Jung pattern modeling (`estimatePatternScore` / `estimateTripletPatterns` / `estimateSequencePatterns`):**
+     - **Mixed/Pure Lesser & Greater Terminals (`2.4.1–2.4.4`: `+40/+50/+100/+400`)** — primary driver (`+4.4 Elo`, `+8.05 pts/game` alone across 10k games).
+     - **Small/Big 3–4 Winds (`3.3.1–3.3.4`: `+30/+120/+320/+400`)**, **Three Similar Triplets (`6.2.1/6.2.2`: `+30/+120`)**, **Consecutive Triplets (`7.2.1/7.2.2`: `+100/+200`)**, **Twice Pure Double Chow / 3–4 Identical Sequences (`5.1.2–5.1.4`: `+60/+120/+480`)**, and concealed/mixed **Big Three Dragons (`3.2.2`: `dragonSets == 3`)**.
+  2. **Exact `remaining[y]--` decrement in `evaluate1Shanten2Step`:** Decrements `remaining[y]` while evaluating post-draw tenpai waits (mixing `Y_DRAW_ZOBRIST[y]` into the `TenpaiEvCache` key) so dead 0-remaining self-waits are not overcounted (`+1.6 Elo` on 5k `20261127`, zero CPU cost).
+  3. **Zero-loss `ScoringDetail` hot-path speedup:** Precomputes open-meld facts in `HandFacts`, gates leaf sequence/triplet loops by `totalChows`/`totalSuitedTriplets`, uses dirty-flag zeroing in `ScoringScratch`, and adds `Scoring.computeKnownWinningScoreValue(..., knownNoMelds)` to skip redundant `HuCheck.canDecompose` and meld loops inside `EvEngine.evaluateTenpai`. Bit-for-bit identical scores, lifting warm throughput from `~1,380 → ~1,417–1,465 H/s` (+20% faster than Phase B).
+- **Joint coordinate tuning confirmation:** Sweeping `denialBonus` (`12–20`), `blend2StepWeight` (`0.40–0.55`), `plusOneWallCutoff` (`8–16`), `termScale` (`0.8–1.2`), and `openPenalty` (`0.8/0.4` to `1.5/0.8`) confirmed that all existing defaults (`16.0`, `0.45`, `12`, `1.0`, `1.1/0.6`) sit directly on the global optimum peak.
+- **Rejected Phase D trials (do not retry as-is):**
+  - **Callable pair-speed & open-speed boost (`spdOpenPairs` / `spdPairs`):** `spdOpenPairs` regressed `-5.5 Elo / -9.02 pts/gm` on `20261127`; `spdPairs` spiked to `+146.0 Elo` on `20261127` but crashed `-6.8 Elo / -3.43 pts/gm` on unseen 5k `20261128`.
+  - **Pure Seven Pairs slowdown (`speedSp7`) & removing Seven Pairs `+5.0` concealed credit (`patFix`):** regressed `-2.7` to `-7.8 Elo`.
+  - **Turn-skip tempo (`tempoWall` / `tempoBonus`) & extra exposure penalties (`openPen*`):** all regressed `-0.4` to `-12.2 Elo` (`openPenZero` lost `-10.2 Elo`, confirming existing `1.1/0.6` `openPenalty` is critical).
+  - **Joint monotonic late-wall horizon decay (`horizon1` / `horizon2`):** regressed `-2.1` to `-4.3 Elo`.
 
 ### Phase C findings (Push/Fold Defense & Exact 2-Step Throughput Recovery)
 - **Merged wins (3-for-3 positive across `seed=20261126` 2k, `seed=20261127` 5k, and `seed=20261128` 5k; +8.9% cold throughput):**

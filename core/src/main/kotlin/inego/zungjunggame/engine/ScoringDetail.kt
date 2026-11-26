@@ -68,6 +68,11 @@ internal object ScoringDetail {
         var allHonors: Boolean = true
         var onlyTerminalsOrHonors: Boolean = true
         var hasTerminals: Boolean = false
+        var openDragonSets: Int = 0
+        var openWindSets: Int = 0
+        var openConcealedKongs: Int = 0
+        var openSuitedTriplets: Int = 0
+        var openMeldsAllTerminalOrHonor: Boolean = true
     }
 
     private class ScoringScratch {
@@ -79,6 +84,8 @@ internal object ScoringDetail {
         val setBases = IntArray(4)
         val facts = HandFacts()
         val scoredHand = PlayerState()
+        var chowCountsDirty: Boolean = false
+        var tripletCountsDirty: Boolean = false
     }
 
     private const val SET_PUNG = 0
@@ -92,7 +99,7 @@ internal object ScoringDetail {
         return facts
     }
 
-    fun analyzeHandInto(ps: PlayerState, facts: HandFacts) {
+    fun analyzeHandInto(ps: PlayerState, facts: HandFacts, noMelds: Boolean = false) {
         facts.meldedPungsKongs = 0
         facts.meldedChows = 0
         facts.totalMeldedSets = 0
@@ -107,13 +114,20 @@ internal object ScoringDetail {
         facts.allHonors = true
         facts.onlyTerminalsOrHonors = true
         facts.hasTerminals = false
+        facts.openDragonSets = 0
+        facts.openWindSets = 0
+        facts.openConcealedKongs = 0
+        facts.openSuitedTriplets = 0
+        facts.openMeldsAllTerminalOrHonor = true
 
         var sawSuitedTile = false
         var mixedSuits = false
 
+        val concealed = ps.concealed
+        val pungsKongs = ps.pungsKongs
         for (tile in 0 until NUM_TILE_TYPES) {
-            val concealedCount = ps.concealed[tile]
-            val pungOrKong = ps.pungsKongs[tile]
+            val concealedCount = concealed[tile]
+            val pungOrKong = if (noMelds) 0 else pungsKongs[tile]
 
             if (pungOrKong > 0) {
                 ++facts.meldedPungsKongs
@@ -123,6 +137,13 @@ internal object ScoringDetail {
                     ++facts.openMelds
                 }
                 if (pungOrKong >= PlayerState.PK_OPEN_KONG) ++facts.kongCount
+                if (pungOrKong == PlayerState.PK_CONCEALED_KONG) ++facts.openConcealedKongs
+                if (tile >= 27) {
+                    if (tile >= Tiles.RED) ++facts.openDragonSets else ++facts.openWindSets
+                } else {
+                    ++facts.openSuitedTriplets
+                    if (!isTerminalTile(tile)) facts.openMeldsAllTerminalOrHonor = false
+                }
             }
 
             if (concealedCount <= 0 && pungOrKong <= 0) continue
@@ -150,25 +171,31 @@ internal object ScoringDetail {
             }
         }
 
-        for (chowIndex in 0 until NUM_CHOW_TYPES) {
-            val chowCount = ps.openChows[chowIndex]
-            if (chowCount <= 0) continue
+        if (!noMelds) {
+            for (chowIndex in 0 until NUM_CHOW_TYPES) {
+                val chowCount = ps.openChows[chowIndex]
+                if (chowCount <= 0) continue
 
-            facts.meldedChows += chowCount
-            facts.openMelds += chowCount
-            facts.allHonors = false
-            facts.onlyTerminalsOrHonors = false
+                facts.meldedChows += chowCount
+                facts.openMelds += chowCount
+                facts.allHonors = false
+                facts.onlyTerminalsOrHonors = false
 
-            val suit = chowIndex / 7
-            if (!sawSuitedTile) {
-                facts.singleSuit = suit
-                sawSuitedTile = true
-            } else if (facts.singleSuit != suit) {
-                mixedSuits = true
+                val suit = chowIndex / 7
+                if (!sawSuitedTile) {
+                    facts.singleSuit = suit
+                    sawSuitedTile = true
+                } else if (facts.singleSuit != suit) {
+                    mixedSuits = true
+                }
+
+                val suitPos = chowIndex % 7
+                if (suitPos == 0 || suitPos == 6) {
+                    facts.noTerminals = false
+                } else {
+                    facts.openMeldsAllTerminalOrHonor = false
+                }
             }
-
-            val suitPos = chowIndex % 7
-            if (suitPos == 0 || suitPos == 6) facts.noTerminals = false
         }
 
         if (mixedSuits) facts.singleSuit = -1
@@ -228,6 +255,7 @@ internal object ScoringDetail {
             seatWindTile = seatWindTile,
             allowChickenHands = false,
             claimedDiscard = claimedDiscard,
+            knownWinningShape = true,
         )
         if (patterned > 320) return patterned
 
@@ -250,12 +278,16 @@ internal object ScoringDetail {
         seatWindTile: Int,
         allowChickenHands: Boolean,
         claimedDiscard: Int,
+        knownWinningShape: Boolean = false,
+        knownNoMelds: Boolean = false,
     ): Int {
-        if (HuCheck.isThirteenTerminalsHand(ps.concealed)) return 160
-
         val s = scoringScratch.get()
         val facts = s.facts
-        analyzeHandInto(ps, facts)
+        analyzeHandInto(ps, facts, noMelds = knownNoMelds)
+
+        if (facts.totalMeldedSets == 0 && HuCheck.isThirteenTerminalsHand(ps.concealed)) {
+            return 160
+        }
 
         if (facts.isConcealed && facts.pureOneSuit &&
             HuCheck.isNineGatesSuit(ps.concealed, facts.singleSuit)
@@ -263,7 +295,7 @@ internal object ScoringDetail {
             return 480
         }
 
-        if (facts.isConcealed && HuCheck.isSevenPairsHand(ps.concealed)) {
+        if (facts.totalMeldedSets == 0 && HuCheck.isSevenPairsHand(ps.concealed)) {
             var add = 30
             var overCap = 0
             if (facts.noTerminals) add += 5
@@ -276,12 +308,25 @@ internal object ScoringDetail {
         }
 
         val setsNeeded = 4 - facts.totalMeldedSets
-        if (setsNeeded !in 0..4 || !HuCheck.canDecompose(ps.concealed, setsNeeded)) return 0
+        if (setsNeeded !in 0..4) return 0
+        if (!knownWinningShape && !HuCheck.canDecompose(ps.concealed, setsNeeded)) return 0
 
         System.arraycopy(ps.concealed, 0, s.workCounts, 0, NUM_TILE_TYPES)
-        System.arraycopy(ps.openChows, 0, s.chowCounts, 0, NUM_CHOW_TYPES)
-        for (tile in 0 until NUM_SUITED_TILES) {
-            s.tripletCounts[tile] = if (ps.pungsKongs[tile] > 0) 1 else 0
+        if (facts.meldedChows > 0) {
+            System.arraycopy(ps.openChows, 0, s.chowCounts, 0, NUM_CHOW_TYPES)
+            s.chowCountsDirty = true
+        } else if (s.chowCountsDirty) {
+            s.chowCounts.fill(0)
+            s.chowCountsDirty = false
+        }
+        if (facts.openSuitedTriplets > 0) {
+            for (tile in 0 until NUM_SUITED_TILES) {
+                s.tripletCounts[tile] = if (ps.pungsKongs[tile] > 0) 1 else 0
+            }
+            s.tripletCountsDirty = true
+        } else if (s.tripletCountsDirty) {
+            s.tripletCounts.fill(0)
+            s.tripletCountsDirty = false
         }
 
         val best = traverseRegularValue(
@@ -405,38 +450,28 @@ internal object ScoringDetail {
 
         var allSequences = facts.meldedPungsKongs == 0
         var allTriplets = facts.meldedChows == 0
-        var hasChows = facts.meldedChows > 0
-        var valueHonorSets = 0
-        var dragonSets = 0
-        var windSets = 0
-        var concealedTriplets = 0
-
-        val pk = ps.pungsKongs
-        if (pk[seatWindTile] > 0) ++valueHonorSets
-        for (tile in Tiles.RED..Tiles.WHITE) {
-            if (pk[tile] > 0) {
-                ++valueHonorSets
-                ++dragonSets
-            }
-        }
-        for (tile in Tiles.EAST..Tiles.NORTH) {
-            if (pk[tile] > 0) ++windSets
-        }
-        for (tile in 0 until NUM_TILE_TYPES) {
-            if (pk[tile] == PlayerState.PK_CONCEALED_KONG) ++concealedTriplets
-        }
+        var totalChows = facts.meldedChows
+        var totalSuitedTriplets = facts.openSuitedTriplets
+        var valueHonorSets = facts.openDragonSets +
+            if (facts.meldedPungsKongs > 0 && ps.pungsKongs[seatWindTile] > 0) 1 else 0
+        var dragonSets = facts.openDragonSets
+        var windSets = facts.openWindSets
+        var concealedTriplets = facts.openConcealedKongs
 
         for (i in 0 until setCount) {
             val type = setTypes[i]
             val base = setBases[i]
             if (type == SET_CHOW) {
                 allTriplets = false
-                hasChows = true
+                ++totalChows
             } else {
                 allSequences = false
-                if (base == seatWindTile || isDragonTile(base)) ++valueHonorSets
-                if (isDragonTile(base)) ++dragonSets
-                if (isWindTile(base)) ++windSets
+                if (base < NUM_SUITED_TILES) {
+                    ++totalSuitedTriplets
+                } else {
+                    if (base == seatWindTile || isDragonTile(base)) ++valueHonorSets
+                    if (isDragonTile(base)) ++dragonSets else ++windSets
+                }
                 val fromWall = ps.concealed[base] - if (claimedDiscard == base) 1 else 0
                 if (fromWall >= 3) ++concealedTriplets
             }
@@ -470,25 +505,33 @@ internal object ScoringDetail {
             1 -> add += 5
         }
 
-        val idSeq = identicalSequencesGroupScore(chowCounts)
-        if (idSeq > 320) {
-            if (idSeq > overCap) overCap = idSeq
-        } else {
-            add += idSeq
+        if (totalChows >= 2) {
+            val idSeq = identicalSequencesGroupScore(chowCounts)
+            if (idSeq > 320) {
+                if (idSeq > overCap) overCap = idSeq
+            } else {
+                add += idSeq
+            }
         }
 
-        if (hasThreeSimilarSequences(chowCounts)) add += 35
-        if (hasNineTileStraight(chowCounts)) add += 40
+        if (totalChows >= 3) {
+            if (hasThreeSimilarSequences(chowCounts)) add += 35
+            if (hasNineTileStraight(chowCounts)) add += 40
+        }
 
-        val term = terminalsGroupScorePrimitive(ps, facts, hasChows, setCount, setTypes, setBases, pairTile)
+        val term = terminalsGroupScorePrimitive(facts, totalChows > 0, setCount, setTypes, setBases, pairTile)
         if (term > 320) {
             if (term > overCap) overCap = term
         } else {
             add += term
         }
 
-        add += similarTripletsGroupScore(tripletCounts, pairTile)
-        add += consecutiveTripletsScore(tripletCounts)
+        if (totalSuitedTriplets >= 2) {
+            add += similarTripletsGroupScore(tripletCounts, pairTile)
+        }
+        if (totalSuitedTriplets >= 3) {
+            add += consecutiveTripletsScore(tripletCounts)
+        }
 
         when (concealedTriplets) {
             4 -> add += 125
@@ -500,7 +543,6 @@ internal object ScoringDetail {
     }
 
     private fun terminalsGroupScorePrimitive(
-        ps: PlayerState,
         facts: HandFacts,
         hasChows: Boolean,
         setCount: Int,
@@ -513,7 +555,7 @@ internal object ScoringDetail {
             if (facts.hasTerminals) return 100
         }
 
-        if (!Tiles.isTerminalOrHonor(pairTile)) return 0
+        if (!facts.openMeldsAllTerminalOrHonor || !Tiles.isTerminalOrHonor(pairTile)) return 0
 
         for (i in 0 until setCount) {
             val base = setBases[i]
@@ -521,15 +563,6 @@ internal object ScoringDetail {
                 if (!Tiles.isTerminalOrHonor(base)) return 0
             } else {
                 val rank = base % 9
-                if (rank != 0 && rank != 6) return 0
-            }
-        }
-        for (tile in 0 until NUM_TILE_TYPES) {
-            if (ps.pungsKongs[tile] > 0 && !Tiles.isTerminalOrHonor(tile)) return 0
-        }
-        for (chowIndex in 0 until NUM_CHOW_TYPES) {
-            if (ps.openChows[chowIndex] > 0) {
-                val rank = chowIndex % 7
                 if (rank != 0 && rank != 6) return 0
             }
         }

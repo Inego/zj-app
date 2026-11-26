@@ -711,11 +711,12 @@ class EvEngine(
             waitMask = waitMask and (waitMask - 1L)
             val avail = remaining[y]
             ++counts[y]
-            val score = Scoring.computeHandScoreValue(
+            val score = Scoring.computeKnownWinningScoreValue(
                 ps = hand,
                 playerIndex = actor,
                 eastSeat = eastSeat,
                 allowChickenHands = allowChickenHands,
+                knownNoMelds = isClosed,
             )
             --counts[y]
             if (score > 0) {
@@ -782,8 +783,9 @@ class EvEngine(
 
             val cy = counts[y]
             val yBase = y * 5
-            val hashY = baseHash xor zobrist[yBase + cy] xor zobrist[yBase + cy + 1]
+            val hashY = baseHash xor zobrist[yBase + cy] xor zobrist[yBase + cy + 1] xor Y_DRAW_ZOBRIST[y]
             counts[y] = cy + 1
+            remaining[y] = availY - 1
             var bestVal = 0.0
             while (d2Mask != 0L) {
                 val d2 = d2Mask.countTrailingZeroBits()
@@ -800,6 +802,7 @@ class EvEngine(
                 counts[d2] = cd2
                 if (v > bestVal) bestVal = v
             }
+            remaining[y] = availY
             counts[y] = cy
             weightedVal += availY * bestVal
         }
@@ -999,9 +1002,15 @@ class EvEngine(
         var declaredConcealedKongs = 0
         var concealedTriplets = 0
         var totalTriplets = 0
+        var suitedTriplets = 0
+        var suitedLivePairs = 0
         var livePairs = 0
         var sp7Total = 0
         var sp7Odd = 0
+        var openNonTermMeld = false
+        var concealedSimples = 0
+        var concealedMid = 0
+        var hasAnyTerminal = false
 
         val concealed = ps.concealed
         val pungsKongs = ps.pungsKongs
@@ -1019,33 +1028,51 @@ class EvEngine(
                     if (pk != PlayerState.PK_NONE) {
                         openPungKongTotal++
                         totalTriplets++
+                        suitedTriplets++
                         if (pk == PlayerState.PK_CONCEALED_KONG) declaredConcealedKongs++
                         sc += 3
                         osc += 3
-                        if (r == 0 || r == 8) openTainted += 3
+                        if (r == 0 || r == 8) {
+                            openTainted += 3
+                            hasAnyTerminal = true
+                        } else {
+                            openNonTermMeld = true
+                        }
                     }
                 }
                 if (c <= 0) continue
 
                 sc += c
-                if (r == 0 || r == 8) concealedTainted += c
+                if (r == 0 || r == 8) {
+                    concealedTainted += c
+                    hasAnyTerminal = true
+                } else {
+                    concealedSimples += c
+                    if (r in 3..5) concealedMid += c
+                }
                 sp7Total += c
                 if ((c and 1) == 1) ++sp7Odd
 
                 if (c >= 3) {
                     concealedTriplets++
                     totalTriplets++
+                    suitedTriplets++
                 } else if (c == 2 && remaining[t] >= 1) {
                     livePairs++
+                    suitedLivePairs++
                 }
             }
             suitCounts[s] = sc
             openSuitCounts[s] = osc
         }
 
-        // Honor tiles (27..33): pattern counts + Value Honors + Dragons in one pass.
+        // Honor tiles (27..33): pattern counts + Value Honors + Dragons + Winds in one pass.
         var dragonSets = 0
+        var openDragonSets = 0
         var dragonPairs = 0
+        var windSets = 0
+        var openWindSets = 0
+        var windPairs = 0
         for (t in Tiles.EAST..Tiles.WHITE) {
             val c = concealed[t]
             val pk = if (isClosed) PlayerState.PK_NONE else pungsKongs[t]
@@ -1059,7 +1086,13 @@ class EvEngine(
                 totalHonors += 3
                 openHonors += 3
                 openTainted += 3
-                if (isDragon) dragonSets++
+                if (isDragon) {
+                    dragonSets++
+                    openDragonSets++
+                } else {
+                    windSets++
+                    openWindSets++
+                }
             }
 
             if (c <= 0) continue
@@ -1073,7 +1106,7 @@ class EvEngine(
                 totalTriplets++
                 if (pk == PlayerState.PK_NONE) {
                     if (isValue) score += 10.0
-                    if (isDragon) dragonSets++
+                    if (isDragon) dragonSets++ else windSets++
                 }
             } else if (c == 2) {
                 val rem = remaining[t]
@@ -1086,7 +1119,7 @@ class EvEngine(
                             else -> 0.0
                         }
                     }
-                    if (isDragon) dragonPairs++
+                    if (isDragon) dragonPairs++ else windPairs++
                 }
             }
         }
@@ -1101,15 +1134,44 @@ class EvEngine(
                 val r = ci % 7
                 suitCounts[s] += 3 * n
                 openSuitCounts[s] += 3 * n
-                if (r == 0 || r == 6) openTainted += n
+                if (r == 0 || r == 6) {
+                    openTainted += n
+                    hasAnyTerminal = true
+                } else {
+                    openNonTermMeld = true
+                }
             }
         }
 
         // Small / Big Three Dragons (3.2.1 +40 / 3.2.2 +130)
-        if (dragonSets == 2 && dragonPairs >= 1) {
-            score += 22.0
-        } else if (dragonSets == 1 && dragonPairs == 2) {
-            score += 8.0
+        if (dragonSets >= 2 || (dragonSets == 1 && dragonPairs >= 2)) {
+            val lockedDragon = if (openDragonSets >= 3) 130 else 0
+            val estDragon = when {
+                dragonSets >= 3 -> 125.0
+                dragonSets == 2 && dragonPairs >= 1 -> 34.0
+                dragonSets == 1 && dragonPairs >= 2 -> 10.0
+                else -> 0.0
+            }
+            if (estDragon > lockedDragon) score += (estDragon - lockedDragon)
+        }
+
+        // Small / Big 3-4 Winds (3.3.1 +30 / 3.3.2 +120 / 3.3.3 +320 / 3.3.4 +400)
+        if (windSets >= 2 || (windSets == 1 && windPairs >= 2)) {
+            val lockedWind = when {
+                openWindSets >= 4 -> 400
+                openWindSets == 3 -> 120
+                else -> 0
+            }
+            val estWind = when {
+                windSets >= 4 -> 380.0
+                windSets == 3 && windPairs >= 1 -> 290.0
+                windSets == 3 -> 115.0
+                windSets == 2 && windPairs >= 1 -> 28.0
+                windSets == 2 -> 6.0
+                windSets == 1 && windPairs >= 2 -> 7.0
+                else -> 0.0
+            }
+            if (estWind > lockedWind) score += (estWind - lockedWind)
         }
 
         // 3. Concealed Triplets (4.2: 2 -> +5, 3 -> +30, 4 -> +125)
@@ -1211,13 +1273,50 @@ class EvEngine(
             }
         }
 
+        // 7b. Triplet & Terminal patterns: Three Similar Triplets (6.2), Consecutive Triplets (7.2),
+        //     and Mixed/Pure Lesser & Greater Terminals (2.4.1–2.4.4).
+        if (suitedTriplets >= 2 || (suitedTriplets >= 1 && suitedLivePairs >= 2)) {
+            score += estimateTripletPatterns(ps, isClosed)
+        }
+        if (!openNonTermMeld && hasAnyTerminal) {
+            val greaterCredit = if (openChowTotal == 0) {
+                when (concealedSimples) {
+                    0 -> if (totalHonors == 0) 320.0 else 95.0
+                    1 -> if (totalHonors == 0) 80.0 else 35.0
+                    2 -> 10.0
+                    else -> 0.0
+                }
+            } else {
+                0.0
+            }
+            val lesserCredit = if (concealedMid <= 1) {
+                var mismatch = concealedMid
+                for (s in 0 until 3) {
+                    val b = s * 9
+                    val low = max(concealed[b + 1], concealed[b + 2])
+                    if (low > concealed[b]) mismatch += low - concealed[b]
+                    val high = max(concealed[b + 6], concealed[b + 7])
+                    if (high > concealed[b + 8]) mismatch += high - concealed[b + 8]
+                }
+                when {
+                    mismatch == 0 -> if (totalHonors == 0) 44.0 else 34.0
+                    mismatch == 1 && concealedMid == 0 -> if (totalHonors == 0) 18.0 else 14.0
+                    mismatch == 2 -> 5.0
+                    else -> 0.0
+                }
+            } else {
+                0.0
+            }
+            score += max(greaterCredit, lesserCredit)
+        }
+
         // 8. Sequence Theme Patterns: Three Similar Sequences (6.1 +35),
-        //    Pure Double Chow (5.1.1 +10), Nine-Tile Straight (7.1 +40).
+        //    Identical Sequences (5.1.1–5.1.4), Nine-Tile Straight (7.1 +40).
         if (openPungKongTotal < 3) {
             score += estimateSequencePatterns(ps, remaining, openChowTotal > 0, openPungKongTotal)
         }
 
-        // 9. Seven Pairs (8.1: +30, closed only — stacks with Concealed, All Simples, Flush)
+        // 9. Seven Pairs (8.1: +30, closed only)
         if (isClosed) {
             val sp7 = if (sp7Odd == 0) {
                 if (sp7Total == 14) -1 else (14 - sp7Total + 1) / 2
@@ -1244,6 +1343,94 @@ class EvEngine(
         return max(score, 1.0)
     }
 
+    /** Three Similar Triplets (6.2.1 +30 / 6.2.2 +120) and Consecutive Triplets (7.2.1 +100 / 7.2.2 +200). */
+    private fun estimateTripletPatterns(ps: PlayerState, isClosed: Boolean): Double {
+        val concealed = ps.concealed
+        val pk = ps.pungsKongs
+        for (t in 0 until 27) {
+            suitedTripletPresent[t] = when {
+                !isClosed && pk[t] != PlayerState.PK_NONE -> 3
+                concealed[t] >= 3 -> 2
+                concealed[t] == 2 -> 1
+                else -> 0
+            }
+        }
+
+        var bonus = 0.0
+
+        // 6.2 Three Similar Triplets (+30 small / +120 big)
+        var lockedSim = 0
+        var bestSim = 0.0
+        for (r in 0 until 9) {
+            val v0 = suitedTripletPresent[r]
+            val v1 = suitedTripletPresent[9 + r]
+            val v2 = suitedTripletPresent[18 + r]
+            if (v0 == 3 && v1 == 3 && v2 == 3) lockedSim = 120
+            val trips = (if (v0 >= 2) 1 else 0) + (if (v1 >= 2) 1 else 0) + (if (v2 >= 2) 1 else 0)
+            val pairs = (if (v0 == 1) 1 else 0) + (if (v1 == 1) 1 else 0) + (if (v2 == 1) 1 else 0)
+            val est = when {
+                trips == 3 -> 115.0
+                trips == 2 && pairs == 1 -> 28.0
+                trips == 1 && pairs == 2 -> 6.0
+                else -> 0.0
+            }
+            if (est > bestSim) bestSim = est
+        }
+        if (bestSim > lockedSim) bonus += (bestSim - lockedSim)
+
+        // 7.2 Consecutive Triplets (+100 three / +200 four)
+        var openMaxRun = 0
+        var fullMaxRun = 0
+        var nearConsec = false
+        for (s in 0 until 3) {
+            val b = s * 9
+            var oRun = 0
+            var fRun = 0
+            for (r in 0 until 9) {
+                val v = suitedTripletPresent[b + r]
+                if (v == 3) {
+                    oRun++
+                    if (oRun > openMaxRun) openMaxRun = oRun
+                } else {
+                    oRun = 0
+                }
+                if (v >= 2) {
+                    fRun++
+                    if (fRun > fullMaxRun) fullMaxRun = fRun
+                } else {
+                    fRun = 0
+                }
+            }
+            if (fullMaxRun < 3 && !nearConsec) {
+                for (r in 0..6) {
+                    val v0 = suitedTripletPresent[b + r]
+                    val v1 = suitedTripletPresent[b + r + 1]
+                    val v2 = suitedTripletPresent[b + r + 2]
+                    val trips = (if (v0 >= 2) 1 else 0) + (if (v1 >= 2) 1 else 0) + (if (v2 >= 2) 1 else 0)
+                    val pairs = (if (v0 == 1) 1 else 0) + (if (v1 == 1) 1 else 0) + (if (v2 == 1) 1 else 0)
+                    if (trips == 2 && pairs == 1) {
+                        nearConsec = true
+                        break
+                    }
+                }
+            }
+        }
+        val lockedConsec = when {
+            openMaxRun >= 4 -> 200
+            openMaxRun == 3 -> 100
+            else -> 0
+        }
+        val estConsec = when {
+            fullMaxRun >= 4 -> 190.0
+            fullMaxRun == 3 -> 95.0
+            nearConsec -> 20.0
+            else -> 0.0
+        }
+        if (estConsec > lockedConsec) bonus += (estConsec - lockedConsec)
+
+        return bonus
+    }
+
     /**
      * Fused single-pass concealed + open sequence synergy: Three Similar Sequences (+35),
      * Pure Double Chow (+10), and Nine-Tile Straight (+40).
@@ -1258,18 +1445,21 @@ class EvEngine(
         val openChows = ps.openChows
 
         var maxOpenIdentical = 0
+        var openPairGroups = 0
         if (hasOpenChows) {
             for (count in openChows) {
                 if (count > maxOpenIdentical) maxOpenIdentical = count
+                openPairGroups += count / 2
             }
         }
         val canMake3Chows = openPungKongTotal <= 1
-        val checkDouble = maxOpenIdentical < 2
         val check3Sim = canMake3Chows && suitCounts[0] > 0 && suitCounts[1] > 0 && suitCounts[2] > 0
         val checkStraightAny = canMake3Chows && (suitCounts[0] >= 7 || suitCounts[1] >= 7 || suitCounts[2] >= 7)
         val needPresence = check3Sim || checkStraightAny
 
-        var bestDouble = 0.0
+        var maxTotalIdentical = maxOpenIdentical
+        var totalPairGroups = 0
+        var hasNearDouble = false
         for (s in 0 until 3) {
             if (suitCounts[s] == 0) {
                 if (needPresence) {
@@ -1309,22 +1499,35 @@ class EvEngine(
                     }
                 }
 
-                if (checkDouble && bestDouble < 9.5) {
-                    val concealedComplete = min(c0, min(c1, c2))
-                    val totalComplete = openCount + concealedComplete
-                    if (totalComplete >= 2) {
-                        bestDouble = 9.5
-                    } else if (totalComplete == 1 && bestDouble < 4.0) {
-                        val rem0 = if (c0 > concealedComplete) 1 else 0
-                        val rem1 = if (c1 > concealedComplete) 1 else 0
-                        val rem2 = if (c2 > concealedComplete) 1 else 0
-                        if (rem0 + rem1 + rem2 >= 2) bestDouble = 4.0
-                    }
+                val concealedComplete = min(c0, min(c1, c2))
+                val totalComplete = openCount + concealedComplete
+                if (totalComplete > maxTotalIdentical) maxTotalIdentical = totalComplete
+                totalPairGroups += totalComplete / 2
+                if (!hasNearDouble && totalComplete == 1) {
+                    val rem0 = if (c0 > concealedComplete) 1 else 0
+                    val rem1 = if (c1 > concealedComplete) 1 else 0
+                    val rem2 = if (c2 > concealedComplete) 1 else 0
+                    if (rem0 + rem1 + rem2 >= 2) hasNearDouble = true
                 }
             }
         }
 
-        var bonus = bestDouble
+        val lockedId = when {
+            maxOpenIdentical >= 4 -> 480
+            maxOpenIdentical == 3 -> 120
+            openPairGroups >= 2 -> 60
+            maxOpenIdentical == 2 -> 10
+            else -> 0
+        }
+        val estId = when {
+            maxTotalIdentical >= 4 -> 450.0
+            maxTotalIdentical == 3 -> 115.0
+            totalPairGroups >= 2 -> 56.0
+            maxTotalIdentical == 2 -> 9.5
+            hasNearDouble -> 4.0
+            else -> 0.0
+        }
+        var bonus = max(0.0, estId - lockedId)
 
         // 6.1 Three Similar Sequences (+35)
         if (check3Sim) {
@@ -1744,6 +1947,17 @@ class EvEngine(
                     z = (z xor (z ushr 27)) * -7723592293110705685L
                     arr[t * 5 + c] = z xor (z ushr 31)
                 }
+            }
+        }
+
+        private val Y_DRAW_ZOBRIST: LongArray = LongArray(NUM_TILE_TYPES).also { arr ->
+            var state = 0x517CC1B727220A95L
+            for (t in 0 until NUM_TILE_TYPES) {
+                state += -7046029254386353131L
+                var z = state
+                z = (z xor (z ushr 30)) * -4658895280553007687L
+                z = (z xor (z ushr 27)) * -7723592293110705685L
+                arr[t] = z xor (z ushr 31)
             }
         }
 

@@ -111,6 +111,26 @@ object Scoring {
     )
 
     /**
+     * Variant of [computeHandScoreValue] for callers that have already verified [ps] forms a
+     * winning shape (e.g. via [HuCheck.winningWaitMask]), skipping redundant decomposition checks.
+     */
+    internal fun computeKnownWinningScoreValue(
+        ps: PlayerState,
+        playerIndex: Int,
+        eastSeat: Int = 0,
+        allowChickenHands: Boolean = true,
+        claimedDiscard: Int = -1,
+        knownNoMelds: Boolean = false,
+    ): Int = ScoringDetail.computeHandScoreValue(
+        ps = ps,
+        seatWindTile = SeatWinds.tileForPlayer(playerIndex, eastSeat),
+        allowChickenHands = allowChickenHands,
+        claimedDiscard = claimedDiscard,
+        knownWinningShape = true,
+        knownNoMelds = knownNoMelds,
+    )
+
+    /**
      * Zero-allocation exact score value matching
      * `computeHandScoreDetails(state, winner, includeClaimedDiscard).totalScore`.
      */
