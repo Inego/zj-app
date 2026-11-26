@@ -124,6 +124,260 @@ object HuCheck {
     }
 
     /**
+     * Returns a 34-bit mask of all live tiles `y` (`remaining[y] > 0`) that complete a legal
+     * winning hand (regular decomposition, plus Seven Pairs and Thirteen Terminals when
+     * [isClosed] is true) when added to the 13-tile-equivalent [counts] needing [setsNeeded]
+     * concealed sets.
+     *
+     * Equivalent to testing `remaining[y] > 0 && (canDecompose(counts + y, setsNeeded) ||
+     * (isClosed && (isSevenPairsHand(counts + y) || isThirteenTerminalsHand(counts + y))))`
+     * for all `0..33`, but decomposes unmodified groups once instead of per candidate tile.
+     */
+    fun winningWaitMask(
+        counts: IntArray,
+        remaining: IntArray,
+        setsNeeded: Int,
+        isClosed: Boolean,
+    ): Long {
+        if (setsNeeded !in 0..4) return 0L
+
+        var s0 = 0
+        var s1 = 0
+        var s2 = 0
+        var s3 = 0
+        var sp7Odd = 0
+        var sp7OddTile = -1
+        for (i in 0 until 9) {
+            val c = counts[i]
+            if (c < 0) return 0L
+            s0 += c
+            if ((c and 1) == 1) {
+                sp7Odd++
+                sp7OddTile = i
+            }
+        }
+        for (i in 9 until 18) {
+            val c = counts[i]
+            if (c < 0) return 0L
+            s1 += c
+            if ((c and 1) == 1) {
+                sp7Odd++
+                sp7OddTile = i
+            }
+        }
+        for (i in 18 until 27) {
+            val c = counts[i]
+            if (c < 0) return 0L
+            s2 += c
+            if ((c and 1) == 1) {
+                sp7Odd++
+                sp7OddTile = i
+            }
+        }
+        for (i in 27 until NUM_TILE_TYPES) {
+            val c = counts[i]
+            if (c < 0) return 0L
+            s3 += c
+            if ((c and 1) == 1) {
+                sp7Odd++
+                sp7OddTile = i
+            }
+        }
+
+        val total = s0 + s1 + s2 + s3
+        if (total != setsNeeded * 3 + 1) return 0L
+
+        var mask = 0L
+
+        // Regular waits via group-sum mod 3 signature.
+        val m0 = s0 % 3
+        val m1 = s1 % 3
+        val m2 = s2 % 3
+        val m3 = s3 % 3
+        val c1 = (if (m0 == 1) 1 else 0) + (if (m1 == 1) 1 else 0) +
+            (if (m2 == 1) 1 else 0) + (if (m3 == 1) 1 else 0)
+        val c2 = (if (m0 == 2) 1 else 0) + (if (m1 == 2) 1 else 0) +
+            (if (m2 == 2) 1 else 0) + (if (m3 == 2) 1 else 0)
+
+        if (c1 == 1 && c2 == 0) {
+            // Exactly one group has sum % 3 == 1; all other groups have sum % 3 == 0 (no pair).
+            val g = when {
+                m0 == 1 -> 0
+                m1 == 1 -> 1
+                m2 == 1 -> 2
+                else -> 3
+            }
+            var othersOk = true
+            if (g != 0 && s0 > 0 && !canDecomposeSuitNoPair(counts, 0)) othersOk = false
+            if (othersOk && g != 1 && s1 > 0 && !canDecomposeSuitNoPair(counts, 9)) othersOk = false
+            if (othersOk && g != 2 && s2 > 0 && !canDecomposeSuitNoPair(counts, 18)) othersOk = false
+            if (othersOk && g != 3 && s3 > 0 && !canDecomposeHonorsNoPair(counts)) othersOk = false
+            if (othersOk) {
+                mask = mask or collectGroupWaits(counts, remaining, g, needPair = true)
+            }
+        } else if (c1 == 0 && c2 == 2) {
+            // Exactly two groups have sum % 3 == 2; the other two have sum % 3 == 0 (no pair).
+            var othersOk = true
+            if (m0 == 0 && s0 > 0 && !canDecomposeSuitNoPair(counts, 0)) othersOk = false
+            if (othersOk && m1 == 0 && s1 > 0 && !canDecomposeSuitNoPair(counts, 9)) othersOk = false
+            if (othersOk && m2 == 0 && s2 > 0 && !canDecomposeSuitNoPair(counts, 18)) othersOk = false
+            if (othersOk && m3 == 0 && s3 > 0 && !canDecomposeHonorsNoPair(counts)) othersOk = false
+            if (othersOk) {
+                val g1 = when {
+                    m0 == 2 -> 0
+                    m1 == 2 -> 1
+                    else -> 2
+                }
+                val g2 = when {
+                    m3 == 2 -> 3
+                    m2 == 2 -> 2
+                    else -> 1
+                }
+                if (canDecomposeGroupWithPair(counts, g2)) {
+                    mask = mask or collectGroupWaits(counts, remaining, g1, needPair = false)
+                }
+                if (canDecomposeGroupWithPair(counts, g1)) {
+                    mask = mask or collectGroupWaits(counts, remaining, g2, needPair = false)
+                }
+            }
+        }
+
+        if (isClosed) {
+            // Seven Pairs: 13 tiles with exactly 1 odd-count tile type (counts[t] == 1 or 3).
+            if (sp7Odd == 1 && remaining[sp7OddTile] > 0) {
+                mask = mask or (1L shl sp7OddTile)
+            }
+            // Thirteen Terminals: quick gate (all 13 tiles must be terminals/honors).
+            val termSum = counts[0] + counts[8] + counts[9] + counts[17] + counts[18] + counts[26] + s3
+            if (termSum == 13) {
+                var distinct = 0
+                var missing = -1
+                val terms = THIRTEEN_TERMINALS
+                for (t in terms) {
+                    if (counts[t] > 0) {
+                        distinct++
+                    } else {
+                        missing = t
+                    }
+                }
+                if (distinct == 13) {
+                    for (t in terms) {
+                        if (remaining[t] > 0) mask = mask or (1L shl t)
+                    }
+                } else if (distinct == 12 && remaining[missing] > 0) {
+                    mask = mask or (1L shl missing)
+                }
+            }
+        }
+
+        return mask
+    }
+
+    private val THIRTEEN_TERMINALS = intArrayOf(0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33)
+
+    private fun canDecomposeHonorsNoPair(counts: IntArray): Boolean {
+        for (i in 27 until NUM_TILE_TYPES) {
+            val c = counts[i]
+            if (c != 0 && c != 3) return false
+        }
+        return true
+    }
+
+    private fun canDecomposeHonorsWithPair(counts: IntArray): Boolean {
+        var pairs = 0
+        for (i in 27 until NUM_TILE_TYPES) {
+            val c = counts[i]
+            if (c == 0) continue
+            val rem = c % 3
+            if (rem == 1) return false
+            if (rem == 2) {
+                pairs++
+                if (pairs > 1) return false
+            }
+        }
+        return pairs == 1
+    }
+
+    private fun canDecomposeGroupWithPair(counts: IntArray, group: Int): Boolean =
+        if (group == 3) canDecomposeHonorsWithPair(counts) else canDecomposeSuitWithPair(counts, group * 9)
+
+    private fun collectGroupWaits(
+        counts: IntArray,
+        remaining: IntArray,
+        group: Int,
+        needPair: Boolean,
+    ): Long {
+        var mask = 0L
+        if (group == 3) {
+            if (needPair) {
+                var singleTile = -1
+                var singleCount = 0
+                var pairA = -1
+                var pairB = -1
+                var pairCount = 0
+                for (t in 27 until NUM_TILE_TYPES) {
+                    val c = counts[t]
+                    if (c == 0 || c == 3) continue
+                    when (c) {
+                        1 -> {
+                            singleTile = t
+                            singleCount++
+                        }
+                        2 -> {
+                            if (pairCount == 0) pairA = t else pairB = t
+                            pairCount++
+                        }
+                        else -> return 0L
+                    }
+                }
+                if (singleCount == 1 && pairCount == 0) {
+                    if (remaining[singleTile] > 0) mask = 1L shl singleTile
+                } else if (singleCount == 0 && pairCount == 2) {
+                    if (remaining[pairA] > 0) mask = mask or (1L shl pairA)
+                    if (remaining[pairB] > 0) mask = mask or (1L shl pairB)
+                }
+                return mask
+            }
+            var pairTile = -1
+            var pairCount = 0
+            for (t in 27 until NUM_TILE_TYPES) {
+                val c = counts[t]
+                if (c == 0 || c == 3) continue
+                if (c != 2) return 0L
+                pairTile = t
+                pairCount++
+                if (pairCount > 1) return 0L
+            }
+            if (pairCount == 1 && remaining[pairTile] > 0) {
+                mask = 1L shl pairTile
+            }
+            return mask
+        }
+
+        val base = group * 9
+        for (r in 0 until 9) {
+            val t = base + r
+            if (remaining[t] <= 0) continue
+            // Any winning tile in a regular suit decomposition must touch an existing tile in the suit.
+            if (counts[t] == 0 &&
+                (r == 0 || counts[t - 1] == 0) &&
+                (r == 8 || counts[t + 1] == 0)
+            ) {
+                continue
+            }
+            ++counts[t]
+            val ok = if (needPair) {
+                canDecomposeSuitWithPair(counts, base)
+            } else {
+                canDecomposeSuitNoPair(counts, base)
+            }
+            --counts[t]
+            if (ok) mask = mask or (1L shl t)
+        }
+        return mask
+    }
+
+    /**
      * Exact zero-allocation suit decomposition check without a pair: because 3 identical
      * chows `(r, r+1, r+2)` consume the exact same tiles as 3 pungs, taking `rem % 3`
      * chows starting at the leftmost rank `r` is always optimal.

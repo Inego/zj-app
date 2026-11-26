@@ -63,13 +63,12 @@ class EvEngine(
 
     private val trialHand = PlayerState()
     private val postCallHand = PlayerState()
-    private val acceptBuf = BooleanArray(NUM_TILE_TYPES)
     private val discardDefs = IntArray(NUM_TILE_TYPES)
     private val postCallDefs = IntArray(NUM_TILE_TYPES)
     private val discardCtx = DeficiencyFast.DiscardContext()
     private val postCallCtx = DeficiencyFast.DiscardContext()
     private val hand13Ctx = DeficiencyFast.Hand13Context()
-    private val tenpaiEvCache = TenpaiEvCache(256)
+    private val tenpaiEvCache = TenpaiEvCache(512)
     private val suitCounts = IntArray(3)
     private val openSuitCounts = IntArray(3)
     private val suitedTripletPresent = IntArray(27)
@@ -192,18 +191,27 @@ class EvEngine(
 
         val allowPlusOne = liveWall > 12 && minDef > 0
 
-        // Fast path: when there is only one minDef discard, no Phase 2b shanten regression,
-        // no late-wall fold check, and no kong/keep alternatives, that single discard wins.
-        val maybeLateFold = liveWall <= 16 && minDef >= 2 && config.dangerWeight != 0.0
-        if (hasDiscards && !hasNonDiscard && !allowPlusOne && !maybeLateFold && minDefCount == 1) {
-            return intArrayOf(singleMinDefIdx)
-        }
-
         if (config.dangerWeight != 0.0) {
             analyzeOpponents(state, actor, liveWall)
         } else {
             anyOppThreat = false
             maxOppScaledThreat = 0.0
+        }
+
+        // Fast path: when there is only one minDef discard, no Phase 2b shanten regression,
+        // no dangerous bailout risk, and no kong/keep alternatives, that single discard wins.
+        if (hasDiscards && !hasNonDiscard && !allowPlusOne && minDefCount == 1) {
+            val singleTile = choices[singleMinDefIdx].tile()
+            val singleDanger = if (anyOppThreat && config.dangerWeight != 0.0) {
+                config.dangerWeight * discardDanger(singleTile, remaining)
+            } else {
+                0.0
+            }
+            if (!anyOppThreat || config.dangerWeight == 0.0 ||
+                (singleDanger < 1.2 && !(liveWall <= 16 && minDef >= 2))
+            ) {
+                return intArrayOf(singleMinDefIdx)
+            }
         }
 
         val work = if (needsKongWork) {
@@ -321,9 +329,9 @@ class EvEngine(
             }
         }
 
-        // Phase 2b-fold: late-wall defensive bailout when holding a hopeless 2+ shanten hand
-        // against a dangerous opponent (e.g. open flush / 3-meld threat).
-        if (maybeLateFold && maxOppScaledThreat >= 15.0) {
+        // Phase 2b-fold: unified defensive bailout from any shanten (including tenpai and
+        // late 1-shanten) whenever the best offensive discard is strictly negative EV (< 0.05).
+        if (anyOppThreat && config.dangerWeight != 0.0 && bestEv < 0.05) {
             for (i in 0 until choices.size) {
                 val choice = choices[i]
                 if (choice.kind != ChoiceKind.Discard) continue
@@ -333,8 +341,8 @@ class EvEngine(
                 if (d <= minDef || (allowPlusOne && d == minDef + 1)) continue
 
                 val dangerCost = config.dangerWeight * discardDanger(tile, remaining)
-                // Hopeless >= 3-shanten hand in late wall has negligible win probability (~0.05 EV).
-                val ev = 0.05 - dangerCost
+                // Prefer preserving lower shanten (mawashi) among equally safe bailout tiles.
+                val ev = 0.05 - 0.01 * d - dangerCost
                 if (ev > bestEv + EV_EPS) {
                     bestEv = ev
                     bestIndices[0] = i
@@ -687,38 +695,36 @@ class EvEngine(
         allowChickenHands: Boolean,
         openMelds: Int,
     ): Double {
-        DeficiencyFast.acceptanceTiles(hand, remaining, 0, acceptBuf)
         val meldsNeeded = max(0, 4 - openMelds)
         val isClosed = openMelds == 0
         val counts = hand.concealed
+        var waitMask = HuCheck.winningWaitMask(counts, remaining, meldsNeeded, isClosed)
+        if (waitMask == 0L) {
+            // Dead / unscorable tenpai: treat as worse than a live 1-shanten hand.
+            return 0.05
+        }
+
         var totalOuts = 0
         var weightedWinValue = 0.0
-
-        for (y in 0 until NUM_TILE_TYPES) {
-            if (!acceptBuf[y]) continue
+        while (waitMask != 0L) {
+            val y = waitMask.countTrailingZeroBits()
+            waitMask = waitMask and (waitMask - 1L)
             val avail = remaining[y]
-            if (avail <= 0) continue
-
             ++counts[y]
-            val isWin = HuCheck.canDecompose(counts, meldsNeeded) ||
-                (isClosed && (HuCheck.isSevenPairsHand(counts) || HuCheck.isThirteenTerminalsHand(counts)))
-            if (isWin) {
-                val score = Scoring.computeHandScoreValue(
-                    ps = hand,
-                    playerIndex = actor,
-                    eastSeat = eastSeat,
-                    allowChickenHands = allowChickenHands,
-                )
-                if (score > 0) {
-                    totalOuts += avail
-                    weightedWinValue += avail * (3.0 * score + config.denialBonus)
-                }
-            }
+            val score = Scoring.computeHandScoreValue(
+                ps = hand,
+                playerIndex = actor,
+                eastSeat = eastSeat,
+                allowChickenHands = allowChickenHands,
+            )
             --counts[y]
+            if (score > 0) {
+                totalOuts += avail
+                weightedWinValue += avail * (3.0 * score + config.denialBonus)
+            }
         }
 
         if (totalOuts == 0) {
-            // Dead / unscorable tenpai: treat as worse than a live 1-shanten hand.
             return 0.05
         }
 
@@ -756,6 +762,13 @@ class EvEngine(
         if (totalAcc <= 0) return 0.0
 
         val counts = hand.concealed
+        val zobrist = CONCEALED_ZOBRIST
+        var baseHash = 0L
+        for (t in 0 until NUM_TILE_TYPES) {
+            val c = counts[t]
+            if (c > 0) baseHash = baseHash xor zobrist[t * 5 + c]
+        }
+
         var weightedVal = 0.0
         m = accMask
         while (m != 0L) {
@@ -767,22 +780,27 @@ class EvEngine(
             var d2Mask = DeficiencyFast.tenpaiDiscardMaskAfterAdd(hand13Ctx, y)
             if (d2Mask == 0L) continue
 
-            ++counts[y]
+            val cy = counts[y]
+            val yBase = y * 5
+            val hashY = baseHash xor zobrist[yBase + cy] xor zobrist[yBase + cy + 1]
+            counts[y] = cy + 1
             var bestVal = 0.0
             while (d2Mask != 0L) {
                 val d2 = d2Mask.countTrailingZeroBits()
                 d2Mask = d2Mask and (d2Mask - 1L)
-                --counts[d2]
-                val key = DeficiencyFast.hashConcealed(counts)
+                val cd2 = counts[d2]
+                val d2Base = d2 * 5
+                val key = hashY xor zobrist[d2Base + cd2] xor zobrist[d2Base + cd2 - 1]
+                counts[d2] = cd2 - 1
                 var v = tenpaiEvCache.getOrNaN(key)
                 if (v.isNaN()) {
                     v = evaluateTenpai(hand, remaining, actor, eastSeat, liveWall, allowChickenHands, openMelds)
                     tenpaiEvCache.put(key, v)
                 }
-                ++counts[d2]
+                counts[d2] = cd2
                 if (v > bestVal) bestVal = v
             }
-            --counts[y]
+            counts[y] = cy
             weightedVal += availY * bestVal
         }
 
@@ -1713,6 +1731,21 @@ class EvEngine(
 
     companion object {
         private const val EV_EPS = 1e-6
+
+        /** SplitMix64 Zobrist keys for O(1) incremental concealed-hand hashing in 2-step 1-shanten. */
+        private val CONCEALED_ZOBRIST: LongArray = LongArray(NUM_TILE_TYPES * 5).also { arr ->
+            var state = -7046029254386353131L
+            for (t in 0 until NUM_TILE_TYPES) {
+                arr[t * 5] = 0L // count == 0 contributes 0 so empty tiles can be skipped
+                for (c in 1..4) {
+                    state += -7046029254386353131L
+                    var z = state
+                    z = (z xor (z ushr 30)) * -4658895280553007687L
+                    z = (z xor (z ushr 27)) * -7723592293110705685L
+                    arr[t * 5 + c] = z xor (z ushr 31)
+                }
+            }
+        }
 
         private fun allBestHuIndices(choices: ChoiceList): IntArray {
             val best = IntArray(choices.size)

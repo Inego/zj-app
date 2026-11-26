@@ -221,8 +221,20 @@ object EvCalibrationTool {
         // 3=2/8 w/ rem(3/7)==0, 4=2/8 w/ rem(3/7)==1, 5=2/8 w/ rem(3/7)>=2
         // 6=3-7 w/ both neighbors rem==0, 7=3-7 w/ one neighbor rem==0, 8=3-7 w/ both neighbors rem>0
         val kabeRisk = Array(9) { RiskBucket() }
-        // Recent discard (any seat discarded this tile within last 4 discards of table)
-        val recentDiscRisk = Array(2) { RiskBucket() } // 0=not recent, 1=recent
+        // Recent discard (any seat discarded this tile within last 4 or 8 discards of table)
+        val recentDiscRisk = Array(3) { RiskBucket() } // 0=not recent, 1=5-8 turns ago, 2=last 4 turns
+        // Suji risk (suited tiles, tile itself NOT discarded by opp):
+        // 0=no suji, 1=1/9 w/ 4/6 disc, 2=2/8 w/ 5 disc, 3=3/7 w/ 6/4 disc, 4=4/5/6 w/ one side, 5=4/5/6 w/ both sides
+        val sujiRisk = Array(6) { RiskBucket() }
+        // OpenFlush breakdown: (0=2m-mixed, 1=2m-pure, 2=3m-mixed, 3=3m-pure) x (0=sameSuit, 1=otherSuit, 2=honor)
+        val flushDetailRisk = Array(4) { Array(3) { RiskBucket() } }
+        // Actual deal-in autopsy when ev-v3 throws a winning tile:
+        // by actor (minDef 0..3) x (0=wall<=16, 1=wall>16)
+        val dealInByDefWall = Array(4) { Array(2) { RiskBucket() } }
+        // by actor minDef (0..3) x (0=score<=25, 1=score>25)
+        val dealInByDefBig = Array(4) { Array(2) { RiskBucket() } }
+        // by winner visible threat cat (0..5)
+        val dealInByOppCat = Array(6) { RiskBucket() }
 
         val choices = ChoiceList()
         val trialHand = PlayerState()
@@ -230,8 +242,12 @@ object EvCalibrationTool {
         val acceptBuf = BooleanArray(NUM_TILE_TYPES)
         val oppDiscardedFlag = IntArray(NUM_PLAYERS * NUM_TILE_TYPES)
         var oppStamp = 0
-        val recentRing = IntArray(4) { -1 }
+        val recentRing = IntArray(8) { -1 }
         var recentPos = 0
+        var lastEvDiscardActor = -1
+        var lastEvDiscardDef = 0
+        var lastEvDiscardWall = 0
+        val lastEvOppCat = IntArray(NUM_PLAYERS)
 
         val snapPool = Array(128) { DiscardSnapshot() }
         val startNanos = System.nanoTime()
@@ -265,6 +281,7 @@ object EvCalibrationTool {
             var snapCount = 0
             recentRing.fill(-1)
             recentPos = 0
+            lastEvDiscardActor = -1
 
             while (!state.isTerminal()) {
                 state.enumerateChoicesInto(choices)
@@ -274,6 +291,22 @@ object EvCalibrationTool {
                 val engIdx = seatToEngine[actor]
                 val decision = engines[engIdx].select(state, choices)
                 val chosen = choices[decision.choiceIndex]
+
+                if (state.decisionType == DecisionType.ReactToDiscard &&
+                    chosen.kind == ChoiceKind.Hu &&
+                    lastEvDiscardActor >= 0 &&
+                    actor != lastEvDiscardActor
+                ) {
+                    val huSc = chosen.huScore()
+                    val db = min(lastEvDiscardDef, 3)
+                    val wb2 = if (lastEvDiscardWall <= 16) 0 else 1
+                    dealInByDefWall[db][wb2].record(true, huSc)
+                    dealInByDefBig[db][if (huSc > 25) 1 else 0].record(true, huSc)
+                    dealInByOppCat[lastEvOppCat[actor]].record(true, huSc)
+                    lastEvDiscardActor = -1
+                } else if (state.decisionType == DecisionType.ActOnHand) {
+                    lastEvDiscardActor = -1
+                }
 
                 if (state.decisionType == DecisionType.ActOnHand && chosen.kind == ChoiceKind.Discard) {
                     val liveWall = state.liveWallSize
@@ -344,6 +377,11 @@ object EvCalibrationTool {
                         snap.accOrOuts = accOrOuts
                         snap.predProb = predProb
                         snap.predScore = predScore
+
+                        lastEvDiscardActor = actor
+                        lastEvDiscardDef = def
+                        lastEvDiscardWall = liveWall
+                        dealInByDefWall[min(def, 3)][if (liveWall <= 16) 0 else 1].n++
                     }
 
                     // 2. Opponent threat & per-tile deal-in risk ground truth (on ev-v3 seats)
@@ -368,56 +406,66 @@ object EvCalibrationTool {
                             val mb = min(oppOpenMelds, 3)
                             val tb = oppTenpaiGrid[mb][wb]
                             tb.n++
+
+                            // Classify opponent visible threat (always recorded for deal-in autopsy)
+                            var s0 = 0
+                            var s1 = 0
+                            var s2 = 0
+                            var openHonors = 0
+                            var openChows = 0
+                            var openPungs = 0
+                            for (ci in 0 until NUM_CHOW_TYPES) {
+                                val n = oppPs.openChows[ci]
+                                if (n > 0) {
+                                    openChows += n
+                                    when (ci / 7) {
+                                        0 -> s0 += n
+                                        1 -> s1 += n
+                                        else -> s2 += n
+                                    }
+                                }
+                            }
+                            for (t in 0 until NUM_TILE_TYPES) {
+                                if (oppPs.pungsKongs[t] != PlayerState.PK_NONE) {
+                                    openPungs++
+                                    if (t < 27) {
+                                        when (t / 9) {
+                                            0 -> s0++
+                                            1 -> s1++
+                                            else -> s2++
+                                        }
+                                    } else {
+                                        openHonors++
+                                    }
+                                }
+                            }
+                            val nonZeroSuits = (if (s0 > 0) 1 else 0) + (if (s1 > 0) 1 else 0) + (if (s2 > 0) 1 else 0)
+                            val flushSuit = if (oppOpenMelds >= 2 && nonZeroSuits == 1) {
+                                when {
+                                    s0 > 0 -> 0
+                                    s1 > 0 -> 1
+                                    else -> 2
+                                }
+                            } else {
+                                -1
+                            }
+                            val isAllPungs = openPungs >= 2 && openChows == 0
+                            val valCat = when {
+                                flushSuit >= 0 -> 4
+                                isAllPungs -> 5
+                                oppOpenMelds == 0 -> 0
+                                oppOpenMelds == 1 -> 1
+                                oppOpenMelds == 2 -> 2
+                                else -> 3
+                            }
+                            lastEvOppCat[opp] = valCat
+
                             if (oppDef <= 0) {
                                 tb.tenpai++
-
-                                // Classify opponent visible threat
-                                var s0 = 0
-                                var s1 = 0
-                                var s2 = 0
-                                var openChows = 0
-                                var openPungs = 0
-                                for (ci in 0 until NUM_CHOW_TYPES) {
-                                    val n = oppPs.openChows[ci]
-                                    if (n > 0) {
-                                        openChows += n
-                                        when (ci / 7) {
-                                            0 -> s0 += n
-                                            1 -> s1 += n
-                                            else -> s2 += n
-                                        }
-                                    }
-                                }
-                                for (t in 0 until NUM_TILE_TYPES) {
-                                    if (oppPs.pungsKongs[t] != PlayerState.PK_NONE) {
-                                        openPungs++
-                                        if (t < 27) {
-                                            when (t / 9) {
-                                                0 -> s0++
-                                                1 -> s1++
-                                                else -> s2++
-                                            }
-                                        }
-                                    }
-                                }
-                                val nonZeroSuits = (if (s0 > 0) 1 else 0) + (if (s1 > 0) 1 else 0) + (if (s2 > 0) 1 else 0)
-                                val flushSuit = if (oppOpenMelds >= 2 && nonZeroSuits == 1) {
-                                    when {
-                                        s0 > 0 -> 0
-                                        s1 > 0 -> 1
-                                        else -> 2
-                                    }
+                                val flushDetailIdx = if (flushSuit >= 0) {
+                                    (if (oppOpenMelds >= 3) 2 else 0) + (if (openHonors == 0) 1 else 0)
                                 } else {
                                     -1
-                                }
-                                val isAllPungs = openPungs >= 2 && openChows == 0
-                                val valCat = when {
-                                    flushSuit >= 0 -> 4
-                                    isAllPungs -> 5
-                                    oppOpenMelds == 0 -> 0
-                                    oppOpenMelds == 1 -> 1
-                                    oppOpenMelds == 2 -> 2
-                                    else -> 3
                                 }
 
                                 // Evaluate every distinct tile in actor's hand against tenpai opp
@@ -450,9 +498,44 @@ object EvCalibrationTool {
                                     val oppDisc = if (oppDiscardedFlag[base + t] == stamp) 1 else 0
                                     oppDiscRisk[tc][oppDisc].record(hit, huScore)
 
-                                    val isRecent = (recentRing[0] == t || recentRing[1] == t ||
-                                        recentRing[2] == t || recentRing[3] == t)
-                                    recentDiscRisk[if (isRecent) 1 else 0].record(hit, huScore)
+                                    var inLast4 = false
+                                    var inPrev4 = false
+                                    for (k in 1..4) {
+                                        if (recentRing[(recentPos - k) and 7] == t) inLast4 = true
+                                    }
+                                    if (!inLast4) {
+                                        for (k in 5..8) {
+                                            if (recentRing[(recentPos - k) and 7] == t) inPrev4 = true
+                                        }
+                                    }
+                                    val recBucket = when {
+                                        inLast4 -> 2
+                                        inPrev4 -> 1
+                                        else -> 0
+                                    }
+                                    recentDiscRisk[recBucket].record(hit, huScore)
+
+                                    if (t < 27 && oppDisc == 0) {
+                                        val r = t % 9
+                                        val sujiB = when (r) {
+                                            0 -> if (oppDiscardedFlag[base + t + 3] == stamp) 1 else 0
+                                            8 -> if (oppDiscardedFlag[base + t - 3] == stamp) 1 else 0
+                                            1 -> if (oppDiscardedFlag[base + t + 3] == stamp) 2 else 0
+                                            7 -> if (oppDiscardedFlag[base + t - 3] == stamp) 2 else 0
+                                            2 -> if (oppDiscardedFlag[base + t + 3] == stamp) 3 else 0
+                                            6 -> if (oppDiscardedFlag[base + t - 3] == stamp) 3 else 0
+                                            else -> {
+                                                val dL = oppDiscardedFlag[base + t - 3] == stamp
+                                                val dR = oppDiscardedFlag[base + t + 3] == stamp
+                                                when {
+                                                    dL && dR -> 5
+                                                    dL || dR -> 4
+                                                    else -> 0
+                                                }
+                                            }
+                                        }
+                                        sujiRisk[sujiB].record(hit, huScore)
+                                    }
 
                                     if (hit) {
                                         tb.tenpaiWaitScoreSum += huScore
@@ -467,6 +550,7 @@ object EvCalibrationTool {
                                             else -> 1
                                         }
                                         flushSuitRisk[fb].record(hit, huScore)
+                                        flushDetailRisk[flushDetailIdx][fb].record(hit, huScore)
                                     }
                                     if (isAllPungs) {
                                         allPungsRisk[if (t < 27) 1 else 0][rem].record(hit, huScore)
@@ -497,7 +581,7 @@ object EvCalibrationTool {
                     }
 
                     recentRing[recentPos] = tile
-                    recentPos = (recentPos + 1) and 3
+                    recentPos = (recentPos + 1) and 7
                 }
 
                 state.applyChoice(chosen)
@@ -723,10 +807,75 @@ object EvCalibrationTool {
             printRiskRow(kNames[k], kabeRisk[k])
         }
 
-        println("\n--- 7f. RECENT TABLE DISCARD (discarded by any seat in last 4 turns) ---")
-        println("Recent |        N |  HitRate | AvgHuSc | AvgDiscCost")
-        printRiskRow("No    ", recentDiscRisk[0])
-        printRiskRow("Yes   ", recentDiscRisk[1])
+        println("\n--- 7f. RECENT TABLE DISCARD (discarded by any seat in last 4 / 5-8 turns) ---")
+        println("Recent    |        N |  HitRate | AvgHuSc | AvgDiscCost")
+        printRiskRow("None      ", recentDiscRisk[0])
+        printRiskRow("Turns 5-8 ", recentDiscRisk[1])
+        printRiskRow("Turns 1-4 ", recentDiscRisk[2])
+
+        println("\n--- 7g. SUJI SAFETY (suited, not opp-discarded) ---")
+        val sNames = arrayOf("NoSuji        ", "1/9 (4/6 disc)", "2/8 (5 disc)  ", "3/7 (6/4 disc)", "4-6 (one side)", "4-6 (both)    ")
+        println("Suji Bucket    |        N |  HitRate | AvgHuSc | AvgDiscCost")
+        for (i in sNames.indices) {
+            printRiskRow(sNames[i], sujiRisk[i])
+        }
+
+        println("\n--- 7h. OPEN FLUSH DETAIL (2m/3m x mixed/pure) ---")
+        val fdNames = arrayOf("2m-mixed", "2m-pure ", "3m-mixed", "3m-pure ")
+        println("FlushType | Relation  |        N |  HitRate | AvgHuSc | AvgDiscCost")
+        for (fd in 0..3) {
+            for (f in 0..2) {
+                printRiskRow("${fdNames[fd]}  | ${fNames[f]}", flushDetailRisk[fd][f])
+            }
+        }
+
+        println("\n--- 8. EV-V3 ACTUAL DEAL-IN AUTOPSY (by own def x wall & >25 liability) ---")
+        println("Def | Wall   | Discards | DealIns | DealIn% | AvgHuSc | AvgCost | TotalCost")
+        for (d in 0..3) {
+            for (w in 0..1) {
+                val b = dealInByDefWall[d][w]
+                if (b.n == 0L) continue
+                val wl = if (w == 0) "<=16  " else ">16   "
+                val avgHu = if (b.hits > 0) b.huScoreHitSum / b.hits else 0.0
+                val avgCost = if (b.hits > 0) b.liabilityHitSum / b.hits else 0.0
+                println(
+                    String.format(
+                        Locale.US,
+                        "d=%d | %s | %8d | %7d | %6.2f%% | %7.2f | %7.2f | %9.0f",
+                        d, wl, b.n, b.hits, 100.0 * b.hits / b.n, avgHu, avgCost, b.liabilityHitSum,
+                    ),
+                )
+            }
+        }
+        println("\n--- 8b. EV-V3 DEAL-INS BY DEF x BIG(>25) ---")
+        println("Def | Size | DealIns | AvgHuSc | AvgCost | TotalCost")
+        for (d in 0..3) {
+            for (big in 0..1) {
+                val b = dealInByDefBig[d][big]
+                if (b.hits == 0L) continue
+                val sl = if (big == 0) "<=25" else ">25 "
+                println(
+                    String.format(
+                        Locale.US,
+                        "d=%d | %s | %7d | %7.2f | %7.2f | %9.0f",
+                        d, sl, b.hits, b.huScoreHitSum / b.hits, b.liabilityHitSum / b.hits, b.liabilityHitSum,
+                    ),
+                )
+            }
+        }
+        println("\n--- 8c. EV-V3 DEAL-INS BY WINNER VISIBLE THREAT CATEGORY ---")
+        println("WinnerCat  | DealIns | AvgHuSc | AvgCost | TotalCost")
+        for (c in catNames.indices) {
+            val b = dealInByOppCat[c]
+            if (b.hits == 0L) continue
+            println(
+                String.format(
+                    Locale.US,
+                    "%s | %7d | %7.2f | %7.2f | %9.0f",
+                    catNames[c], b.hits, b.huScoreHitSum / b.hits, b.liabilityHitSum / b.hits, b.liabilityHitSum,
+                ),
+            )
+        }
     }
 
     private fun printStatRow(prefix: String, b: StatBucket) {

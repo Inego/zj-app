@@ -253,6 +253,10 @@ object DeficiencyFast {
         internal val g23: IntArray = IntArray(10)
         internal var g23Len: Int = 0
         internal val concealed: IntArray = IntArray(NUM_TILE_TYPES)
+        internal val g01Work: IntArray = IntArray(10)
+        internal val g23Work: IntArray = IntArray(10)
+        internal val otherWork: IntArray = IntArray(10)
+        internal val maxTWork: IntArray = IntArray(10)
     }
 
     /** Per-thread reusable buffers for acceptance sweeps. */
@@ -1162,9 +1166,7 @@ object DeficiencyFast {
     fun tenpaiDiscardMaskAfterAdd(h13: Hand13Context, addTile: Int): Long {
         val open = h13.openMelds
         val meldsNeeded = h13.meldsNeeded
-        val s = scratch.get()
-        val work = s.countsWork
-        System.arraycopy(h13.concealed, 0, work, 0, NUM_TILE_TYPES)
+        val work = h13.concealed
         val oldAddC = work[addTile]
         work[addTile] = oldAddC + 1
 
@@ -1176,6 +1178,7 @@ object DeficiencyFast {
                 if (regularDeficiencyFast(work, 0) <= 0) mask = mask or (1L shl d2)
                 ++work[d2]
             }
+            work[addTile] = oldAddC
             return mask
         }
 
@@ -1220,17 +1223,37 @@ object DeficiencyFast {
             }
         }
 
-        var hasG0 = false
-        for (t in 0 until 9) if (t != addTile && work[t] > 0) { hasG0 = true; break }
-        var hasG1 = false
-        for (t in 9 until 18) if (t != addTile && work[t] > 0) { hasG1 = true; break }
-        var hasG2 = false
-        for (t in 18 until 27) if (t != addTile && work[t] > 0) { hasG2 = true; break }
-        var hasG3 = false
-        for (t in 27 until NUM_TILE_TYPES) if (t != addTile && work[t] > 0) { hasG3 = true; break }
+        val hasG0 = if (addGroup == 0) {
+            var found = false
+            for (t in 0 until 9) if (t != addTile && work[t] > 0) { found = true; break }
+            found
+        } else {
+            k0 != 0
+        }
+        val hasG1 = if (addGroup == 1) {
+            var found = false
+            for (t in 9 until 18) if (t != addTile && work[t] > 0) { found = true; break }
+            found
+        } else {
+            k1 != 0
+        }
+        val hasG2 = if (addGroup == 2) {
+            var found = false
+            for (t in 18 until 27) if (t != addTile && work[t] > 0) { found = true; break }
+            found
+        } else {
+            k2 != 0
+        }
+        val hasG3 = if (addGroup == 3) {
+            var found = false
+            for (t in 27 until NUM_TILE_TYPES) if (t != addTile && work[t] > 0) { found = true; break }
+            found
+        } else {
+            k3 != 0
+        }
 
-        val other = s.other
-        val maxT = s.maxT
+        val other = h13.otherWork
+        val maxT = h13.maxTWork
         val g23: IntArray
         val g23Len: Int
         val g01: IntArray
@@ -1238,7 +1261,7 @@ object DeficiencyFast {
         if (addGroup <= 1) {
             g23 = h13.g23
             g23Len = h13.g23Len
-            g01 = s.g01
+            g01 = h13.g01Work
             g01Len = if (hasG2 || hasG3) {
                 combineFrontiers(g0, g0.size, g1, g1.size, meldsNeeded, maxT, g01)
             } else {
@@ -1247,7 +1270,7 @@ object DeficiencyFast {
         } else {
             g01 = h13.g01
             g01Len = h13.g01Len
-            g23 = s.g23
+            g23 = h13.g23Work
             g23Len = if (hasG0 || hasG1) {
                 combineFrontiers(g2, g2.size, g3, g3.size, meldsNeeded, maxT, g23)
             } else {
@@ -1284,6 +1307,7 @@ object DeficiencyFast {
                 other, otherLen, sp7Total, sp7Odd, checkSp13,
             )
         }
+        work[addTile] = oldAddC
         return mask
     }
 

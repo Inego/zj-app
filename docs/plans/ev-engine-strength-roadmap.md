@@ -1,7 +1,7 @@
 # EvEngine Strength & Architecture Roadmap
 
-**Status:** Phases A & B Completed; Phases C–E Proposed  
-**Baseline commit:** `3de42b2` (`main`) + Phase B blended 2-step 1-shanten EV (uncommitted)  
+**Status:** Phases A, B & C Completed; Phases D–E Proposed  
+**Baseline commit:** `0e3ad8e` (`main`) + Phase C defense & 2-step speedups (uncommitted)  
 **Canonical reference opponent:** `DefaultEngine` (`default` / Standard, 1200 Elo)  
 **Benchmark protocol:** Paired 4-round games (`rounds = 4`, 16 hands/game) vs `default`, always reporting Elo ± 95% CI and throughput (`hands/s`, `games/s`). CPU/throughput is priority #1; playing strength (Elo) is priority #2.
 
@@ -16,7 +16,23 @@
 | `2e73b63` (frozen v3) | 10,000 | 6,242 / 3,733 / 25 (62.55%) | +89.1 ± 7.0 `[+82.1, +96.1]` | +117.0 | 1,514 H/s |
 | `2abaef2` (pre-Phase A) | 5,000 | 3,259 / 1,720 / 21 (65.39%) | +110.5 ± 10.1 `[+100.5, +120.7]` | +133.90 | 1,681 H/s cold (~1,856 warm) |
 | `3de42b2` (Phase A calibrated danger) | 5,000 | 3,315 / 1,667 / 18 (66.48%) | +119.0 ± 10.2 `[+108.9, +129.2]` | +133.19 | 1,624 H/s cold (~1,950 warm) |
-| **Phase B (blended 2-step 1-shanten EV)** | **5,000** | **3,425 / 1,551 / 24 (68.74%)** | **+136.9 ± 10.4** `[+126.6, +147.4]` | **+169.90** | **1,174 H/s cold (~1,260 warm)** |
+| `0e3ad8e` (Phase B blended 2-step) | 5,000 | 3,425 / 1,551 / 24 (68.74%) | +136.9 ± 10.4 `[+126.6, +147.4]` | +169.90 | 1,174 H/s cold (~1,260 warm) |
+| **Phase C (unified bailout + exact fast tenpai/2-step)** | **5,000** | **3,426 / 1,551 / 23 (68.75%)** | **+137.0 ± 10.4** `[+126.7, +147.4]` | **+170.19** | **1,278 H/s cold (~1,380–1,420 warm)** |
+
+### Phase C findings (Push/Fold Defense & Exact 2-Step Throughput Recovery)
+- **Merged wins (3-for-3 positive across `seed=20261126` 2k, `seed=20261127` 5k, and `seed=20261128` 5k; +8.9% cold throughput):**
+  1. **Exact zero-allocation `HuCheck.winningWaitMask`:** Replaces per-candidate `DeficiencyFast.acceptanceTiles` + 34-tile `HuCheck.canDecompose` loops inside `evaluateTenpai` with a single group-sum mod-3 decomposition filter + O(1) Seven Pairs / Thirteen Terminals check. 100% bit-for-bit identical decisions; lifted cold throughput from `1,174 → 1,265 H/s` alone.
+  2. **Zero-copy `Hand13Context` + O(1) incremental Zobrist hashing in `evaluate1Shanten2Step`:** Eliminates `ThreadLocal` / `arraycopy` in `DeficiencyFast.tenpaiDiscardMaskAfterAdd` and replaces 34-loop FNV hashing with 4-XOR Zobrist updates (`1,265 → 1,278 H/s` cold, `~1,380–1,420 H/s` warm).
+  3. **Unified negative-EV defensive bailout (`rankActOnHand`):** Removes the old `minDef >= 2 && liveWall <= 16` and blind tenpai tsumogiri fast-path restrictions, allowing folding from any shanten (including `minDef == 0` tenpai and late `minDef == 1`) whenever `bestEv < 0.05` (with `0.05 - 0.01 * d - danger` preferring lower-shanten mawashi tiles). Strictly positive on all 3 seeds (`+0.55`, `+0.29`, `+0.11 pts/gm`; 10,000-game `20261127+20261128` score `68.43%`, `+134.4 ± 7.3 Elo`).
+- **Key Zung Jung structural finding (why additional Riichi-style defense heuristics hit a wall):**
+  - Phase A already captured the high-lift defense signals (`kabe`, `oppDiscarded = 0.06`, `recent = 0.20`, calibrated tenpai rates & flush/pung penalties: `+8.5 Elo`).
+  - Under Zung Jung's ruleset (`ZjSettlement.kt`), **99.1% of hands end in a win** (0.9% draws), **there is no furiten**, and **hands `<= 25` impose zero extra discarder liability** (all 3 losers pay equally). Therefore, folding a live hand against normal threats sacrifices winning EV without avoiding payment, and no-furiten breaks Riichi safety heuristics.
+- **Rejected Phase C trials (verified out-of-sample across 5k–10k games; do not retry as-is):**
+  - **Suji safety (`0.45–0.80×`):** `+2.2 Elo` on 2k screening (`20261126`), but **`−4.0 Elo` (`+132.9`) and `−1.03 pts/gm`** on 5k `20261127` (no-furiten makes suji unreliable).
+  - **Extended recent discard window (turns 5–8, `0.40–0.55×`):** `−4.7 Elo` alone on `20261126` and `−1.5 Elo` stacked on 5k `20261127`.
+  - **Open All-Pungs per-tile multipliers (`honor r>=2 1.55×`, `suited r=0 0.65×`):** `−1.9 Elo` on `20261126`.
+  - **2m/3m pure vs mixed OpenFlush re-weighting (`flush1` / `flush3` / `flush3m`):** Over-penalizing `3m` (`68–98`) distorted offensive play (`−1.5 Elo` / `−2.19 pts/gm` for `flush3m` on `20261127`; `flush1` was `+0.4 Elo` on `20261127` and `−1.0 Elo` on `20261128`, net `−0.3 Elo` over 10k games).
+  - **Aggressive push/fold scaling (`foldPushScale = 0.25–0.70`, `dangerWeight = 0.45–0.85`):** `zj_inc_dw75` spiked to `+140.8 Elo` (`+3.9`) on `20261127` but crashed **`−7.5 Elo` (`+124.2`)** on unseen 5k `20261128` (`−1.9 Elo` net over 10k games). `dangerWeight = 1.0` remains optimal out-of-sample.
 
 ### Phase B findings (Exact 2-step 1-shanten EV)
 - **Merged win (`+17.9 Elo`, `+36.71 pts/game` over Phase A):**
