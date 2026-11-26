@@ -870,16 +870,15 @@ class AppGraph(
             return boardTableInputs(session, origin, freePlay, online, chrome)
         }
 
-        val boardChrome = BoardChrome { canvas, c, snapshot, boardDrawn ->
+        val boardChrome = BoardChrome { canvas, c, snapshot, felt ->
             // A board only adorns itself: the felt and its version stamp are the
             // runtime's fundamental overlay, which a board supersedes.
-            if (!boardDrawn) return@BoardChrome
+            if (felt == null) return@BoardChrome
             when (snapshot.kind) {
                 // No board is registered for the menu context; nothing to adorn.
                 SessionKind.Menu -> Unit
 
                 SessionKind.FreePlay, SessionKind.Online -> {
-                    val felt = table.feltChrome(c.worldWidth, c.worldHeight)
                     freePlayPresenter.renderHandStatusBadge(
                         batch = canvas.batch,
                         screenW = c.worldWidth,

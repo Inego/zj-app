@@ -22,6 +22,7 @@ import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.hint.HintUi
 import inego.zungjunggame.render.online.LatencyLabel
+import inego.zungjunggame.render.table.HudBand
 import inego.zungjunggame.render.table.PlayTableView
 import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.render.seats.NameTone
@@ -191,7 +192,7 @@ class FreePlayPresenter(
      * landscape the Left seat is on the short edge, so its hand runs the full
      * height through the top-left corner: the badge sits on the felt right of it,
      * left-aligned to [leftBandInnerX], and the counter sits left of the Right
-     * band. In portrait the table publishes a dedicated [PlayTableView.HudBand]
+     * band. In portrait the table publishes a dedicated [HudBand]
      * under the menu ([hud]): the whole line hangs below the button, the rule
      * badge at the window's left safe edge and the counter at its right safe
      * edge, and the Opposite seat's label and row start below the band. Either
@@ -204,7 +205,7 @@ class FreePlayPresenter(
      * changes.
      *
      * [labelScale] is the table's shared felt-label scale (see
-     * [inego.zungjunggame.render.table.PlayTableView.feltChrome]). Every HUD
+     * [inego.zungjunggame.render.table.TableLayout.feltChrome]). Every HUD
      * line uses it, so the rule badge, hand counter and detail shrink with the
      * tiles and the seat labels instead of keeping their desktop size in a
      * narrow window.
@@ -215,7 +216,7 @@ class FreePlayPresenter(
         screenH: Float,
         leftBandInnerX: Float,
         rightBandInnerX: Float,
-        hud: PlayTableView.HudBand? = null,
+        hud: HudBand? = null,
         sessionKind: SessionKind,
         boardHosted: Boolean,
         labelScale: Float,

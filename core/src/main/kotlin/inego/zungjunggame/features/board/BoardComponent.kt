@@ -4,8 +4,11 @@ import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.persist.UiPreferences
 import inego.zungjunggame.platform.SafeArea
 import inego.zungjunggame.render.assets.WhitePixel
+import inego.zungjunggame.render.table.FeltChrome
 import inego.zungjunggame.render.table.HandHit
 import inego.zungjunggame.render.table.PlayTableView
+import inego.zungjunggame.render.table.TableLayout
+import inego.zungjunggame.render.table.TableViewport
 import inego.zungjunggame.render.ui.CloseButton
 import inego.zungjunggame.render.ui.ParkRelease
 import inego.zungjunggame.runtime.appModel
@@ -103,7 +106,7 @@ fun interface BoardChrome {
         canvas: Canvas,
         constraints: Constraints,
         session: SessionSnapshot,
-        boardDrawn: Boolean,
+        felt: FeltChrome?,
     )
 }
 
@@ -155,13 +158,9 @@ class BoardComponent(
         val snapshot = view.session
         val menuPresent = BoardMenuChrome.presentIn(snapshot.kind)
         val safe = boardSafeInsets(frame)
-        val menu = boardMenuSquare(area, frame.constraints.worldHeight, safe, menuPresent)
-        table().bottomReservePx = area.bottomReserve
-        table().topRightChrome = menu
-        table().topHud = menuPresent
-        table().safeInsets = BoardMenuChrome.tableInsets(area.width, area.height, safe, menu)
+        val viewport = boardViewport(area, frame.constraints.worldHeight, safe, menuPresent)
         val tableView = if (snapshot.boardHosted) boardTableView(snapshot, view.inputs.revealedSeats) else null
-        table().motion(tableView, area.width, area.height, view.inputs)
+        table().motion(tableView, viewport, view.inputs)
         // Only real motion asks for a present. This used to read
         // `tableView != null || table().needsFrames()`, which held the gate open for
         // the whole game: a seat is always active, and the active seat's label used
@@ -248,22 +247,15 @@ class BoardComponent(
         val view = boardView(frame.appModel())
         val snapshot = view.session
         val menuPresent = BoardMenuChrome.presentIn(snapshot.kind)
-        var drawn = false
+        var drawnLayout: TableLayout? = null
         var menuRect: Rect? = null
-        var drawnArea: SlideChromeLayout.BoardArea? = null
         if (snapshot.boardHosted) {
             val tableView = boardTableView(snapshot, view.inputs.revealedSeats)
             if (tableView != null) {
                 val area = tutorialBoardArea(frame)
-                drawnArea = area
                 val safe = boardSafeInsets(frame)
-                val menu = boardMenuSquare(area, c.worldHeight, safe, menuPresent)
+                val viewport = boardViewport(area, c.worldHeight, safe, menuPresent)
                 val board = table()
-                board.bottomReservePx = area.bottomReserve
-                board.topRightChrome = menu
-                board.topHud = menuPresent
-                board.safeInsets = BoardMenuChrome.tableInsets(area.width, area.height, safe, menu)
-                board.parkBounds = boardParkBounds(area, safe)
                 val input = view.renderInput
                 // The player's remembered HINT / claim-row places live in
                 // `ui.prefs`; the board hands them in before painting so the
@@ -276,11 +268,10 @@ class BoardComponent(
                     prefs.claimParkX,
                     prefs.claimParkY,
                 )
-                board.render(
+                drawnLayout = board.render(
                     batch = canvas.batch,
                     view = tableView,
-                    screenW = area.width,
-                    screenH = area.height,
+                    viewport = viewport,
                     pointerWorldX = c.pointerX,
                     pointerWorldY = c.pointerY,
                     inputs = view.inputs,
@@ -295,14 +286,13 @@ class BoardComponent(
                     shutdownRemainingMs = snapshot.table?.shutdownRemainingMs,
                     shutdownMessage = snapshot.table?.shutdownMessage,
                 )
-                drawn = true
                 // Board chrome, not a route: the same rect the measure pass
                 // publishes, painted after the table so parked HINT / claim chrome
                 // cannot cover it. The HUD in [chrome] keeps its text left of it.
-                if (menuPresent) menuRect = menu
+                if (menuPresent && drawnLayout != null) menuRect = viewport.topRightChrome
             }
         }
-        chrome.draw(canvas, c, snapshot, drawn)
+        chrome.draw(canvas, c, snapshot, drawnLayout?.feltChrome())
         menuRect?.let { rect ->
             menuButton.layoutAt(rect.left, rect.bottom, rect.width)
             menuButton.render(
@@ -312,12 +302,10 @@ class BoardComponent(
                 pointerWorldY = c.pointerY,
             )
         }
-        if (drawn) {
-            val area = drawnArea!!
+        drawnLayout?.let { layout ->
             table().renderHoverOverlays(
                 batch = canvas.batch,
-                screenW = area.width,
-                screenH = area.height,
+                layout = layout,
                 inputs = view.inputs,
                 pointerWorldX = c.pointerX,
                 pointerWorldY = c.pointerY,
@@ -402,6 +390,29 @@ private fun boardMenuSquare(
     else -> null
 }
 
+/**
+ * Builds the immutable [TableViewport] for one board frame so motion, hit
+ * measurement, and paint all read the same geometry inputs without mutating
+ * fields on [PlayTableView].
+ */
+internal fun boardViewport(
+    area: SlideChromeLayout.BoardArea,
+    spaceHeight: Float,
+    safe: SafeArea.Insets,
+    menuPresent: Boolean,
+): TableViewport {
+    val menu = boardMenuSquare(area, spaceHeight, safe, menuPresent)
+    return TableViewport(
+        width = area.width,
+        height = area.height,
+        safeInsets = BoardMenuChrome.tableInsets(area.width, area.height, safe, menu),
+        bottomReservePx = area.bottomReserve,
+        topRightChrome = menu,
+        topHud = menuPresent,
+        parkBounds = boardParkBounds(area, safe),
+    )
+}
+
 /** A hand tile's world box as a layout anchor. */
 private fun HandHit.toAnchorRect(): Rect =
     Rect(worldX - w * 0.5f, worldY - h * 0.5f, w, h)
@@ -432,17 +443,12 @@ object DefaultBoardMeasure : BoardMeasure {
         if (!session.boardHosted) return BoardMeasurement(emptyList())
         val menuPresent = BoardMenuChrome.presentIn(session.kind)
         val board = table()
-        val menu = boardMenuSquare(area, c.worldHeight, safeInsets, menuPresent)
-        board.bottomReservePx = area.bottomReserve
-        board.topRightChrome = menu
-        board.topHud = menuPresent
-        board.safeInsets = BoardMenuChrome.tableInsets(area.width, area.height, safeInsets, menu)
-        board.parkBounds = boardParkBounds(area, safeInsets)
+        val viewport = boardViewport(area, c.worldHeight, safeInsets, menuPresent)
+        val menu = viewport.topRightChrome
         val tableView = boardTableView(session, view.inputs.revealedSeats)
         val boxes = board.refreshHits(
             tableView,
-            area.width,
-            area.height,
+            viewport,
             c.pointerX,
             c.pointerY,
             view.inputs,
@@ -512,7 +518,7 @@ object DefaultBoardMeasure : BoardMeasure {
             }
         }
         if (tableView != null && (tableView.isHumanClaimTurn || tableView.isHumanActOnHandPanel)) {
-            board.claimRowLayout(tableView, area.width, area.height)?.let { row ->
+            board.claimRowLayout(tableView, viewport)?.let { row ->
                 for ((choice, cx, cy, w, h) in row.buttons) {
                     val rect = Rect(cx - w / 2f, cy - h / 2f, w, h)
                     anchors[BoardAnchors.claim(choice.kind, choice.payload)] = rect
