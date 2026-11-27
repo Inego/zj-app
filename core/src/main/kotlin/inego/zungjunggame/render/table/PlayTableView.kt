@@ -22,10 +22,7 @@ import inego.zungjunggame.render.ui.ParkChromeGroup
 import inego.zungjunggame.render.ui.ParkRelease
 import inego.zungjunggame.render.ui.ParkableChrome
 import inego.zungjunggame.render.ui.UiChip
-import inego.zungjunggame.render.wallbuild.WallBuildHandoffFx
-import inego.zungjunggame.render.wallbuild.WallBuildHandoffSnapshot
 import inego.zungjunggame.session.hosts.ConnectionStatus
-import inego.zungjunggame.session.table.DiscardOrigin
 import inego.zungjunggame.session.table.TableViewState
 import inego.zungjunggame.ui.GestureSurface
 import kotlin.math.*
@@ -68,14 +65,13 @@ class PlayTableView(
     private val glyphLayout = GlyphLayout()
     private val claimPanel = ClaimActionPanel(drawer)
     private val winCurveDrawer = ConnectorCurveDrawer()
-    private val liveWallMarker = LiveWallMarker(drawer)
-    private val activeSeatSweep = ActiveSeatSweep()
     private val activeSeatTriangle = ActiveSeatTriangle()
-    private val board = TileBoard()
     private val uiChip = UiChip()
     private val hintButton = HintButtonOverlay(uiChip)
     private val seatLabels = SeatLabelDrawer()
-    private val handoffFx = WallBuildHandoffFx()
+    private val sceneMotion = TableSceneMotion(drawer)
+    private val pointerState = TablePointerState()
+    private val anchors = TableAnchors()
 
     /**
      * Board chrome the player can drag out of the way: the HINT button and the
@@ -86,54 +82,52 @@ class PlayTableView(
     private val parkChrome = ParkChromeGroup(
         listOf(hintButton, claimPanel),
     )
+
     /** Accent outline on the live-wall marker (tutorial focus). */
-    var highlightLiveWall: Boolean = false
+    private var highlightLiveWall: Boolean = false
+
     /**
      * Tutorial tile outlines for this frame. Empty = none. Any types, any
      * groups, anywhere [BoardHighlight] can match. Prompt groups skip their
      * stroke while [overlayLeaderActive] (discard-preamble leader).
      */
-    var boardHighlight: BoardHighlight = BoardHighlight.None
+    private var boardHighlight: BoardHighlight = BoardHighlight.None
+
     /**
      * Hand tile types whose discard leaves a scorable wait. Warm halo only; the
      * wait row is painted by [TouchTileMagnifier].
      */
     private var readyDiscardTypes: Set<Int> = emptySet()
+
     /**
      * [TableInteract.Play] (default) or [TableInteract.ReadOnly] lecture snapshot.
      */
-    var interact: TableInteract = TableInteract.Play
+    private var interact: TableInteract = TableInteract.Play
+
     /**
      * Overlay is pointing at a prompted hand tile with a leader popup. Skip
      * Prompt outlines on the board; hover still applies so the leader can track.
      */
-    var overlayLeaderActive: Boolean = false
-    /** Elapsed time while a Prompt group is active; drives the outline pulse. */
-    private var highlightPulseSec: Float = 0f
-    private var lastLiveWallCx: Float = 0f
-    private var lastLiveWallCy: Float = 0f
-    private var lastLiveWallW: Float = 0f
-    private var lastLiveWallH: Float = 0f
+    private var overlayLeaderActive: Boolean = false
 
     /**
      * Absolute seat indices whose concealed hands should be drawn face-up
      * (e.g. for tutorial lessons demonstrating claim precedence or opponent hands).
      */
-    var revealedSeats: Set<Int> = emptySet()
-
-    /**
-     * Last consume-once [TableApply.id] this widget applied. Empty until the
-     * first non-none apply.
-     */
-    private var lastApplyId: String = ""
+    private var revealedSeats: Set<Int> = emptySet()
 
     /**
      * Copy this frame's model-derived chrome onto the widget and consume a
      * new [TableRenderInputs.apply] once. Call from motion, measure, and paint
      * so every phase sees the same snapshot.
      */
-    fun applyFrom(inputs: TableRenderInputs) {
-        consumeApply(inputs.apply)
+    private fun applyFrom(inputs: TableRenderInputs) {
+        val applied = sceneMotion.consumeApply(inputs.apply)
+        if (applied != TableApplyKind.None) {
+            cachedFrameLayout = null
+            clearHover()
+            clearRecommendation()
+        }
         interact = inputs.interact
         highlightLiveWall = inputs.highlightLiveWall
         overlayLeaderActive = inputs.overlayLeaderActive
@@ -141,31 +135,8 @@ class PlayTableView(
         boardHighlight = inputs.boardHighlight
         readyDiscardTypes = inputs.discardWaits.readyTypes
         if (boardHighlight.isEmpty) {
-            highlightPulseSec = 0f
-            board.promptPulse = 0f
+            sceneMotion.resetHighlightPulse()
         }
-    }
-
-    private fun consumeApply(apply: TableApply) {
-        if (apply.id.isEmpty() || apply.kind == TableApplyKind.None || apply.id == lastApplyId) {
-            return
-        }
-        lastApplyId = apply.id
-        when (apply.kind) {
-            TableApplyKind.Reset -> resetForNewHand()
-            TableApplyKind.Restored -> prepareRestoredHand()
-            TableApplyKind.WallHandoff -> prepareWallBuildHandoff(
-                snapshot = apply.wallHandoff ?: WallBuildHandoffSnapshot.EMPTY,
-                humanSeat = apply.humanSeat,
-            )
-        }
-    }
-
-    fun clearTileHighlight() {
-        boardHighlight = BoardHighlight.None
-        highlightPulseSec = 0f
-        board.promptPulse = 0f
-        cachedFrameLayout = null
     }
 
     init {
@@ -180,48 +151,8 @@ class PlayTableView(
     /** Scale multiplier for the hovered hand tile. */
     var hoverScale: Float = 1.08f
 
-    /** World-space hit boxes for the human's selectable hand tiles (measured on demand). */
-    private val humanHandHits = ArrayList<HandHit>(16)
-
-    /** Index into [humanHandHits] under the pointer, or -1. */
-    var hoveredHandIndex: Int = -1
-        private set
-
-    /** Visual id under the pointer among selectable hand tiles, or -1. */
-    var hoveredVisualId: Int = -1
-        private set
-
-    /**
-     * The hand tile under a held finger while the touch loupe shows its face
-     * above the finger; -1 on desktop or when nothing is pressed. That board
-     * copy fades and stays at its row pose (no hover lift), so the magnified
-     * face is the one the eye reads.
-     */
-    private var pressedVisualId: Int = -1
-
-    /**
-     * Tile type of the visible tile under the pointer — any region, any seat,
-     * any turn — or -1. Drives the [TileFocusGlow.Match] halo.
-     */
-    private var hoveredMatchType: Int = -1
-
-    /**
-     * When true, the next [render] reconcile treats all spawns as a fresh deal
-     * (5 ms stagger from the wall marker). Set by [resetForNewHand].
-     */
-    private var pendingDealStagger: Boolean = false
-
-    /**
-     * When true, the next [render] snaps every tile to its target after reconcile
-     * (no flight from the wall marker). Used when the board rematerializes an
-     * existing position — a restored save, or a running online table that was
-     * just joined — so the board appears as it was, not as a fresh deal.
-     */
-    private var pendingSnapLayout: Boolean = false
-
-    /** Last layout viewport size; used to snap tiles on resize instead of flying. */
-    private var lastLayoutW: Float = -1f
-    private var lastLayoutH: Float = -1f
+    /** Index into the current human hand hit list under the pointer, or -1. */
+    val hoveredHandIndex: Int get() = pointerState.hoveredHandIndex
 
     /**
      * Best arm(s) from UCB flat MC ([HintUi]).
@@ -247,16 +178,6 @@ class PlayTableView(
     /** Latest Omniscient search speed in evals/s (0 when idle or unmeasured). */
     var omniscientEvalsPerSec: Float = 0f
         private set
-
-    /**
-     * Once the board is fully idle on a human claim turn, keep the claim panel
-     * visible even if a later reconcile briefly restarts a micro-animation.
-     * Cleared when the human is no longer deciding a claim.
-     */
-    private var claimPanelLatched: Boolean = false
-
-    /** True when this frame's tile reconcile has already run via [motion]. */
-    private var motionReconciled: Boolean = false
 
     /**
      * Within-frame cache of the resolved [TableFrameLayout] so [motion],
@@ -326,42 +247,13 @@ class PlayTableView(
      * True while any tile is still easing (deal stagger, draw, discard flight, etc.).
      * AI should not apply the next decision until this is false.
      */
-    fun isAnimating(): Boolean = board.isBusy()
+    fun isAnimating(): Boolean = sceneMotion.isAnimating()
 
-    /**
-     * True while a present is still owed: tiles in flight, the wall handoff,
-     * or a prompt outline pulse.
-     *
-     * The active-seat label used to be a fourth source, and it was why the board
-     * never settled: a seat is *always* active, so a label that animated made
-     * [inego.zungjunggame.features.board.BoardComponent] ask for a frame on every
-     * present, and the picture only advanced when unrelated input happened to
-     * deliver one. The label is static now — one size, ink only — and the turn is
-     * carried by [ActiveSeatSweep] and the felt panel.
-     * [ActiveSeatSweep] is included because a turn onto a new seat is finite: once
-     * the panel has landed, a settled board stops. It is not part of [isAnimating],
-     * so tiles and bots do not wait for it.
-     *
-     * The live-wall stack is the same kind of finite motion. A take's flight is
-     * treated as finished a few milliseconds early, and the card stepping into
-     * the front slot is still on its last sample then. That sample has to ask
-     * for its own present: once the flight has reported done, nothing else will.
-     */
-    fun needsFrames(): Boolean =
-        isAnimating() ||
-            liveWallMarker.isShifting() ||
-            handoffFx.isRunning() ||
-            activeSeatSweep.isTurning() ||
-            (boardHighlight.hasPrompt() && !overlayLeaderActive)
-
-    fun hitAt(worldX: Float, worldY: Float): HandHit? {
-        if (!interact.allowsHits) return null
-        // Prefer later tiles (drawn slot is registered last among hand tiles).
-        for (i in humanHandHits.lastIndex downTo 0) {
-            if (humanHandHits[i].contains(worldX, worldY)) return humanHandHits[i]
-        }
-        return null
-    }
+    /** True while any board motion, live-wall shift, sweep, handoff, or prompt pulse owes a frame. */
+    fun needsFrames(): Boolean = sceneMotion.needsFrames(
+        hasPromptHighlight = boardHighlight.hasPrompt(),
+        overlayLeaderActive = overlayLeaderActive,
+    )
 
     /**
      * Recompute every input box for [view] at the current constraints without
@@ -378,21 +270,19 @@ class PlayTableView(
         inputs: TableRenderInputs,
     ): BoardHitBoxes {
         applyFrom(inputs)
-        humanHandHits.clear()
-        hoveredHandIndex = -1
-        hoveredVisualId = -1
         val live = interact == TableInteract.Play
-        updateHandHitsAndHover(
-            if (live) pointerX else Float.NaN,
-            if (live) pointerY else Float.NaN,
+        pointerState.updateFromBoard(
+            board = sceneMotion.board,
+            pointerWorldX = if (live) pointerX else Float.NaN,
+            pointerWorldY = if (live) pointerY else Float.NaN,
         )
         if (view == null || !viewport.isValid) {
-            return BoardHitBoxes(humanHandHits.toList(), emptyList(), null)
+            return BoardHitBoxes(pointerState.handHits.toList(), emptyList(), null)
         }
 
-        // The claim row's *existence* follows [claimPanelLatched], advanced in
-        // [motion] once the board is idle after reconcile.
-        val showClaimPanel = view.isHumanClaimTurn && claimPanelLatched
+        // The claim row's *existence* follows [TableSceneMotion.claimPanelLatched],
+        // advanced in [motion] once the board is idle after reconcile.
+        val showClaimPanel = view.isHumanClaimTurn && sceneMotion.claimPanelLatched
         val panelChoices = if (showClaimPanel || view.isHumanActOnHandPanel) view.myChoices else null
 
         val frame = resolveFrameLayout(view, viewport, live)
@@ -423,81 +313,30 @@ class PlayTableView(
         } else {
             null
         }
-        return BoardHitBoxes(humanHandHits.toList(), claim, hint)
+        return BoardHitBoxes(pointerState.handHits.toList(), claim, hint)
     }
 
-    /**
-     * World pose of the prompted hand tile (first match), for overlay chrome
-     * drawn on top of board-overlay dim bands. Null when nothing is highlighted.
-     * When that tile is hovered, matches [TileBoard] hover lift/scale so the
-     * leader stays on the face. A tile held under the touch loupe is not lifted
-     * (the loupe is the magnified copy), so its anchor is the row pose.
-     */
-    fun highlightedHandAnchor(): HandHit? {
-        val types = boardHighlight.handAnchorTypes()
-        if (types.isEmpty()) return null
-        val hit = humanHandHits.firstOrNull { it.tileType in types } ?: return null
-        if (hit.visualId != hoveredVisualId || hit.visualId == pressedVisualId) return hit
-        return HandHit(
-            worldX = hit.worldX,
-            worldY = hit.worldY + hit.h * hoverLiftFraction,
-            w = hit.w * hoverScale,
-            h = hit.h * hoverScale,
-            tileType = hit.tileType,
-            isDrawnSlot = hit.isDrawnSlot,
-            visualId = hit.visualId,
-            slotIndex = hit.slotIndex,
-        )
-    }
-
-    /** Pending claim discard (accent play halo). Null when that tile is not on the board. */
-    fun pendingDiscardAnchor(): HandHit? = board.pendingDiscardHit()?.toHandHit()
-
-    /** Front live-wall marker tile from the last render. */
-    fun liveWallAnchor(): HandHit? {
-        if (lastLiveWallW <= 0f) return null
-        return HandHit(
-            worldX = lastLiveWallCx,
-            worldY = lastLiveWallCy,
-            w = lastLiveWallW,
-            h = lastLiveWallH,
-            tileType = -1,
-            isDrawnSlot = false,
-        )
-    }
+    /** World pose of the prompted hand tile (first match), or null when none is highlighted. */
+    fun highlightedHandAnchor(): HandHit? = anchors.highlightedHand(
+        pointer = pointerState,
+        boardHighlight = boardHighlight,
+        hoverLiftFraction = hoverLiftFraction,
+        hoverScale = hoverScale,
+    )
 
     /**
      * World pose for a tutorial [targetId]: `river.last`, `wall.live`, or
      * `tile.N` (You copies, else the pending discard if it is N).
      */
-    fun anchorForTarget(targetId: String, humanSeat: Int): HandHit? {
-        when (targetId) {
-            "river.last" -> return pendingDiscardAnchor()
-            "wall.live" -> return liveWallAnchor()
-        }
-        val type = tileTypeFromTarget(targetId) ?: return highlightedHandAnchor()
-        val prompted = highlightedHandAnchor()
-        if (prompted != null && prompted.tileType == type) return prompted
-        board.youCopyHit(humanSeat, type)?.let { return it.toHandHit() }
-        return pendingDiscardAnchor()?.takeIf { it.tileType == type }
-    }
-
-    private fun TileBoard.HandHitInfo.toHandHit(): HandHit =
-        HandHit(
-            worldX = worldX,
-            worldY = worldY,
-            w = w,
-            h = h,
-            tileType = tileType,
-            isDrawnSlot = isDrawnSlot,
-            visualId = visualId,
-            slotIndex = slotIndex,
-        )
-
-    private fun tileTypeFromTarget(targetId: String): Int? {
-        if (!targetId.startsWith("tile.")) return null
-        return targetId.removePrefix("tile.").toIntOrNull()?.takeIf { it in 0 until NUM_TILE_TYPES }
-    }
+    fun anchorForTarget(targetId: String, humanSeat: Int): HandHit? = anchors.forTarget(
+        targetId = targetId,
+        humanSeat = humanSeat,
+        board = sceneMotion.board,
+        pointer = pointerState,
+        boardHighlight = boardHighlight,
+        hoverLiftFraction = hoverLiftFraction,
+        hoverScale = hoverScale,
+    )
 
     /**
      * Pure claim / action-row geometry for [view] at this screen size, or null
@@ -575,10 +414,8 @@ class PlayTableView(
         claimPanel.setPark(claimX, claimY)
     }
 
-    fun clearHover() {
-        hoveredHandIndex = -1
-        hoveredVisualId = -1
-        hoveredMatchType = -1
+    private fun clearHover() {
+        pointerState.clearHover()
         // The chrome is being replaced (new hand / restored board): drop any
         // park press that was in flight over it. The parks themselves stay.
         parkChrome.cancelPark()
@@ -624,123 +461,17 @@ class PlayTableView(
      */
     fun hoveredChoiceForHint(): Choice? {
         claimPanel.hoveredChoice()?.let { return it }
-        return humanHandHits.getOrNull(hoveredHandIndex)?.let { Choice.discard(it.tileType) }
-    }
-
-    /**
-     * Call when starting a new hand so the next render spawns tiles from the
-     * wall marker with deal stagger.
-     */
-    fun resetForNewHand() {
-        board.clear()
-        liveWallMarker.reset()
-        handoffFx.clear()
-        pendingDealStagger = true
-        pendingSnapLayout = false
-        claimPanelLatched = false
-        motionReconciled = false
-        cachedFrameLayout = null
-        activeSeatSweep.snap()
-        clearHover()
-        clearRecommendation()
-        clearTileHighlight()
-    }
-
-    /**
-     * Call when rematerializing an existing position — a restored save, or the
-     * first view of an online table that was already running. Next render places
-     * tiles at their layout targets immediately (no deal-from-center animation).
-     */
-    fun prepareRestoredHand() {
-        board.clear()
-        liveWallMarker.reset()
-        board.moveDurationSec = 0.3f
-        handoffFx.clear()
-        pendingDealStagger = false
-        pendingSnapLayout = true
-        claimPanelLatched = false
-        motionReconciled = false
-        cachedFrameLayout = null
-        activeSeatSweep.snap()
-        clearHover()
-        clearRecommendation()
-    }
-
-    /**
-     * Seed hand tiles at diagram poses, ease to live layout, and run residual
-     * wall FX (dead fade + live collapse → marker). [humanSeat] controls which
-     * seat is open/selectable.
-     *
-     * Call after installing the matching table view into the live hand.
-     */
-    fun prepareWallBuildHandoff(
-        snapshot: WallBuildHandoffSnapshot,
-        humanSeat: Int,
-        wallCx: Float = Float.NaN,
-        wallCy: Float = Float.NaN,
-    ) {
-        board.clear()
-        liveWallMarker.reset()
-        handoffFx.clear()
-        pendingDealStagger = false
-        pendingSnapLayout = false
-        claimPanelLatched = false
-        motionReconciled = false
-        cachedFrameLayout = null
-        activeSeatSweep.snap()
-        clearHover()
-        clearRecommendation()
-        val hands = snapshot.hands
-        if (hands.isEmpty()) {
-            pendingSnapLayout = true
-            return
-        }
-        val seeds = hands.map { t ->
-            val open = t.seat == humanSeat
-            TileBoard.SeededTile(
-                pose = TilePose(
-                    x = t.cx,
-                    y = t.cy,
-                    rotationDeg = t.rot,
-                    w = t.w,
-                    h = t.h,
-                    open = open,
-                ),
-                tileType = t.tileType,
-                seatIndex = t.seat,
-                slotKey = SlotKey(
-                    kind = SlotKind.Hand,
-                    seat = t.seat,
-                    index = t.handIndex,
-                ),
-                selectableHand = open,
-            )
-        }
-        board.seedAtPoses(seeds)
-        // Slightly longer ease so diagram → table handoff reads as continuous.
-        board.moveDurationSec = WallBuildHandoffFx.DURATION_SEC
-        handoffFx.start(snapshot, wallCx, wallCy)
+        return pointerState.hoveredHand?.let { Choice.discard(it.tileType) }
     }
 
     /** Advance current→target motion, handoff FX, and the prompt outline pulse. */
     fun advance(deltaSec: Float) {
-        motionReconciled = false
         cachedFrameLayout = null
-        board.advance(deltaSec)
-        activeSeatSweep.advance(deltaSec)
-        liveWallMarker.advance(deltaSec, board.moveDurationSec)
-        if (boardHighlight.hasPrompt() && !overlayLeaderActive && deltaSec > 0f) {
-            highlightPulseSec += deltaSec
-            board.promptPulse =
-                (0.5f + 0.5f * sin(highlightPulseSec * PI.toFloat() * 2f / 1.15f))
-                    .coerceIn(0f, 1f)
-        } else {
-            highlightPulseSec = 0f
-            board.promptPulse = 0f
-        }
-        if (handoffFx.advance(deltaSec)) {
-            board.moveDurationSec = 0.3f
-        }
+        sceneMotion.advance(
+            deltaSec = deltaSec,
+            hasPromptHighlight = boardHighlight.hasPrompt(),
+            overlayLeaderActive = overlayLeaderActive,
+        )
     }
 
     /**
@@ -748,60 +479,7 @@ class PlayTableView(
      * Cleared automatically after the following reconcile.
      */
     fun preferVisualForNextMatch(visualId: Int) {
-        board.preferredVisualId = visualId
-    }
-
-    /**
-     * Prefer this discard origin slot for the next discard→river match (opponent / network).
-     * Cleared automatically after the following reconcile.
-     */
-    fun preferDiscardOrigin(origin: DiscardOrigin) {
-        board.preferredDiscardOrigin = origin.toSlotKey()
-    }
-
-    private fun reconcileInternal(
-        view: TableViewState,
-        frame: TableFrameLayout,
-    ) {
-        val layout = frame.layout
-        val screenW = layout.screenW
-        val screenH = layout.screenH
-        val wallCx = screenW * 0.5f
-        val wallCy = layout.feltCenterY
-        board.wallSpawnPose = TilePose(
-            x = wallCx,
-            y = wallCy,
-            rotationDeg = 0f,
-            w = layout.handW,
-            h = layout.handH,
-            open = false,
-        )
-        // One tile leaving the wall starts as the stack's front card.
-        board.wallDeparturePose = if (liveWallMarker.willDepartOne(view.liveWallSize)) {
-            TilePose(
-                x = wallCx,
-                y = wallCy,
-                rotationDeg = 0f,
-                w = layout.handW * LiveWallMarker.TILE_SCALE,
-                h = layout.handH * LiveWallMarker.TILE_SCALE,
-                open = false,
-            )
-        } else {
-            null
-        }
-        handoffFx.retargetToCenter(wallCx, wallCy)
-
-        val dealStagger = pendingDealStagger
-        pendingDealStagger = false
-        board.reconcile(frame.seats.desired, dealStagger = dealStagger)
-        liveWallMarker.sync(view.liveWallSize, board.wallSpawnCount)
-        applySnapIfNeeded(screenW, screenH)
-
-        if (!view.isHumanClaimTurn) {
-            claimPanelLatched = false
-        } else if (!board.isBusy()) {
-            claimPanelLatched = true
-        }
+        sceneMotion.preferVisualForNextMatch(visualId)
     }
 
     /**
@@ -814,18 +492,16 @@ class PlayTableView(
         inputs: TableRenderInputs,
     ) {
         applyFrom(inputs)
-        inputs.discardOrigin?.let { preferDiscardOrigin(it) }
+        inputs.discardOrigin?.let { sceneMotion.preferDiscardOrigin(it) }
         if (view == null || !viewport.isValid) {
-            claimPanelLatched = false
-            motionReconciled = false
+            sceneMotion.onEmptyMotionPhase()
             cachedFrameLayout = null
             return
         }
 
         val live = interact == TableInteract.Play
         val frame = resolveFrameLayout(view, viewport, live)
-        reconcileInternal(view, frame)
-        motionReconciled = true
+        sceneMotion.onMotionPhase(view, frame)
     }
 
     /**
@@ -856,10 +532,7 @@ class PlayTableView(
         if (!viewport.isValid) return null
 
         applyFrom(inputs)
-        inputs.discardOrigin?.let { preferDiscardOrigin(it) }
-        humanHandHits.clear()
-        hoveredHandIndex = -1
-        hoveredVisualId = -1
+        inputs.discardOrigin?.let { sceneMotion.preferDiscardOrigin(it) }
         claimPanel.clear()
         hintButton.clear()
         refreshRecommendation(view.myChoices.asList(), view.isHumanInteractiveTurn, inputs.hintsEnabled)
@@ -878,11 +551,7 @@ class PlayTableView(
         val wallCx = screenW * 0.5f
         val wallCy = layout.feltCenterY
 
-        val wasMotionReconciled = motionReconciled
-        motionReconciled = false
-        if (!wasMotionReconciled) {
-            reconcileInternal(view, frame)
-        }
+        sceneMotion.ensureReconciledForRender(view, frame)
 
         // Under the active seat's own area, before any tile: a brighter felt panel so
         // that seat's hand, melds and label read as one group, and so the eye is
@@ -912,12 +581,12 @@ class PlayTableView(
             if (panel != null) {
                 activeSeatTriangle.draw(
                     batch,
-                    activeSeatSweep.sample(
+                    sceneMotion.activeSeatSweep.sample(
                         activeSide,
                         panel,
                         wallCx,
                         wallCy,
-                        board.moveDurationSec,
+                        sceneMotion.moveDurationSec,
                     ),
                     wallCx,
                     wallCy,
@@ -925,11 +594,11 @@ class PlayTableView(
             }
         }
 
-        val showClaimPanel = humanClaiming && claimPanelLatched
+        val showClaimPanel = humanClaiming && sceneMotion.claimPanelLatched
         val humanChoices: ChoiceList? =
             if (showClaimPanel || humanActPanel) view.myChoices else null
 
-        updateHandHitsAndHover(hoverX, hoverY)
+        pointerState.updateFromBoard(sceneMotion.board, hoverX, hoverY)
         if (overlayLeaderActive) {
             highlightedHandAnchor()?.visualId?.takeIf { it >= 0 }?.let { preferVisualForNextMatch(it) }
         }
@@ -950,14 +619,14 @@ class PlayTableView(
             !seats.pendingDiscardY.isNaN() &&
             !seats.winnerHandAnchorX.isNaN() &&
             !seats.winnerHandAnchorY.isNaN() &&
-            !board.isBusy()
+            !sceneMotion.isAnimating()
 
         val panelTileH = layout.handH * 0.72f
         val anchorY = layout.humanRowTopY + layout.rowGap + panelTileH * 1.15f
         val hasClaimCurve = showClaimPanel &&
             !seats.pendingDiscardX.isNaN() &&
             !seats.pendingDiscardY.isNaN() &&
-            !board.isBusy() &&
+            !sceneMotion.isAnimating() &&
             humanChoices != null &&
             humanChoices.size > 0
 
@@ -973,20 +642,22 @@ class PlayTableView(
         if (hasDiscardCurve) {
             // ── Pass 1: Render all board layers EXCEPT the pending discarded tile ──
             drawBoardLayers(batch, recDiscardTypes, drawOutlines = false, filter = isNonDiscardTile)
-            handoffFx.draw(batch, drawer)
-            lastLiveWallCx = wallCx
-            lastLiveWallCy = wallCy
-            lastLiveWallW = layout.handW * LiveWallMarker.TILE_SCALE
-            lastLiveWallH = layout.handH * LiveWallMarker.TILE_SCALE
-            liveWallMarker.render(
+            sceneMotion.handoffFx.draw(batch, drawer)
+            anchors.recordLiveWall(
+                cx = wallCx,
+                cy = wallCy,
+                w = layout.handW * LiveWallMarker.TILE_SCALE,
+                h = layout.handH * LiveWallMarker.TILE_SCALE,
+            )
+            sceneMotion.liveWallMarker.render(
                 batch,
                 view.liveWallSize,
                 wallCx,
                 wallCy,
                 layout.handW,
                 layout.handH,
-                alpha = handoffFx.markerAlpha,
-                highlight = highlightLiveWall && handoffFx.markerAlpha > 0.4f,
+                alpha = sceneMotion.handoffFx.markerAlpha,
+                highlight = highlightLiveWall && sceneMotion.handoffFx.markerAlpha > 0.4f,
                 labelScale = layout.chromeScale,
             )
             drawBoardLayers(batch, recDiscardTypes, drawSettled = false, drawFlying = true, drawOutlines = false, filter = isNonDiscardTile)
@@ -1054,20 +725,22 @@ class PlayTableView(
             // Settled hands → residual wall FX → marker → in-flight draws →
             // outlines last so a neighbor tile cannot cover the stroke.
             drawBoardLayers(batch, recDiscardTypes, drawOutlines = false)
-            handoffFx.draw(batch, drawer)
-            lastLiveWallCx = wallCx
-            lastLiveWallCy = wallCy
-            lastLiveWallW = layout.handW * LiveWallMarker.TILE_SCALE
-            lastLiveWallH = layout.handH * LiveWallMarker.TILE_SCALE
-            liveWallMarker.render(
+            sceneMotion.handoffFx.draw(batch, drawer)
+            anchors.recordLiveWall(
+                cx = wallCx,
+                cy = wallCy,
+                w = layout.handW * LiveWallMarker.TILE_SCALE,
+                h = layout.handH * LiveWallMarker.TILE_SCALE,
+            )
+            sceneMotion.liveWallMarker.render(
                 batch,
                 view.liveWallSize,
                 wallCx,
                 wallCy,
                 layout.handW,
                 layout.handH,
-                alpha = handoffFx.markerAlpha,
-                highlight = highlightLiveWall && handoffFx.markerAlpha > 0.4f,
+                alpha = sceneMotion.handoffFx.markerAlpha,
+                highlight = highlightLiveWall && sceneMotion.handoffFx.markerAlpha > 0.4f,
                 labelScale = layout.chromeScale,
             )
             drawBoardLayers(batch, recDiscardTypes, drawSettled = false, drawFlying = true, drawOutlines = false)
@@ -1167,17 +840,18 @@ class PlayTableView(
             claimPanel.clear()
         }
 
+        val handHits = pointerState.handHits
         if (inputs.hintsEnabled && live) {
             if (omniscientHintArms.isNotEmpty()) {
                 OmniscientHintLabels.drawAboveHands(
                     batch = batch,
                     arms = omniscientHintArms,
-                    hits = humanHandHits,
+                    hits = handHits,
                     glyphLayout = glyphLayout,
                 ) { hit ->
                     when {
-                        hit.visualId == pressedVisualId -> hit.worldY + hit.h * 0.5f
-                        hit.visualId == hoveredVisualId ->
+                        hit.visualId == pointerState.pressedVisualId -> hit.worldY + hit.h * 0.5f
+                        hit.visualId == pointerState.hoveredVisualId ->
                             hit.worldY + hit.h * (hoverLiftFraction + 0.5f * hoverScale)
                         hit.tileType in recDiscardTypes ->
                             hit.worldY + hit.h * (hoverLiftFraction * 0.85f + 0.5f * 1.05f)
@@ -1185,13 +859,13 @@ class PlayTableView(
                     }
                 }
             } else {
-                McHintLabels.drawAboveHands(batch, mcHintArms, humanHandHits, glyphLayout)
+                McHintLabels.drawAboveHands(batch, mcHintArms, handHits, glyphLayout)
             }
         }
 
         if (PatternlessNotice.isApplicable(view, inputs.allowChickenHands) && live) {
-            val handCenterX = if (humanHandHits.isNotEmpty()) {
-                (humanHandHits.minOf { it.worldX - it.w * 0.5f } + humanHandHits.maxOf { it.worldX + it.w * 0.5f }) * 0.5f
+            val handCenterX = if (handHits.isNotEmpty()) {
+                (handHits.minOf { it.worldX - it.w * 0.5f } + handHits.maxOf { it.worldX + it.w * 0.5f }) * 0.5f
             } else {
                 screenW * 0.5f
             }
@@ -1260,7 +934,7 @@ class PlayTableView(
                 // backs above it, so the landing point is the number's top, not
                 // the stack's. Measured from where the marker really is
                 // (feltCenterY), not the raw pane centre.
-                wallCountTopY = liveWallMarker.countTopY(wallCy, layout.handH, layout.chromeScale),
+                wallCountTopY = sceneMotion.liveWallMarker.countTopY(wallCy, layout.handH, layout.chromeScale),
                 feltTopY = screenH - layout.edgeInsetOpposite - layout.handH,
                 labelScale = layout.chromeScale,
                 decisionTimeLeftMs = decisionTimeLeftMs,
@@ -1297,7 +971,7 @@ class PlayTableView(
         val hoverX = if (live) pointerWorldX else Float.NaN
         val hoverY = if (live) pointerWorldY else Float.NaN
 
-        val hoveredHand = humanHandHits.getOrNull(hoveredHandIndex)
+        val hoveredHand = pointerState.hoveredHand
         var magnifierTopY = Float.NaN
         val isTouch = InputProfile.detect() == InputProfile.Touch
         if (hoveredHand != null && !hoverX.isNaN() && !hoverY.isNaN()) {
@@ -1443,62 +1117,6 @@ class PlayTableView(
         }
     }
 
-    private fun applySnapIfNeeded(screenW: Float, screenH: Float) {
-        val sizeChanged =
-            lastLayoutW >= 0f && (screenW != lastLayoutW || screenH != lastLayoutH)
-        lastLayoutW = screenW
-        lastLayoutH = screenH
-        val snap = pendingSnapLayout || sizeChanged
-        pendingSnapLayout = false
-        if (snap) {
-            board.snapAllToTargets()
-            activeSeatSweep.snap()
-        }
-    }
-
-    private fun updateHandHitsAndHover(pointerWorldX: Float, pointerWorldY: Float) {
-        for ((visualId, worldX, worldY, w, h, tileType, isDrawnSlot, slotIndex) in board.buildHandHits()) {
-            humanHandHits += HandHit(
-                worldX = worldX,
-                worldY = worldY,
-                w = w,
-                h = h,
-                tileType = tileType,
-                isDrawnSlot = isDrawnSlot,
-                visualId = visualId,
-                slotIndex = slotIndex,
-            )
-        }
-        // One hit authority for the whole board: the topmost visible tile under the
-        // pointer, whatever its region or whose turn it is.
-        val hit = if (pointerWorldX.isNaN() || pointerWorldY.isNaN()) {
-            null
-        } else {
-            board.hitAt(pointerWorldX, pointerWorldY)
-        }
-        // Only a selectable hand tile lifts / tints / magnifies / clicks.
-        if (hit != null && hit.selectableHand) {
-            hoveredVisualId = hit.visualId
-            hoveredHandIndex = humanHandHits.indexOfFirst { it.visualId == hit.visualId }
-        }
-        // The touch loupe draws that same tile's face above the finger, so the
-        // copy under the finger fades. Tied to the loupe's own conditions
-        // (selectable hand hit, found in the hit list, press-hover profile) so
-        // the source never dims without a magnified face to replace it.
-        pressedVisualId =
-            if (hit != null && hit.selectableHand && hoveredHandIndex >= 0 &&
-                InputProfile.detect().usesPressHover
-            ) {
-                hit.visualId
-            } else {
-                -1
-            }
-        // Light every other copy of the face under the pointer — own hand, own
-        // melds, opponents' open melds, every river. Soft / Win halos keep priority.
-        hoveredMatchType = hit?.tileType ?: -1
-        if (hoveredMatchType >= 0) board.highlightMatches(hoveredMatchType)
-    }
-
     private fun drawBoardLayers(
         batch: SpriteBatch,
         recommendedTileTypes: Set<Int>,
@@ -1508,15 +1126,15 @@ class PlayTableView(
         drawOutlines: Boolean = true,
         filter: ((VisualTile) -> Boolean)? = null,
     ) {
-        board.draw(
+        sceneMotion.board.draw(
             batch = batch,
             drawer = drawer,
-            hoveredVisualId = hoveredVisualId,
+            hoveredVisualId = pointerState.hoveredVisualId,
             recommendedTileTypes = recommendedTileTypes,
             readyDiscardTypes = readyDiscardTypes,
             hoverLiftFraction = hoverLiftFraction,
             hoverScale = hoverScale,
-            pressedVisualId = pressedVisualId,
+            pressedVisualId = pointerState.pressedVisualId,
             drawSettled = drawSettled,
             drawFlying = drawFlying,
             drawTiles = drawTiles,
@@ -1533,15 +1151,4 @@ class PlayTableView(
         if (ownsAssets) assets.dispose()
     }
 }
-
-/**
- * Maps the session-owned [DiscardOrigin] onto the render table's slot vocabulary.
- * A negative slot is the [DiscardOrigin.DRAWN] sentinel.
- */
-internal fun DiscardOrigin.toSlotKey(): SlotKey =
-    if (slot < 0) {
-        SlotKey(SlotKind.Drawn, seat, 0)
-    } else {
-        SlotKey(SlotKind.Hand, seat, slot)
-    }
 
