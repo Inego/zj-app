@@ -685,7 +685,7 @@ class NewGameSetupOverlay(
     ): Float {
         val labelW = (rowWidth - infoSide - infoGap - checkInset).coerceAtLeast(1f)
         glyphLayout.setText(Fonts.button, label, Color.WHITE, labelW, Align.left, true)
-        return max(rhythm.rowH, glyphLayout.height + Fonts.px(18f))
+        return max(rhythm.rowH, glyphLayout.height + Fonts.px(10f))
     }
 
     private fun checkRowHeight(
@@ -696,7 +696,7 @@ class NewGameSetupOverlay(
     ): Float {
         val labelW = (rowWidth - checkInset).coerceAtLeast(1f)
         glyphLayout.setText(Fonts.button, label, Color.WHITE, labelW, Align.left, true)
-        return max(rhythm.rowH, glyphLayout.height + Fonts.px(18f))
+        return max(rhythm.rowH, glyphLayout.height + Fonts.px(10f))
     }
 
     /**
@@ -774,7 +774,9 @@ class NewGameSetupOverlay(
         }
 
         // Circular radio outline (square approximation — distinct from chicken checkbox).
-        val disc = min(Fonts.px(18f), h * 0.48f)
+        // The disc stays at its nominal size while the row still has room to hold it,
+        // so tightening the shared row pitch does not shrink the control itself.
+        val disc = min(Fonts.px(18f), (h - Fonts.px(6f)).coerceAtLeast(1f))
         val discLeft = left + Fonts.px(6f)
         val discBottom = bottom + (h - disc) * 0.5f
         val outline = max(1.5f, Fonts.px(2f))

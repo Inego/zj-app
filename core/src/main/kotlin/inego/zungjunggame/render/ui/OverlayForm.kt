@@ -22,7 +22,7 @@ import kotlin.math.min
  *    stacking two short lists into one tall one.
  *  - **Density** is `Comfortable` or `Compact`. Compact shrinks padding, gaps and
  *    row pitch — never below the tappable floor — before anything is allowed to
- *    overflow. Gaps give way first; a row stays at least 36 dp.
+ *    overflow. Gaps give way first; a row stays at least 30 dp.
  *  - **Actions** sit in one band at the card's bottom, centred across the body,
  *    in both densities. They never share the title's band: buttons up there read
  *    as window chrome, not as the form's own decision.
@@ -72,8 +72,8 @@ class OverlayForm {
 
     companion object {
         /** Row pitch that is still comfortably tappable when space is tight. */
-        private const val COMPACT_ROW_DP = 36f
-        private const val COMFORTABLE_ROW_DP = 40f
+        private const val COMPACT_ROW_DP = 30f
+        private const val COMFORTABLE_ROW_DP = 34f
         private const val COMPACT_ACTION_DP = 40f
         private const val COMFORTABLE_ACTION_DP = 48f
 
@@ -84,11 +84,11 @@ class OverlayForm {
                     padX = Fonts.px(20f),
                     padY = Fonts.px(20f),
                     titleGap = Fonts.px(16f),
-                    sectionLabelGap = Fonts.px(10f),
+                    sectionLabelGap = Fonts.px(2f),
                     blockGap = Fonts.px(20f),
-                    rowH = max(Fonts.px(COMFORTABLE_ROW_DP), line + Fonts.px(14f)),
-                    rowGap = Fonts.px(4f),
-                    groupPad = Fonts.px(8f),
+                    rowH = max(Fonts.px(COMFORTABLE_ROW_DP), line + Fonts.px(8f)),
+                    rowGap = Fonts.px(1f),
+                    groupPad = Fonts.px(3f),
                     actionH = max(Fonts.px(COMFORTABLE_ACTION_DP), line + Fonts.px(22f)),
                     columnGap = Fonts.px(24f),
                 )
@@ -97,11 +97,11 @@ class OverlayForm {
                     padX = Fonts.px(16f),
                     padY = Fonts.px(8f),
                     titleGap = Fonts.px(6f),
-                    sectionLabelGap = Fonts.px(4f),
+                    sectionLabelGap = Fonts.px(1f),
                     blockGap = Fonts.px(8f),
-                    rowH = max(Fonts.px(COMPACT_ROW_DP), line + Fonts.px(10f)),
-                    rowGap = Fonts.px(3f),
-                    groupPad = Fonts.px(6f),
+                    rowH = max(Fonts.px(COMPACT_ROW_DP), line + Fonts.px(6f)),
+                    rowGap = Fonts.px(1f),
+                    groupPad = Fonts.px(2f),
                     actionH = max(Fonts.px(COMPACT_ACTION_DP), line + Fonts.px(16f)),
                     columnGap = Fonts.px(16f),
                 )
