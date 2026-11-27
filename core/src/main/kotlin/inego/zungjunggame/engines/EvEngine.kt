@@ -100,7 +100,8 @@ class EvEngine(
     private var matchHandsRem: Int = 0
     private var matchActor: Int = 0
     private var matchActorWinBase: Int = 0
-    private var matchTrailingOrasu: Boolean = false
+    private var matchTrailingFinalHand: Boolean = false
+    private var matchClinchFinalHand: Boolean = false
     private val matchScoresBuf = IntArray(NUM_PLAYERS)
     private var matchTau: Double = 0.0
     private var matchEstTau: Double = 0.0
@@ -110,7 +111,8 @@ class EvEngine(
     private var matchScale: Double = 76.0
     private var matchScaleEst: Double = 76.0
     private val seatMatchPrepared = BooleanArray(NUM_PLAYERS)
-    private val seatMatchTrailingOrasu = BooleanArray(NUM_PLAYERS)
+    private val seatMatchTrailingFinalHand = BooleanArray(NUM_PLAYERS)
+    private val seatMatchClinchFinalHand = BooleanArray(NUM_PLAYERS)
     private val seatMatchUCurr = DoubleArray(NUM_PLAYERS)
     private val seatMatchUNoWin = DoubleArray(NUM_PLAYERS)
     private val seatMatchUNoWinEst = DoubleArray(NUM_PLAYERS)
@@ -149,7 +151,7 @@ class EvEngine(
         }
         if (hasHu) {
             val bestHu = allBestHuIndices(choices)
-            if (!shouldDeclineLosingOrasuHu(state, actor, liveWall, choices[bestHu[0]].huScore())) {
+            if (!shouldDeclineLosingFinalHandHu(state, actor, liveWall, choices[bestHu[0]].huScore())) {
                 return bestHu
             }
         }
@@ -242,8 +244,8 @@ class EvEngine(
             }
         }
 
-        val canBreakTenpai = matchTrailingOrasu && minDef == 0 && liveWall > 4
-        val allowPlusOne = (liveWall > 12 && minDef > 0) || canBreakTenpai
+        val canBreakTenpai = matchTrailingFinalHand && !matchClinchFinalHand && minDef == 0 && liveWall > 4
+        val allowPlusOne = (liveWall > 12 && minDef > 0 && !matchClinchFinalHand) || canBreakTenpai
 
         if (config.dangerWeight != 0.0) {
             analyzeOpponents(state, actor, liveWall)
@@ -386,7 +388,7 @@ class EvEngine(
         // Phase 2b-fold: unified defensive bailout from any shanten (including tenpai and
         // late 1-shanten) whenever the best offensive discard is strictly negative EV (< 0.05).
         // Never fold when trailing on the final hand (folding guarantees 0% match win).
-        if (anyOppThreat && config.dangerWeight != 0.0 && bestEv < 0.05 && !matchTrailingOrasu) {
+        if (anyOppThreat && config.dangerWeight != 0.0 && bestEv < 0.05 && !matchTrailingFinalHand) {
             for (i in 0 until choices.size) {
                 val choice = choices[i]
                 if (choice.kind != ChoiceKind.Discard) continue
@@ -604,7 +606,7 @@ class EvEngine(
                     defBuf = postCallDefs,
                     ctx = postCallCtx,
                 )
-                val openPenalty = if (wasClosed) {
+                val openPenalty = if (wasClosed && !matchClinchFinalHand) {
                     (if (kind == ChoiceKind.Chow) 1.1 else 0.6) * earlyFactor
                 } else {
                     0.0
@@ -2002,10 +2004,10 @@ class EvEngine(
     }
 
     // -------------------------------------------------------------------------
-    // 4-round match-score awareness (Phase E)
+    // Finite-match score awareness (Phase E)
     // -------------------------------------------------------------------------
 
-    private fun shouldDeclineLosingOrasuHu(
+    private fun shouldDeclineLosingFinalHandHu(
         state: GameState,
         actor: Int,
         liveWall: Int,
@@ -2034,7 +2036,8 @@ class EvEngine(
         val handsRem = state.matchHandsRemaining
         if (!config.matchAware || handsRem <= 0) {
             matchActive = false
-            matchTrailingOrasu = false
+            matchTrailingFinalHand = false
+            matchClinchFinalHand = false
             return
         }
         val scores = state.matchScores
@@ -2083,25 +2086,39 @@ class EvEngine(
                     bestOpp = matchScoresBuf[seat]
                 }
             }
-            seatMatchTrailingOrasu[actor] = handsRem == 1 && myScore < bestOpp
-            seatMatchUCurr[actor] = matchUtility(
-                matchScoresBuf[0].toDouble(),
-                matchScoresBuf[1].toDouble(),
-                matchScoresBuf[2].toDouble(),
-                matchScoresBuf[3].toDouble(),
-                actor,
-                matchTau,
-            )
+            val clinchFinalHand = handsRem == 1 && myScore >= bestOpp - 3
+            seatMatchTrailingFinalHand[actor] = handsRem == 1 && myScore < bestOpp
+            seatMatchClinchFinalHand[actor] = clinchFinalHand
             val uNoWin = expectedUtilityRandomOppWin(actor, matchTau)
             seatMatchUNoWin[actor] = uNoWin
-            seatMatchUNoWinEst[actor] = if (handsRem == 1) {
+            seatMatchUCurr[actor] = if (handsRem == 1) {
+                val uActorAvgWin = if (clinchFinalHand) {
+                    1.0
+                } else {
+                    0.40 * expectedUtilityActorWin(8.0, 0.0) +
+                        0.40 * expectedUtilityActorWin(20.0, 0.0) +
+                        0.20 * expectedUtilityActorWin(50.0, 0.0)
+                }
+                0.25 * uActorAvgWin + 0.75 * uNoWin
+            } else {
+                matchUtility(
+                    matchScoresBuf[0].toDouble(),
+                    matchScoresBuf[1].toDouble(),
+                    matchScoresBuf[2].toDouble(),
+                    matchScoresBuf[3].toDouble(),
+                    actor,
+                    matchTau,
+                )
+            }
+            seatMatchUNoWinEst[actor] = if (handsRem == 1 && !clinchFinalHand) {
                 expectedUtilityRandomOppWin(actor, matchEstTau)
             } else {
                 uNoWin
             }
             seatMatchPrepared[actor] = true
         }
-        matchTrailingOrasu = seatMatchTrailingOrasu[actor]
+        matchTrailingFinalHand = seatMatchTrailingFinalHand[actor]
+        matchClinchFinalHand = seatMatchClinchFinalHand[actor]
         matchUCurr = seatMatchUCurr[actor]
         matchUNoWin = seatMatchUNoWin[actor]
         matchUNoWinEst = seatMatchUNoWinEst[actor]
@@ -2128,7 +2145,7 @@ class EvEngine(
     }
 
     private fun winValueEstCachedInt(score: Int): Double {
-        if (matchHandsRem > 1) return winValueExact(score)
+        if (matchHandsRem > 1 || matchClinchFinalHand) return winValueExact(score)
         val stamp = matchWinStamp
         if (score in 0 until MATCH_WIN_CACHE_SIZE) {
             val idx = matchActorWinBase + score
@@ -2157,6 +2174,10 @@ class EvEngine(
             val vLo = winValueEstCachedInt(lo)
             if (frac <= 1e-6) return vLo
             return vLo + frac * (winValueEstCachedInt(lo + 1) - vLo)
+        }
+        if (matchHandsRem > 1 || matchClinchFinalHand) {
+            val uWin = expectedUtilityActorWin(s, matchTau)
+            return matchScale * max(0.0, uWin - matchUNoWin) + MATCH_TIE_BREAKER * linear
         }
         val uWin = expectedUtilityActorWin(s, matchEstTau)
         return matchScaleEst * max(0.0, uWin - matchUNoWinEst) + MATCH_TIE_BREAKER * linear
