@@ -4,6 +4,7 @@ import inego.zungjunggame.engine.ChoiceKind
 import inego.zungjunggame.engine.DiscardWaitTable
 import inego.zungjunggame.engine.DiscardWaits
 import inego.zungjunggame.engine.NUM_TILE_TYPES
+import inego.zungjunggame.render.hint.TableHintState
 import inego.zungjunggame.render.table.BoardHighlight
 import inego.zungjunggame.render.table.TableApply
 import inego.zungjunggame.render.table.TableInteract
@@ -33,6 +34,7 @@ fun boardView(model: AppModel): BoardView = BoardView(
 data class FreePlayRenderFacts(
     val seatScores: IntArray,
     val hintsEnabled: Boolean = true,
+    val hints: TableHintState = TableHintState.Empty,
 )
 
 /** Online facts the board's table inputs need, projected from the live host. */
@@ -103,6 +105,25 @@ fun boardTableInputs(
         )
     }
     val allowChicken = session.table?.allowChickenHands ?: session.hand?.state?.allowChickenHands ?: false
+    val filteredHints = if (session.boardHosted &&
+        kind == SessionKind.FreePlay &&
+        scores.hintsEnabled &&
+        interact == TableInteract.Play &&
+        !freePlay.hints.isEmpty
+    ) {
+        val tableView = boardTableView(session, emptySet())
+        if (tableView != null) {
+            freePlay.hints.filterForTurn(
+                legalChoices = tableView.myChoices.asList(),
+                isHumanInteractive = tableView.isHumanInteractiveTurn,
+                hintsEnabled = true,
+            )
+        } else {
+            TableHintState.Empty
+        }
+    } else {
+        TableHintState.Empty
+    }
     return scores.copy(
         interact = interact,
         highlightLiveWall = chrome.highlightLiveWall,
@@ -112,6 +133,7 @@ fun boardTableInputs(
         apply = chrome.apply,
         allowChickenHands = allowChicken,
         discardWaits = discardWaitsFor(session, humanSeat, allowChicken),
+        hints = filteredHints,
     )
 }
 

@@ -3,29 +3,19 @@ package inego.zungjunggame.render.table
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.utils.Disposable
-import inego.zungjunggame.engine.*
-import inego.zungjunggame.hints.McHintArmSnapshot
-import inego.zungjunggame.hints.OmniscientHintArmSnapshot
-import inego.zungjunggame.input.InputProfile
+import inego.zungjunggame.engine.Choice
 import inego.zungjunggame.render.assets.TileAssets
 import inego.zungjunggame.render.claim.ClaimActionPanel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.hint.HintButtonOverlay
-import inego.zungjunggame.render.hint.HintUi
-import inego.zungjunggame.render.hint.McHintLabels
-import inego.zungjunggame.render.hint.OmniscientBreakdownPopup
-import inego.zungjunggame.render.hint.OmniscientHintLabels
 import inego.zungjunggame.render.seats.SeatLabelDrawer
-import inego.zungjunggame.render.seats.SeatSide
-import inego.zungjunggame.render.tiles.*
+import inego.zungjunggame.render.tiles.TileDrawer
 import inego.zungjunggame.render.ui.ParkChromeGroup
 import inego.zungjunggame.render.ui.ParkRelease
 import inego.zungjunggame.render.ui.ParkableChrome
 import inego.zungjunggame.render.ui.UiChip
-import inego.zungjunggame.session.hosts.ConnectionStatus
 import inego.zungjunggame.session.table.TableViewState
 import inego.zungjunggame.ui.GestureSurface
-import kotlin.math.*
 
 /** The board's current input boxes, all measured on demand from the table's state. */
 data class BoardHitBoxes(
@@ -61,7 +51,6 @@ class PlayTableView(
     private val ownsAssets: Boolean = true,
     private val layoutConfig: TableLayoutConfig = TableLayoutConfig(),
 ) : ParkableChrome, GestureSurface<ParkRelease>, Disposable {
-    private val font get() = Fonts.body
     private val glyphLayout = GlyphLayout()
     private val claimPanel = ClaimActionPanel(drawer)
     private val winCurveDrawer = ConnectorCurveDrawer()
@@ -72,6 +61,18 @@ class PlayTableView(
     private val sceneMotion = TableSceneMotion(drawer)
     private val pointerState = TablePointerState()
     private val anchors = TableAnchors()
+    private val renderer = TableRenderer(
+        drawer = drawer,
+        glyphLayout = glyphLayout,
+        activeSeatTriangle = activeSeatTriangle,
+        winCurveDrawer = winCurveDrawer,
+        seatLabels = seatLabels,
+        claimPanel = claimPanel,
+        hintButton = hintButton,
+        sceneMotion = sceneMotion,
+        pointerState = pointerState,
+        anchors = anchors,
+    )
 
     /**
      * Board chrome the player can drag out of the way: the HINT button and the
@@ -126,7 +127,6 @@ class PlayTableView(
         if (applied != TableApplyKind.None) {
             cachedFrameLayout = null
             clearHover()
-            clearRecommendation()
         }
         interact = inputs.interact
         highlightLiveWall = inputs.highlightLiveWall
@@ -153,31 +153,6 @@ class PlayTableView(
 
     /** Index into the current human hand hit list under the pointer, or -1. */
     val hoveredHandIndex: Int get() = pointerState.hoveredHandIndex
-
-    /**
-     * Best arm(s) from UCB flat MC ([HintUi]).
-     * Cleared when the human acts, a new hand starts, or no highlighted choice remains legal.
-     */
-    var hintUi: HintUi = HintUi.Off
-        private set
-
-    /**
-     * Latest MC arm stats for labels above options (refreshed ~1 s by [inego.zungjunggame.Main]).
-     * Empty when HINT is off.
-     */
-    var mcHintArms: List<McHintArmSnapshot> = emptyList()
-        private set
-
-    /**
-     * Latest Omniscient per-option best scores and pattern breakdowns (refreshed ~1 s).
-     * Empty when Omniscient mode is off.
-     */
-    var omniscientHintArms: List<OmniscientHintArmSnapshot> = emptyList()
-        private set
-
-    /** Latest Omniscient search speed in evals/s (0 when idle or unmeasured). */
-    var omniscientEvalsPerSec: Float = 0f
-        private set
 
     /**
      * Within-frame cache of the resolved [TableFrameLayout] so [motion],
@@ -423,37 +398,6 @@ class PlayTableView(
         hintButton.clear()
     }
 
-    fun clearRecommendation() {
-        hintUi = HintUi.Off
-        mcHintArms = emptyList()
-        omniscientHintArms = emptyList()
-        omniscientEvalsPerSec = 0f
-    }
-
-    /**
-     * Apply MC highlight set: unique best → [HintUi.Active] (second press plays);
-     * multi-tie → [HintUi.Exhausted] (button greys). Empty clears highlights only
-     * (stats labels may still be present).
-     */
-    fun activateHint(choices: List<Choice>) {
-        hintUi = when {
-            choices.isEmpty() -> HintUi.Off
-            choices.size == 1 -> HintUi.Active(choices)
-            else -> HintUi.Exhausted(choices)
-        }
-    }
-
-    /** Replace per-option MC labels (main thread; from search snapshot). */
-    fun setMcHintArms(arms: List<McHintArmSnapshot>) {
-        mcHintArms = arms
-    }
-
-    /** Replace per-option Omniscient score / breakdown snapshots (main thread). */
-    fun setOmniscientHintArms(arms: List<OmniscientHintArmSnapshot>, evalsPerSec: Float = 0f) {
-        omniscientHintArms = arms
-        omniscientEvalsPerSec = if (arms.isEmpty()) 0f else evalsPerSec
-    }
-
     /**
      * Currently hovered legal choice on the board (hand tile discard or claim
      * button), or null when nothing is hovered. Used to prioritize hovered
@@ -507,8 +451,6 @@ class PlayTableView(
     /**
      * @param pointerWorldX world X of the mouse/pointer (for hover); NaN to skip
      * @param pointerWorldY world Y of the mouse/pointer (for hover); NaN to skip
-     * @param showTurnStatus when false, skip the center action line (board-overlay
-     *        coach already owns that space)
      * @return the [TableLayout] painted for this frame, or null when [viewport] is empty.
      */
     fun render(
@@ -516,18 +458,9 @@ class PlayTableView(
         view: TableViewState,
         viewport: TableViewport,
         inputs: TableRenderInputs,
+        status: TableStatusInputs = TableStatusInputs.Default,
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
-        showTurnStatus: Boolean = true,
-        decisionTimeLeftMs: Long? = null,
-        decisionSlackMs: Long? = null,
-        decisionBaseMs: Long? = null,
-        decisionPreparing: Boolean = false,
-        connectionStatus: ConnectionStatus = ConnectionStatus.Local,
-        statusFeedback: String? = null,
-        shutdownPhase: String? = null,
-        shutdownRemainingMs: Long? = null,
-        shutdownMessage: String? = null,
     ): TableLayout? {
         if (!viewport.isValid) return null
 
@@ -535,424 +468,38 @@ class PlayTableView(
         inputs.discardOrigin?.let { sceneMotion.preferDiscardOrigin(it) }
         claimPanel.clear()
         hintButton.clear()
-        refreshRecommendation(view.myChoices.asList(), view.isHumanInteractiveTurn, inputs.hintsEnabled)
 
         val live = interact == TableInteract.Play
         val frame = resolveFrameLayout(view, viewport, live)
-        val layout = frame.layout
-        val seats = frame.seats
-        val screenW = layout.screenW
-        val screenH = layout.screenH
-        val hoverX = if (live) pointerWorldX else Float.NaN
-        val hoverY = if (live) pointerWorldY else Float.NaN
-        val humanDiscarding = view.isHumanDiscardTurn
-        val humanClaiming = view.isHumanClaimTurn
-        val humanActPanel = view.isHumanActOnHandPanel
-        val wallCx = screenW * 0.5f
-        val wallCy = layout.feltCenterY
-
         sceneMotion.ensureReconciledForRender(view, frame)
 
-        // Under the active seat's own area, before any tile: a brighter felt panel so
-        // that seat's hand, melds and label read as one group, and so the eye is
-        // carried to whoever must act. Drawn first so every tile, glow, curve and
-        // outline above it composites over it.
-        //
-        // `activeSeat` is not `currentPlayer` while a claim is open — the discarder
-        // keeps the emphasis until the claim resolves — which is the same rule the
-        // seat label's weight already follows, so the two cues never disagree.
-        //
-        // The panel wraps the seat's **measured** tile bounds (hand, drawn slot and
-        // melds), and runs from there out to that seat's own screen edge, so it covers
-        // the gutter the seat label sits in without asking the label for a single
-        // font metric. Toward the table, and off both ends of the row, the air is
-        // one fifth of the tile height, read from those bounds. Nothing here
-        // re-derives the geometry the tiles were laid out with — that is what made
-        // an earlier version land beside the hand instead of under it on the side seats.
-        //
-        // [ActiveSeatSweep] turns that rectangle about the table's centre when the
-        // seat changes. The wedge's base is the rectangle's inner edge, so the two
-        // move together. The apex is the felt centre, the same point the wall
-        // marker sits on.
-        val activeSide = SeatSide.forRelativeSeat(view.activeSeat - view.mySeat)
-        seats.seatBounds[view.activeSeat]?.let { activeBounds ->
-            val safe = layout.safeInsets
-            val panel = ActiveSeatFelt.band(activeSide, screenW, screenH, activeBounds, safe)
-            if (panel != null) {
-                activeSeatTriangle.draw(
-                    batch,
-                    sceneMotion.activeSeatSweep.sample(
-                        activeSide,
-                        panel,
-                        wallCx,
-                        wallCy,
-                        sceneMotion.moveDurationSec,
-                    ),
-                    wallCx,
-                    wallCy,
-                )
-            }
-        }
-
-        val showClaimPanel = humanClaiming && sceneMotion.claimPanelLatched
-        val humanChoices: ChoiceList? =
-            if (showClaimPanel || humanActPanel) view.myChoices else null
-
+        val hoverX = if (live) pointerWorldX else Float.NaN
+        val hoverY = if (live) pointerWorldY else Float.NaN
         pointerState.updateFromBoard(sceneMotion.board, hoverX, hoverY)
         if (overlayLeaderActive) {
             highlightedHandAnchor()?.visualId?.takeIf { it >= 0 }?.let { preferVisualForNextMatch(it) }
         }
 
-        val recChoices = if (inputs.hintsEnabled) hintUi.highlightedChoices() else emptyList()
-        val recDiscardTypes = HashSet<Int>()
-        for (c in recChoices) {
-            if (c.kind == ChoiceKind.Discard) recDiscardTypes.add(c.tile())
-        }
-
-        val isWinOnDiscard = view.winnerSeat in 0 until NUM_PLAYERS &&
-            view.winSource in 0 until NUM_PLAYERS &&
-            view.winnerSeat != view.winSource &&
-            view.handScore > 0
-
-        val hasWinCurve = isWinOnDiscard &&
-            !seats.pendingDiscardX.isNaN() &&
-            !seats.pendingDiscardY.isNaN() &&
-            !seats.winnerHandAnchorX.isNaN() &&
-            !seats.winnerHandAnchorY.isNaN() &&
-            !sceneMotion.isAnimating()
-
-        val panelTileH = layout.handH * 0.72f
-        val anchorY = layout.humanRowTopY + layout.rowGap + panelTileH * 1.15f
-        val hasClaimCurve = showClaimPanel &&
-            !seats.pendingDiscardX.isNaN() &&
-            !seats.pendingDiscardY.isNaN() &&
-            !sceneMotion.isAnimating() &&
-            humanChoices != null &&
-            humanChoices.size > 0
-
-        val hasDiscardCurve = hasWinCurve || hasClaimCurve
-
-        val isDiscardTile: (VisualTile) -> Boolean = { v ->
-            v.focusGlow == TileFocusGlow.Soft || v.focusGlow == TileFocusGlow.WinDiscard
-        }
-        val isNonDiscardTile: (VisualTile) -> Boolean = { v ->
-            !isDiscardTile(v)
-        }
-
-        if (hasDiscardCurve) {
-            // ── Pass 1: Render all board layers EXCEPT the pending discarded tile ──
-            drawBoardLayers(batch, recDiscardTypes, drawOutlines = false, filter = isNonDiscardTile)
-            sceneMotion.handoffFx.draw(batch, drawer)
-            anchors.recordLiveWall(
-                cx = wallCx,
-                cy = wallCy,
-                w = layout.handW * LiveWallMarker.TILE_SCALE,
-                h = layout.handH * LiveWallMarker.TILE_SCALE,
-            )
-            sceneMotion.liveWallMarker.render(
-                batch,
-                view.liveWallSize,
-                wallCx,
-                wallCy,
-                layout.handW,
-                layout.handH,
-                alpha = sceneMotion.handoffFx.markerAlpha,
-                highlight = highlightLiveWall && sceneMotion.handoffFx.markerAlpha > 0.4f,
-                labelScale = layout.chromeScale,
-            )
-            drawBoardLayers(batch, recDiscardTypes, drawSettled = false, drawFlying = true, drawOutlines = false, filter = isNonDiscardTile)
-            drawBoardLayers(
-                batch,
-                recDiscardTypes,
-                drawSettled = true,
-                drawFlying = true,
-                drawTiles = false,
-                drawOutlines = true,
-                filter = isNonDiscardTile,
-            )
-
-            // ── Pass 2: Render connector curve OVER all other tiles ──
-            if (hasWinCurve) {
-                val winTileH = layout.handH * 0.72f
-                val winStyle = ConnectorCurveDrawer.CurveStyle.forWinOnDiscard(
-                    winnerSeat = view.winnerSeat,
-                    winSource = view.winSource,
-                    playerSeat = view.mySeat,
-                )
-                winCurveDrawer.drawArc(
-                    batch = batch,
-                    x0 = seats.pendingDiscardX,
-                    y0 = seats.pendingDiscardY,
-                    x1 = seats.winnerHandAnchorX,
-                    y1 = seats.winnerHandAnchorY,
-                    centerRefX = screenW * 0.5f,
-                    centerRefY = layout.feltCenterY,
-                    style = winStyle,
-                    overrideThickness = max(2.5f, winTileH * 0.08f),
-                )
-            } else if (hasClaimCurve) {
-                // Start at the row's *parked* center: the connector has to follow
-                // a claim row the player moved (see ClaimActionPanel.parkX).
-                val startX = screenW * 0.5f + claimPanel.parkX
-                val startY = anchorY + claimPanel.parkY
-                val chordLen = hypot(seats.pendingDiscardX - startX, seats.pendingDiscardY - startY)
-                val tableCx = screenW * 0.5f
-                val tableCy = anchorY + chordLen * 0.5f
-                winCurveDrawer.drawArc(
-                    batch = batch,
-                    x0 = startX,
-                    y0 = startY,
-                    x1 = seats.pendingDiscardX,
-                    y1 = seats.pendingDiscardY,
-                    centerRefX = tableCx,
-                    centerRefY = tableCy,
-                    style = ConnectorCurveDrawer.CurveStyle.CLAIM_DISCARD,
-                    overrideThickness = max(2f, panelTileH * 0.07f),
-                )
-            }
-
-            // ── Pass 3: Render the pending discarded tile ON TOP OF the curve ──
-            drawBoardLayers(
-                batch,
-                recDiscardTypes,
-                drawSettled = true,
-                drawFlying = true,
-                drawTiles = true,
-                drawOutlines = true,
-                filter = isDiscardTile,
-            )
-        } else {
-            // Settled hands → residual wall FX → marker → in-flight draws →
-            // outlines last so a neighbor tile cannot cover the stroke.
-            drawBoardLayers(batch, recDiscardTypes, drawOutlines = false)
-            sceneMotion.handoffFx.draw(batch, drawer)
-            anchors.recordLiveWall(
-                cx = wallCx,
-                cy = wallCy,
-                w = layout.handW * LiveWallMarker.TILE_SCALE,
-                h = layout.handH * LiveWallMarker.TILE_SCALE,
-            )
-            sceneMotion.liveWallMarker.render(
-                batch,
-                view.liveWallSize,
-                wallCx,
-                wallCy,
-                layout.handW,
-                layout.handH,
-                alpha = sceneMotion.handoffFx.markerAlpha,
-                highlight = highlightLiveWall && sceneMotion.handoffFx.markerAlpha > 0.4f,
-                labelScale = layout.chromeScale,
-            )
-            drawBoardLayers(batch, recDiscardTypes, drawSettled = false, drawFlying = true, drawOutlines = false)
-            drawBoardLayers(
-                batch,
-                recDiscardTypes,
-                drawSettled = true,
-                drawFlying = true,
-                drawTiles = false,
-                drawOutlines = true,
-            )
-        }
-
-        val safe = layout.safeInsets
-        for ((seat, side, alongCenter) in seats.metas) {
-            val seatView = view.seats[seat]
-            val safeInset = when (side) {
-                SeatSide.Left -> safe.left
-                SeatSide.Right -> safe.right
-                // The Opposite label keeps its own gutter below the portrait HUD
-                // band, not the bare safe top the band hangs from.
-                SeatSide.Opposite -> layout.oppositeGutterTop
-                SeatSide.Bottom -> safe.bottom
-            }
-            seatLabels.draw(
-                batch = batch,
-                windTile = seatView.seatWindTile,
-                // Turn holder, not the seat currently deciding on a claim
-                // ([TableViewState.activeSeat]).
-                active = seat == view.activeSeat,
-                seat = seat,
-                side = side,
-                screenW = screenW,
-                screenH = screenH,
-                edgeInset = layout.edgeInsetFor(side),
-                alongCenter = alongCenter,
-                handH =
-                    if (side == SeatSide.Bottom) layout.humanMetrics.handTileH else layout.handH,
-                tileGap = layout.tileGap,
-                seatScores = inputs.seatScores,
-                humanSeat = inputs.humanSeat,
-                safeInset = safeInset,
-                bottomReserve = layout.bottomLabelReserve,
-                // On a landscape Android window the human's gutter went to the
-                // tiles, so its label floats above the row instead of sitting in
-                // a gutter that no longer exists (or hanging below the row and
-                // cropping at the screen bottom).
-                aboveRow = if (side == SeatSide.Bottom && layout.humanLabelAbove) {
-                    // Right-align with the row as it is really laid out: the last
-                    // meld tile when melds are open, else the parked draw slot
-                    // (even while only reserved) or the last hand tile. A wide
-                    // window can leave the height-capped row short of the band, so
-                    // the nominal band edge is not where the tiles end.
-                    val rightX = seats.humanRightmostTileX.takeUnless { it.isNaN() }
-                        ?: layout.humanLabelRightX
-                    SeatLabelDrawer.AboveRow(
-                        rightX = rightX,
-                        rowEdgeY = layout.humanRowTopY,
-                        // The width budget stays the band's, not the measured edge's:
-                        // a half-dealt row is narrow, but the label has the whole
-                        // strip above the row to itself and must not be squeezed
-                        // (and re-ellipsized) as the hand fills.
-                        maxWidth = layout.humanLabelWidthBudget,
-                    )
-                } else {
-                    null
-                },
-            )
-        }
-
-        val parkArea = layout.parkBounds
-        if (humanChoices != null) {
-            claimPanel.render(
-                batch = batch,
-                view = view,
-                choices = humanChoices,
-                screenW = screenW,
-                screenH = screenH,
-                anchorY = anchorY,
-                tileH = panelTileH,
-                tileAspect = tileAspect,
-                pointerWorldX = hoverX,
-                pointerWorldY = hoverY,
-                recommended = if (inputs.hintsEnabled) recChoices else emptyList(),
-                mcHintArms = if (inputs.hintsEnabled && live) mcHintArms else emptyList(),
-                omniscientHintArms = if (inputs.hintsEnabled && live) omniscientHintArms else emptyList(),
-                discardedTileX = Float.NaN,
-                discardedTileY = Float.NaN,
-                interactive = live,
-                decisionTimeLeftMs = decisionTimeLeftMs,
-                decisionSlackMs = decisionSlackMs,
-                decisionBaseMs = decisionBaseMs,
-                preparing = decisionPreparing,
-                bounds = parkArea,
-            )
-        } else {
-            claimPanel.clear()
-        }
-
-        val handHits = pointerState.handHits
-        if (inputs.hintsEnabled && live) {
-            if (omniscientHintArms.isNotEmpty()) {
-                OmniscientHintLabels.drawAboveHands(
-                    batch = batch,
-                    arms = omniscientHintArms,
-                    hits = handHits,
-                    glyphLayout = glyphLayout,
-                ) { hit ->
-                    when {
-                        hit.visualId == pointerState.pressedVisualId -> hit.worldY + hit.h * 0.5f
-                        hit.visualId == pointerState.hoveredVisualId ->
-                            hit.worldY + hit.h * (hoverLiftFraction + 0.5f * hoverScale)
-                        hit.tileType in recDiscardTypes ->
-                            hit.worldY + hit.h * (hoverLiftFraction * 0.85f + 0.5f * 1.05f)
-                        else -> hit.worldY + hit.h * 0.5f
-                    }
-                }
-            } else {
-                McHintLabels.drawAboveHands(batch, mcHintArms, handHits, glyphLayout)
-            }
-        }
-
-        if (PatternlessNotice.isApplicable(view, inputs.allowChickenHands) && live) {
-            val handCenterX = if (handHits.isNotEmpty()) {
-                (handHits.minOf { it.worldX - it.w * 0.5f } + handHits.maxOf { it.worldX + it.w * 0.5f }) * 0.5f
-            } else {
-                screenW * 0.5f
-            }
-            val rowCenterY = if (seats.humanRowCenterY.isNaN()) {
-                layout.humanEdgeInsetBottom
-            } else {
-                seats.humanRowCenterY
-            }
-            val handTop = if (seats.humanRowCenterY.isNaN()) {
-                layout.humanRowTopY
-            } else {
-                rowCenterY + layout.humanMetrics.handTileH * 0.5f
-            }
-            val gap = if (inputs.hintsEnabled && (mcHintArms.isNotEmpty() || omniscientHintArms.isNotEmpty())) {
-                Fonts.px(26f)
-            } else {
-                Fonts.px(10f)
-            }
-            PatternlessNotice.draw(
-                batch = batch,
-                font = font,
-                handCenterX = handCenterX,
-                bottomY = handTop + gap,
-                screenW = screenW,
-                scale = layout.chromeScale,
-            )
-        }
-
-        if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn) {
-            hintButton.render(
-                batch = batch,
-                rowRightX = seats.humanRowRightX,
-                rowCenterY = seats.humanRowCenterY,
-                handH = layout.humanMetrics.handTileH,
-                screenW = screenW,
-                screenH = screenH,
-                edgeInsetBottom = layout.humanEdgeInsetBottom,
-                pointerWorldX = hoverX,
-                pointerWorldY = hoverY,
-                mode = when (hintUi) {
-                    HintUi.Off -> HintButtonOverlay.Mode.Idle
-                    is HintUi.Active -> HintButtonOverlay.Mode.Active
-                    is HintUi.Exhausted -> HintButtonOverlay.Mode.Exhausted
-                },
-                metricText = if (omniscientHintArms.isNotEmpty()) {
-                    OmniscientHintLabels.formatEvalsPerSec(omniscientEvalsPerSec)
-                } else {
-                    null
-                },
-                bounds = parkArea,
-            )
-        }
-
-        if (showTurnStatus) {
-            TurnStatusBanner.draw(
-                batch = batch,
-                font = font,
-                view = view,
-                screenW = screenW,
-                humanSeat = inputs.humanSeat,
-                humanDiscarding = humanDiscarding,
-                humanClaiming = showClaimPanel,
-                // Bottom-anchored above the wall count, capped by the opposite
-                // hand's inner edge. Both are table geometry, so the banner never
-                // has to re-derive them; the count may be covered by the card
-                // backs above it, so the landing point is the number's top, not
-                // the stack's. Measured from where the marker really is
-                // (feltCenterY), not the raw pane centre.
-                wallCountTopY = sceneMotion.liveWallMarker.countTopY(wallCy, layout.handH, layout.chromeScale),
-                feltTopY = screenH - layout.edgeInsetOpposite - layout.handH,
-                labelScale = layout.chromeScale,
-                decisionTimeLeftMs = decisionTimeLeftMs,
-                decisionSlackMs = decisionSlackMs,
-                decisionBaseMs = decisionBaseMs,
-                decisionPreparing = decisionPreparing,
-                connectionStatus = connectionStatus,
-                feedback = statusFeedback,
-                shutdownPhase = shutdownPhase,
-                shutdownRemainingMs = shutdownRemainingMs,
-                shutdownMessage = shutdownMessage,
-            )
-        }
-        return layout
+        renderer.render(
+            batch = batch,
+            view = view,
+            frame = frame,
+            inputs = inputs,
+            status = status,
+            pointerWorldX = pointerWorldX,
+            pointerWorldY = pointerWorldY,
+            live = live,
+            highlightLiveWall = highlightLiveWall,
+            readyDiscardTypes = readyDiscardTypes,
+            tileAspect = tileAspect,
+            hoverLiftFraction = hoverLiftFraction,
+            hoverScale = hoverScale,
+        )
+        return frame.layout
     }
 
     /**
-     * Transient hover/hold overlays ([TouchTileMagnifier] and [OmniscientBreakdownPopup]).
+     * Transient hover/hold overlays ([TouchTileMagnifier] and Omniscient breakdown popup).
      *
      * Painted as a separate pass after board HUD chrome ("Patternless OK", hand
      * counter, menu button) so floating hover popups are never covered by felt HUD
@@ -965,181 +512,20 @@ class PlayTableView(
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
     ) {
-        val screenW = layout.screenW
-        val screenH = layout.screenH
-        val live = interact == TableInteract.Play
-        val hoverX = if (live) pointerWorldX else Float.NaN
-        val hoverY = if (live) pointerWorldY else Float.NaN
-
-        val hoveredHand = pointerState.hoveredHand
-        var magnifierTopY = Float.NaN
-        val isTouch = InputProfile.detect() == InputProfile.Touch
-        if (hoveredHand != null && !hoverX.isNaN() && !hoverY.isNaN()) {
-            val waits = inputs.discardWaits.waitsFor(hoveredHand.tileType)
-            if (isTouch) {
-                magnifierTopY = TouchTileMagnifier.draw(
-                    batch = batch,
-                    drawer = drawer,
-                    tileType = hoveredHand.tileType,
-                    anchorX = pointerWorldX,
-                    anchorY = pointerWorldY,
-                    screenW = screenW,
-                    screenH = screenH,
-                    handW = layout.humanMetrics.handTileW,
-                    handH = layout.humanMetrics.handTileH,
-                    handGap = layout.tileGap,
-                    // The grown Android-landscape row is already large; the loupe
-                    // and its wait row must not scale with it (see
-                    // TouchTileMagnifier.ENLARGED_SCALE).
-                    enlargedHand = layout.humanRowEnlarged,
-                    waits = waits,
-                    showDiscardFace = true,
-                )
-            } else if (waits.isNotEmpty()) {
-                magnifierTopY = TouchTileMagnifier.draw(
-                    batch = batch,
-                    drawer = drawer,
-                    tileType = hoveredHand.tileType,
-                    anchorX = hoveredHand.worldX,
-                    anchorY = hoveredHand.worldY +
-                        hoveredHand.h * (hoverLiftFraction + 0.5f * hoverScale),
-                    screenW = screenW,
-                    screenH = screenH,
-                    handW = layout.humanMetrics.handTileW,
-                    handH = layout.humanMetrics.handTileH,
-                    handGap = layout.tileGap,
-                    enlargedHand = layout.humanRowEnlarged,
-                    waits = waits,
-                    showDiscardFace = false,
-                )
-            }
-        }
-
-        if (inputs.hintsEnabled && live && omniscientHintArms.isNotEmpty() &&
-            !hoverX.isNaN() && !hoverY.isNaN()
-        ) {
-            val hoveredClaim = claimPanel.hoveredButtonHit()
-            if (hoveredClaim != null) {
-                val arm = omniscientHintArms.firstOrNull {
-                    it.choice.kind == hoveredClaim.choice.kind &&
-                        it.choice.payload == hoveredClaim.choice.payload
-                }
-                if (arm != null) {
-                    OmniscientBreakdownPopup.draw(
-                        batch = batch,
-                        drawer = drawer,
-                        arm = arm,
-                        anchorX = hoveredClaim.cx,
-                        anchorTopY = hoveredClaim.cy + hoveredClaim.h * 0.5f + Fonts.px(24f),
-                        screenW = screenW,
-                        screenH = screenH,
-                        humanSeat = inputs.humanSeat,
-                        tileAspect = tileAspect,
-                        glyphLayout = glyphLayout,
-                    )
-                }
-            } else if (hoveredHand != null) {
-                val arm = omniscientHintArms.firstOrNull {
-                    it.choice.kind == ChoiceKind.Discard && it.choice.payload == hoveredHand.tileType
-                }
-                if (arm != null) {
-                    val baseTop = hoveredHand.worldY +
-                        hoveredHand.h * (hoverLiftFraction + 0.5f * hoverScale)
-                    val anchorTopY = if (!magnifierTopY.isNaN()) {
-                        magnifierTopY
-                    } else {
-                        baseTop + Fonts.px(24f)
-                    }
-                    OmniscientBreakdownPopup.draw(
-                        batch = batch,
-                        drawer = drawer,
-                        arm = arm,
-                        anchorX = if (isTouch) pointerWorldX else hoveredHand.worldX,
-                        anchorTopY = anchorTopY,
-                        screenW = screenW,
-                        screenH = screenH,
-                        humanSeat = inputs.humanSeat,
-                        tileAspect = tileAspect,
-                        glyphLayout = glyphLayout,
-                    )
-                }
-            }
-        }
-    }
-
-    // ── Frame helpers ────────────────────────────────────────────────────────
-
-    private fun refreshRecommendation(
-        legalChoices: List<Choice>,
-        isHumanInteractive: Boolean,
-        hintsEnabled: Boolean,
-    ) {
-        if (!hintsEnabled || interact != TableInteract.Play || !isHumanInteractive) {
-            hintUi = HintUi.Off
-            mcHintArms = emptyList()
-            omniscientHintArms = emptyList()
-            omniscientEvalsPerSec = 0f
-            return
-        }
-        val current = hintUi
-        if (current is HintUi.Off && mcHintArms.isEmpty() && omniscientHintArms.isEmpty()) return
-
-        if (mcHintArms.isNotEmpty()) {
-            mcHintArms = mcHintArms.filter { arm ->
-                legalChoices.any { it.kind == arm.choice.kind && it.payload == arm.choice.payload }
-            }
-            if (mcHintArms.isEmpty()) {
-                hintUi = HintUi.Off
-                return
-            }
-        }
-        if (omniscientHintArms.isNotEmpty()) {
-            omniscientHintArms = omniscientHintArms.filter { arm ->
-                legalChoices.any { it.kind == arm.choice.kind && it.payload == arm.choice.payload }
-            }
-            if (omniscientHintArms.isEmpty()) {
-                omniscientEvalsPerSec = 0f
-                hintUi = HintUi.Off
-                return
-            }
-        }
-
-        if (current is HintUi.Off) return
-
-        val source = current.highlightedChoices()
-        val still = source.filter { rec ->
-            legalChoices.any { it.kind == rec.kind && it.payload == rec.payload }
-        }
-        hintUi = when {
-            still.isEmpty() -> HintUi.Off
-            current is HintUi.Exhausted -> HintUi.Exhausted(still)
-            else -> HintUi.Active(still)
-        }
-    }
-
-    private fun drawBoardLayers(
-        batch: SpriteBatch,
-        recommendedTileTypes: Set<Int>,
-        drawSettled: Boolean = true,
-        drawFlying: Boolean = false,
-        drawTiles: Boolean = true,
-        drawOutlines: Boolean = true,
-        filter: ((VisualTile) -> Boolean)? = null,
-    ) {
-        sceneMotion.board.draw(
+        TableHoverOverlays.render(
             batch = batch,
             drawer = drawer,
-            hoveredVisualId = pointerState.hoveredVisualId,
-            recommendedTileTypes = recommendedTileTypes,
-            readyDiscardTypes = readyDiscardTypes,
+            glyphLayout = glyphLayout,
+            layout = layout,
+            inputs = inputs,
+            hoveredHand = pointerState.hoveredHand,
+            hoveredClaim = claimPanel.hoveredButtonHit(),
+            live = interact == TableInteract.Play,
+            pointerWorldX = pointerWorldX,
+            pointerWorldY = pointerWorldY,
+            tileAspect = tileAspect,
             hoverLiftFraction = hoverLiftFraction,
             hoverScale = hoverScale,
-            pressedVisualId = pointerState.pressedVisualId,
-            drawSettled = drawSettled,
-            drawFlying = drawFlying,
-            drawTiles = drawTiles,
-            drawOutlines = drawOutlines,
-            filter = filter,
         )
     }
 

@@ -2,7 +2,9 @@ package inego.zungjunggame.render.table
 
 import inego.zungjunggame.engine.DiscardWaitTable
 import inego.zungjunggame.engine.NUM_PLAYERS
+import inego.zungjunggame.render.hint.TableHintState
 import inego.zungjunggame.render.wallbuild.WallBuildHandoffSnapshot
+import inego.zungjunggame.session.hosts.ConnectionStatus
 import inego.zungjunggame.session.table.DiscardOrigin
 
 /**
@@ -62,4 +64,27 @@ data class TableRenderInputs(
     val allowChickenHands: Boolean = false,
     /** Ready-discard waits for this human discard turn; empty otherwise. */
     val discardWaits: DiscardWaitTable = DiscardWaitTable.Empty,
+    /** Legal-filtered hint highlights and per-option MC / Omniscient stats. */
+    val hints: TableHintState = TableHintState.Empty,
 )
+
+/**
+ * Per-frame turn status, decision timer, connection, and shutdown inputs for
+ * [PlayTableView.render].
+ */
+data class TableStatusInputs(
+    val showTurnStatus: Boolean = true,
+    val decisionTimeLeftMs: Long? = null,
+    val decisionSlackMs: Long? = null,
+    val decisionBaseMs: Long? = null,
+    val decisionPreparing: Boolean = false,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.Local,
+    val statusFeedback: String? = null,
+    val shutdownPhase: String? = null,
+    val shutdownRemainingMs: Long? = null,
+    val shutdownMessage: String? = null,
+) {
+    companion object {
+        val Default: TableStatusInputs = TableStatusInputs()
+    }
+}

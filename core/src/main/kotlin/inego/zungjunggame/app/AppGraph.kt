@@ -847,6 +847,7 @@ class AppGraph(
             val freePlay = FreePlayRenderFacts(
                 seatScores = freePlayHost.session.scores.runningTotals(),
                 hintsEnabled = freePlayHost.session.gameConfig.hintMode != HintMode.NONE,
+                hints = freePlayPresenter.hintState,
             )
             val online = onlineCoordinator.onlineHost?.let {
                 OnlineRenderFacts(

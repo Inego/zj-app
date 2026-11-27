@@ -21,6 +21,7 @@ import inego.zungjunggame.platform.SafeArea
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.hint.HintUi
+import inego.zungjunggame.render.hint.TableHintState
 import inego.zungjunggame.render.online.LatencyLabel
 import inego.zungjunggame.render.table.HudBand
 import inego.zungjunggame.render.table.PlayTableView
@@ -78,8 +79,12 @@ class FreePlayPresenter(
     /** True once [omniscientSearch] has been kicked off for the current human turn. */
     private var omniscientTurnStarted: Boolean = false
 
-    /** Last snapshot revision pushed onto [table] for Omniscient mode. */
+    /** Last snapshot revision pushed for Omniscient mode. */
     private var lastAppliedOmniscientRev: Long = -1L
+
+    /** Current hint presentation snapshot, published onto [TableRenderInputs]. */
+    var hintState: TableHintState = TableHintState.Empty
+        private set
 
     private val statusGlyph = GlyphLayout()
     private val ruleGlyph = GlyphLayout()
@@ -351,7 +356,7 @@ class FreePlayPresenter(
         if (allowed.isEmpty()) return
         val allowedList = BoardController.toChoiceList(allowed)
 
-        when (val hint = table.hintUi) {
+        when (val hint = hintState.ui) {
             is HintUi.Exhausted -> return
             is HintUi.Active -> {
                 val rec = hint.choices[0]
@@ -382,9 +387,7 @@ class FreePlayPresenter(
         for (i in indices) {
             if (i in 0 until choices.size) classic.add(choices[i])
         }
-        table.setMcHintArms(emptyList())
-        table.setOmniscientHintArms(emptyList())
-        table.activateHint(classic)
+        hintState = TableHintState(ui = TableHintState.uiFor(classic))
         if (!McHints.enabled) return
         mcHintSearch.start(
             liveState = state,
@@ -401,7 +404,7 @@ class FreePlayPresenter(
         allowed: List<Choice>,
     ) {
         if (sessionKind() != SessionKind.FreePlay) return
-        table.setMcHintArms(emptyList())
+        hintState = hintState.copy(mcArms = emptyList())
         omniscientTurnStarted = true
         lastAppliedOmniscientRev = -1L
         omniscientSearch.start(
@@ -422,35 +425,36 @@ class FreePlayPresenter(
         omniscientTurnStarted = false
         lastAppliedOmniscientRev = -1L
         mcHintUiRefreshSec = 0f
-        table.clearRecommendation()
+        hintState = TableHintState.Empty
     }
 
     /**
-     * Pull published MC stats onto the table and switch highlights to best avgΔ.
+     * Pull published MC stats and switch highlights to best avgΔ.
      * Called only on the 1 s UI refresh cadence (not on Hint press).
      */
     private fun applyMcHintSnapshotToTable() {
         val snap = mcHintSearch.snapshot()
         if (snap == null) {
-            table.setMcHintArms(emptyList())
+            hintState = hintState.copy(mcArms = emptyList())
             return
         }
-        table.setMcHintArms(snap.arms)
         val best = snap.bestChoices()
-        if (best.isNotEmpty()) {
-            table.activateHint(best)
-        }
+        hintState = hintState.copy(
+            ui = if (best.isNotEmpty()) TableHintState.uiFor(best) else hintState.ui,
+            mcArms = snap.arms,
+        )
     }
 
     private fun applyOmniscientSnapshotIfChanged() {
         val snap = omniscientSearch.snapshot() ?: return
         if (snap.revision == lastAppliedOmniscientRev) return
         lastAppliedOmniscientRev = snap.revision
-        table.setOmniscientHintArms(snap.arms, snap.evalsPerSec)
         val best = snap.bestChoices()
-        if (best.isNotEmpty()) {
-            table.activateHint(best)
-        }
+        hintState = hintState.copy(
+            ui = if (best.isNotEmpty()) TableHintState.uiFor(best) else hintState.ui,
+            omniscientArms = snap.arms,
+            omniscientEvalsPerSec = if (snap.arms.isEmpty()) 0f else snap.evalsPerSec,
+        )
     }
 
     /**
@@ -468,9 +472,7 @@ class FreePlayPresenter(
 
         if (hintMode == HintMode.NONE || !interactive) {
             if (mcHintSearch.isRunning || omniscientSearch.isRunning ||
-                omniscientTurnStarted ||
-                table.mcHintArms.isNotEmpty() || table.omniscientHintArms.isNotEmpty() ||
-                table.hintUi !is HintUi.Off
+                omniscientTurnStarted || !hintState.isEmpty
             ) {
                 stopMcHintSearch()
             }

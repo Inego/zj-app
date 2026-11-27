@@ -8,6 +8,7 @@ import inego.zungjunggame.render.table.FeltChrome
 import inego.zungjunggame.render.table.HandHit
 import inego.zungjunggame.render.table.PlayTableView
 import inego.zungjunggame.render.table.TableLayout
+import inego.zungjunggame.render.table.TableStatusInputs
 import inego.zungjunggame.render.table.TableViewport
 import inego.zungjunggame.render.ui.CloseButton
 import inego.zungjunggame.render.ui.ParkRelease
@@ -272,19 +273,21 @@ class BoardComponent(
                     batch = canvas.batch,
                     view = tableView,
                     viewport = viewport,
+                    inputs = view.inputs,
+                    status = TableStatusInputs(
+                        showTurnStatus = input.showTurnStatus,
+                        decisionTimeLeftMs = snapshot.table?.decisionTimeLeftMs,
+                        decisionSlackMs = input.decisionSlackMs,
+                        decisionBaseMs = input.decisionBaseMs,
+                        decisionPreparing = snapshot.table?.decisionPreparing ?: false,
+                        connectionStatus = snapshot.table?.connectionStatus ?: ConnectionStatus.Local,
+                        statusFeedback = input.statusFeedback,
+                        shutdownPhase = snapshot.table?.shutdownPhase,
+                        shutdownRemainingMs = snapshot.table?.shutdownRemainingMs,
+                        shutdownMessage = snapshot.table?.shutdownMessage,
+                    ),
                     pointerWorldX = c.pointerX,
                     pointerWorldY = c.pointerY,
-                    inputs = view.inputs,
-                    showTurnStatus = input.showTurnStatus,
-                    decisionTimeLeftMs = snapshot.table?.decisionTimeLeftMs,
-                    decisionSlackMs = input.decisionSlackMs,
-                    decisionBaseMs = input.decisionBaseMs,
-                    decisionPreparing = snapshot.table?.decisionPreparing ?: false,
-                    connectionStatus = snapshot.table?.connectionStatus ?: ConnectionStatus.Local,
-                    statusFeedback = input.statusFeedback,
-                    shutdownPhase = snapshot.table?.shutdownPhase,
-                    shutdownRemainingMs = snapshot.table?.shutdownRemainingMs,
-                    shutdownMessage = snapshot.table?.shutdownMessage,
                 )
                 // Board chrome, not a route: the same rect the measure pass
                 // publishes, painted after the table so parked HINT / claim chrome
