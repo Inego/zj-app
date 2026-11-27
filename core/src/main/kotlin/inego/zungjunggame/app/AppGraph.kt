@@ -11,6 +11,8 @@ import inego.zungjunggame.engine.BotLevel
 import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engines.DefaultEngine
+import inego.zungjunggame.engines.EvEngine
+import inego.zungjunggame.engines.EvEngineConfig
 import inego.zungjunggame.engines.GreedyMeldEngine
 import inego.zungjunggame.engines.PairHunterEngine
 import inego.zungjunggame.engines.PlayingEngine
@@ -332,13 +334,18 @@ class AppGraph(
         val table = scope.own("table") { PlayTableView(assets = tileAssets, ownsAssets = false) }
         BootDiagnostics.mark("bootstrapApp:PlayTableView:done")
         val engine = DefaultEngine()
-        // Local bot strength. Hints / AI assist / MC playouts keep `engine`; only
-        // the bot seats read the game's level through this mapping.
+        // Local bot strength. The Standard hint and its desktop MC keep `engine`;
+        // the bot seats read the game's level, and Strong hint advice shares the
+        // Strong bot's engine.
         val noviceEngine = PairHunterEngine()
         val beginnerEngine = GreedyMeldEngine()
+        // The strongest level is the Ev policy in its linear, match-unaware form:
+        // the rated ~1300 variant, not the finite-match-aware one.
+        val strongEngine = EvEngine(EvEngineConfig(matchAware = false))
         val engineForLevel: (BotLevel) -> PlayingEngine = { level ->
             when (level) {
                 BotLevel.STANDARD -> engine
+                BotLevel.STRONG -> strongEngine
                 BotLevel.BEGINNER -> beginnerEngine
                 BotLevel.NOVICE -> noviceEngine
             }
@@ -564,6 +571,7 @@ class AppGraph(
             breakdown = breakdownPort,
             board = board,
             engine = engine,
+            strongEngine = strongEngine,
             opponentEngine = { freePlayHost.botEngine() },
             sessionKind = { sessionRegistry.kind },
             playHintChoice = { choice -> sessionEffects.commitChoice(choice) },

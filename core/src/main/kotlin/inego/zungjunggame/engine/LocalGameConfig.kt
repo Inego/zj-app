@@ -28,11 +28,25 @@ enum class BotLevel(
 
     /** The full default policy: the canonical 1200-Elo origin for every other label. */
     STANDARD("standard"),
+
+    /**
+     * Strongest policy: the Ev expected-value engine ([inego.zungjunggame.engines.EvEngine])
+     * in its linear, match-unaware form (~1300 Elo, ~100 above Standard).
+     * Deterministic, with no RNG.
+     */
+    STRONG("strong"),
     ;
 
     companion object {
         /** What an install that never chose a level plays, and what an unknown id falls back to. */
         val DEFAULT: BotLevel = STANDARD
+
+        /**
+         * The rating [STRONG] shows in its label, on the project scale anchored at
+         * STANDARD = 1200. Also the rating shown for the Strong hint engine, which
+         * is the same policy.
+         */
+        const val STRONG_RATING: Int = 1300
 
         /** The level [id] names, or [DEFAULT] when this build does not know it. */
         fun fromId(id: String?): BotLevel = values().firstOrNull { it.id == id } ?: DEFAULT
@@ -54,6 +68,13 @@ enum class HintMode(
 
     /** Standard bot advice (`DefaultEngine.rank` + desktop UCB flat MC). */
     STANDARD_BOT("standard"),
+
+    /**
+     * Strong bot advice: the linear, match-unaware Ev policy
+     * ([inego.zungjunggame.engines.EvEngine]) ranks the choices. Deterministic;
+     * no MC refinement.
+     */
+    STRONG("strong"),
 
     /**
      * Omniscient "God guidance" search: perfect-information SP-MCTS + pattern

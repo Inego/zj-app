@@ -55,6 +55,11 @@ class FreePlayPresenter(
     private val breakdown: FreePlayBreakdownPort,
     private val board: BoardController,
     private val engine: PlayingEngine,
+    /**
+     * The linear, match-unaware Ev policy behind [HintMode.STRONG]. Same policy
+     * the Strong bot level plays; ranking only, with no MC refinement.
+     */
+    private val strongEngine: PlayingEngine,
     private val opponentEngine: () -> PlayingEngine = { engine },
     private val sessionKind: () -> SessionKind,
     private val playHintChoice: (Choice) -> Boolean,
@@ -341,8 +346,9 @@ class FreePlayPresenter(
      * - multi highlight → [HintUi.Exhausted] (button greys; player chooses)
      * - Exhausted → further presses ignored until the turn clears the hint
      *
-     * Where MC is off (Android, WasmGC) the classic co-best highlight is the whole
-     * hint: no labels, no worker thread.
+     * [HintMode.STRONG] uses the Ev policy's ranking directly and never starts
+     * MC. Where MC is off (Android, WasmGC) the classic co-best highlight is the
+     * whole Standard hint: no labels, no worker thread.
      */
     fun highlightEngineHint(liveHand: LiveHand) {
         // Hints are free-play only.
@@ -367,6 +373,7 @@ class FreePlayPresenter(
             HintUi.Off -> {
                 when (hintMode) {
                     HintMode.STANDARD_BOT -> startMcHintSearch(liveHand, state, allowedList)
+                    HintMode.STRONG -> showEngineHint(strongEngine, state, allowedList)
                     HintMode.OMNISCIENT -> {
                         if (!omniscientTurnStarted) {
                             startOmniscientSearch(liveHand, state, allowed)
@@ -378,16 +385,21 @@ class FreePlayPresenter(
         }
     }
 
+    /** Publish the co-best choices [policy] ranks as the current hint. */
+    private fun showEngineHint(policy: PlayingEngine, state: GameState, choices: ChoiceList) {
+        val indices = policy.rank(state, choices)
+        val best = ArrayList<Choice>(indices.size)
+        for (i in indices) {
+            if (i in 0 until choices.size) best.add(choices[i])
+        }
+        hintState = TableHintState(ui = TableHintState.uiFor(best))
+    }
+
     private fun startMcHintSearch(liveHand: LiveHand, state: GameState, choices: ChoiceList) {
         if (sessionKind() != SessionKind.FreePlay) return
         // Classic DefaultEngine co-best: instant, and the whole hint wherever MC
         // playouts are off ([McHints]).
-        val indices = engine.rank(state, choices)
-        val classic = ArrayList<Choice>(indices.size)
-        for (i in indices) {
-            if (i in 0 until choices.size) classic.add(choices[i])
-        }
-        hintState = TableHintState(ui = TableHintState.uiFor(classic))
+        showEngineHint(engine, state, choices)
         if (!McHints.enabled) return
         mcHintSearch.start(
             liveState = state,
@@ -460,9 +472,10 @@ class FreePlayPresenter(
     /**
      * Advance active hint search (Standard bot MC or Omniscient SP-MCTS).
      *
-     * Both modes stay idle until the player presses HINT / H on the turn.
+     * Both search modes stay idle until the player presses HINT / H on the turn.
      * Once started, Omniscient pulls fresh 1 Hz snapshots whenever the worker
      * publishes one and stops cleanly as soon as the turn is no longer interactive.
+     * Strong is a one-shot rank and has nothing to advance.
      */
     fun tickMcHintUi(deltaSec: Float, liveHand: LiveHand) {
         val hintMode = session.gameConfig.hintMode

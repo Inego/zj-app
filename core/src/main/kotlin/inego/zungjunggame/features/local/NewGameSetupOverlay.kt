@@ -924,12 +924,14 @@ class NewGameSetupOverlay(
         BotLevel.NOVICE -> L10n.get("setup.bots.novice")
         BotLevel.BEGINNER -> L10n.get("setup.bots.beginner")
         BotLevel.STANDARD -> L10n.get("setup.bots.standard")
+        BotLevel.STRONG -> L10n.format("setup.strong", BotLevel.STRONG_RATING.toString())
     }
 
     /** The label for one hint-mode row. */
     private fun hintOptionLabel(mode: HintMode): String = when (mode) {
         HintMode.NONE -> L10n.get("setup.hints.none")
         HintMode.STANDARD_BOT -> L10n.get("setup.hints.standard")
+        HintMode.STRONG -> L10n.format("setup.strong", BotLevel.STRONG_RATING.toString())
         HintMode.OMNISCIENT -> L10n.get("setup.hints.omniscient")
     }
 
@@ -941,17 +943,19 @@ class NewGameSetupOverlay(
         /** The local setup's radio: 1 / 2 / 4 / Unlimited (`null` = Unlimited). */
         val DEFAULT_ROUND_OPTIONS: List<Int?> = listOf(1, 2, GameConfig.DEFAULT_ROUNDS, null)
 
-        /** Novice, Beginner, Standard; the draft's default is Standard. */
+        /** Novice, Beginner, Standard, Strong; the draft's default is Standard. */
         val DEFAULT_BOT_OPTIONS: List<BotLevel> = listOf(
             BotLevel.NOVICE,
             BotLevel.BEGINNER,
             BotLevel.STANDARD,
+            BotLevel.STRONG,
         )
 
-        /** None, Standard bot, Omniscient; the draft's default is Standard bot. */
+        /** None, Standard bot, Strong, Omniscient; the draft's default is Standard bot. */
         val DEFAULT_HINT_OPTIONS: List<HintMode> = listOf(
             HintMode.NONE,
             HintMode.STANDARD_BOT,
+            HintMode.STRONG,
             HintMode.OMNISCIENT,
         )
     }

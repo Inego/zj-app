@@ -146,7 +146,7 @@ After a restored or started game, setup starts from that game’s rules. Edits y
 
 ## Controls
 
-Computer seats play automatically (paced by tile animations); the game only waits for your choices. New Game offers **Standard** bots — the full heuristic policy (**DefaultEngine**) — plus **Beginner** and **Novice** bots, which play regular hands only, ignore scoring patterns, and read tiles more simply. Hints and Ctrl+Space AI assist always use DefaultEngine: it scores every legal choice deterministically, and hints show every co-best option without RNG.
+Computer seats play automatically (paced by tile animations); the game only waits for your choices. New Game offers **Strong-1300** bots — the Ev expected-value policy, linear and match-unaware, rated ~1300 — plus **Standard** (the full heuristic policy, **DefaultEngine**, 1200), **Beginner** and **Novice**. Beginner and Novice play regular hands only, ignore scoring patterns, and read tiles more simply. The **Hints** setting offers **Standard bot** advice (**DefaultEngine**, refined by desktop MC playouts), **Strong-1300** advice (the same Ev policy, ranking only), **Omniscient** perfect-information search, or off; hints show every co-best option deterministically. Ctrl+Space AI assist follows the selected bot level.
 
 **Mouse / touch**
 
