@@ -26,7 +26,8 @@ import inego.zungjunggame.ui.stack.Route
  * The offset the player left the table at is the route's state, not the card's:
  * [draw] hands [state] in every frame (absence opens at the newest hand), and
  * every wheel, drag step, or settled drag emits a `routeUi.write` action, so the
- * store is the one owner.
+ * store is the one owner. [motion] advances the body's wheel ease and fling
+ * through the same channel.
  */
 class ScoreTableComponent(
     route: Route,
@@ -52,6 +53,14 @@ class ScoreTableComponent(
 ),
     Component {
     override val id: ComponentId = ComponentId(route.key.value)
+
+    override fun motion(frame: Frame) {
+        val before = overlay.scrollOffset()
+        val after = overlay.advance(frame.constraints.deltaSec)
+        if (after == before) return
+        if (after == state.read()) return
+        frame.emit(RouteUiActions.scroll(after))
+    }
 
     override fun layout(frame: Frame): Layout {
         val constraints = frame.constraints

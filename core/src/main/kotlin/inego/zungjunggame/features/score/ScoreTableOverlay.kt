@@ -19,9 +19,9 @@ import inego.zungjunggame.render.ui.HandsTableText
 import inego.zungjunggame.render.ui.HandsTablePlayer
 import inego.zungjunggame.render.ui.HandsTableRenderer
 import inego.zungjunggame.render.ui.HandsTableRow
+import inego.zungjunggame.render.ui.OverlayBodyScroll
 import inego.zungjunggame.render.ui.OverlayChrome
 import inego.zungjunggame.render.ui.OverlayViewport
-import inego.zungjunggame.render.ui.VerticalScroll
 import inego.zungjunggame.ui.GestureSurface
 import inego.zungjunggame.ui.ModalVerdict
 import inego.zungjunggame.ui.Rect
@@ -36,8 +36,10 @@ data class ScoreTableGeometry(
 /**
  * The in-game Scores card: the session's hand history as the shared
  * [HandsTableRenderer] table. This overlay owns only the card chrome (the close
- * control) and the scroll/press machine; the table itself is the same code the
- * Shadow Ranked hand-tables card paints, so the two look identical.
+ * control); the body band — wheel, drag, thumb, clipping and bar — is the
+ * shared [OverlayBodyScroll], the same one every scrolling card uses. The table
+ * itself is the same code the Shadow Ranked hand-tables card paints, so the two
+ * look identical.
  *
  * Player column order is relative to the human (see [PlayerLabels]).
  */
@@ -47,12 +49,8 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
 
     private fun whitePixel(): Texture = WhitePixel.get()
 
-    /** Transient scroll motion: the offset itself is the owner's. */
-    private val scroll = VerticalScroll()
-
-    /** The frame's offset and measured range, installed by [render]. */
-    private var frameScrollY: Float = 0f
-    private var frameMaxScroll: Float = 0f
+    /** The scrolling rows band: the shared body contract, offset included. */
+    private val body = OverlayBodyScroll()
 
     private var panelLeft = 0f
     private var panelBottom = 0f
@@ -80,13 +78,19 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
      * reported to the [inego.zungjunggame.ui.GestureBridge]'s consumed-scroll
      * channel so the component can emit it as the route's state.
      */
-    override fun scrollOffset(): Float = frameScrollY
+    override fun scrollOffset(): Float = body.scrollY
 
-    override fun scrollCoasting(): Boolean = scroll.isCoasting
+    override fun scrollCoasting(): Boolean = body.isCoasting
+
+    /**
+     * Advance the wheel ease / fling the body armed; the component emits the
+     * returned offset through the route's state, as every scrolling card does.
+     */
+    fun advance(deltaSec: Float): Float = body.advance(deltaSec)
 
     /** Abort an in-flight scroll gesture (OS cancel). */
     override fun cancelGesture() {
-        scroll.cancel()
+        body.cancel()
         pressTarget = PressTarget.None
     }
 
@@ -112,42 +116,40 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
      * The offset is from the top, so it increases with positive [amountY].
      */
     override fun onScroll(amountY: Float, x: Float, y: Float): Boolean {
-        frameScrollY = scroll.wheel(amountY, frameScrollY, frameMaxScroll)
-            .coerceIn(0f, frameMaxScroll)
+        body.wheel(amountY)
         return true
     }
 
     /**
      * Touch press on the overlay.
-     * Drag only starts when the press is on the panel content (not close / backdrop).
+     * Drag only starts when the press is on the scrolling body (not close /
+     * backdrop / the sticky header and footer).
      */
     override fun onPointerDown(x: Float, y: Float): Boolean {
-        scroll.cancel()
+        body.cancel()
         pressTarget = PressTarget.None
         if (!containsPanel(x, y)) return false
         if (closeButton.contains(x, y)) {
             pressTarget = PressTarget.Close
             return true
         }
-        pressTarget = PressTarget.Content
-        scroll.beginDrag(y, frameScrollY)
+        if (body.beginPointer(x, y)) pressTarget = PressTarget.Content
         return true
     }
 
     /** Touch move while finger is held; content follows the finger. */
     override fun onPointerDrag(x: Float, y: Float): ModalVerdict? {
         if (pressTarget != PressTarget.Content) return null
-        frameScrollY = scroll.dragTo(y, frameMaxScroll).coerceIn(0f, frameMaxScroll)
         // Each drag step reports the live offset, so the store coasts with the
         // finger instead of only learning the settle on release.
-        return ModalVerdict(dragScrollOffset = frameScrollY)
+        return ModalVerdict(dragScrollOffset = body.dragTo(y))
     }
 
     /**
      * End gesture.
      * [ModalVerdict.close] is true when the close button was tapped; a content
-     * drag reports the offset it settled at, so the component can emit it as the
-     * route's state.
+     * or thumb drag reports the offset it settled at, so the component can emit
+     * it as the route's state.
      */
     override fun onPointerUp(x: Float, y: Float): ModalVerdict {
         val target = pressTarget
@@ -158,15 +160,15 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
                     !x.isNaN() &&
                         !y.isNaN() &&
                         closeButton.contains(x, y)
-                scroll.cancel()
+                body.cancel()
                 ModalVerdict(close = hit)
             }
             PressTarget.Content -> {
-                val wasDrag = scroll.endDrag()
-                ModalVerdict(settledScrollOffset = if (wasDrag) frameScrollY else null)
+                val wasDrag = body.endPointer()
+                ModalVerdict(settledScrollOffset = if (wasDrag) body.scrollY else null)
             }
             PressTarget.None -> {
-                scroll.cancel()
+                body.cancel()
                 ModalVerdict()
             }
         }
@@ -241,9 +243,18 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
         renderer.drawHeader(batch, model, frame, bodyLeft, headerBottom, frame.headerH)
         renderer.drawRule(batch, bodyLeft, headerBottom - ruleH, bodyW)
 
-        frameMaxScroll = fit.maxScrollY
-        // The player's stored offset wins; absence is the newest hand (the bottom).
-        frameScrollY = scrollY?.coerceIn(0f, frameMaxScroll) ?: frameMaxScroll
+        // The scrolling rows band. The card's right padding is the bar's gutter:
+        // the table keeps the width it measured, and the track sits outside every
+        // cell, so no column is re-measured when the bar appears.
+        body.layout(
+            left = bodyLeft,
+            bottom = bodyBottom,
+            width = bodyW + pad,
+            height = bodyH,
+            contentHeight = frame.bodyContentH,
+            // The player's stored offset wins; absence is the newest hand (the bottom).
+            scrollY = scrollY ?: fit.maxScrollY,
+        )
 
         if (!hasRows) {
             val emptyFont = Fonts.body
@@ -257,18 +268,20 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
                 bodyBottom + bodyH * 0.5f + layout.height * 0.5f,
             )
         } else {
-            renderer.drawRows(
-                batch = batch,
-                camera = camera,
-                model = model,
-                frame = frame,
-                left = bodyLeft,
-                width = bodyW,
-                bodyTop = bodyTop,
-                bodyBottom = bodyBottom,
-                viewH = bodyH,
-                scrollY = frameScrollY,
-            )
+            body.drawBody(batch, camera, px, pointerWorldX, pointerWorldY) {
+                renderer.drawRows(
+                    batch = batch,
+                    camera = camera,
+                    model = model,
+                    frame = frame,
+                    left = bodyLeft,
+                    width = bodyW,
+                    bodyTop = bodyTop,
+                    bodyBottom = bodyBottom,
+                    viewH = bodyH,
+                    scrollY = body.scrollY,
+                )
+            }
         }
 
         renderer.drawRule(batch, bodyLeft, footerTop, bodyW)
