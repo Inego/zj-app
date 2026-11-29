@@ -3,7 +3,10 @@ package inego.zungjunggame.runtime
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.OrthographicCamera
 import inego.zungjunggame.engine.LocalGameConfig
+import inego.zungjunggame.engine.LocalModelId
 import inego.zungjunggame.engine.SessionScoreTable
+import inego.zungjunggame.engines.nn.NnLoad
+import inego.zungjunggame.engines.nn.NnLoadSummary
 import inego.zungjunggame.features.board.BoardChrome
 import inego.zungjunggame.features.board.BoardPane
 import inego.zungjunggame.features.board.HintButtonRenderInput
@@ -98,6 +101,12 @@ class FeatureDeps(
 
     val newGameSetupOverlay: () -> NewGameSetupOverlay = { NewGameSetupOverlay() },
     val newGameConfig: () -> LocalGameConfig = { LocalGameConfig() },
+    /** How far a bundled policy is from answering; the setup card shows it and gates Start. */
+    val newGameModelLoad: (LocalModelId) -> NnLoad = { NnLoad.Ready },
+    /** Open a bundled policy as soon as the setup card selects it. */
+    val newGamePreloadModel: (LocalModelId) -> Unit = {},
+    /** The live local game's bundled-policy progress; the loading card paints it. */
+    val neuralLoadSummary: () -> NnLoadSummary = { NnLoadSummary.Ready },
 
     val scoreTableOverlay: () -> ScoreTableOverlay = { ScoreTableOverlay() },
 

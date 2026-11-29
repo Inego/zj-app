@@ -16,6 +16,7 @@ import inego.zungjunggame.engines.EvEngineConfig
 import inego.zungjunggame.engine.LocalModelId
 import inego.zungjunggame.engines.nn.LocalModelCatalog
 import inego.zungjunggame.engines.nn.NnInference
+import inego.zungjunggame.engines.nn.NnLoad
 import inego.zungjunggame.engines.nn.NnPlayingEngine
 import inego.zungjunggame.engines.GreedyMeldEngine
 import inego.zungjunggame.engines.PairHunterEngine
@@ -346,9 +347,14 @@ class AppGraph(
         val strongEngine = EvEngine(EvEngineConfig(matchAware = false))
         val bundledModels = LocalModelCatalog.read().associateBy { it.id }
         val neuralEngines = mutableMapOf<LocalModelId, PlayingEngine>()
+        // The runtime per model, with a null entry for "open was tried and this
+        // build has none". Setup reads the same map the bot and hint paths fill,
+        // so one worker serves all three and a cold Start can see its progress.
+        val neuralRuntimes = mutableMapOf<LocalModelId, NnInference?>()
         val neuralEngine: (LocalModelId) -> PlayingEngine = { id ->
             neuralEngines.getOrPut(id) {
                 val runtime = bundledModels[id]?.let { NnInference.open(it.asset) }
+                neuralRuntimes[id] = runtime
                 if (runtime == null) {
                     strongEngine
                 } else {
@@ -356,6 +362,18 @@ class AppGraph(
                     NnPlayingEngine(runtime, strongEngine)
                 }
             }
+        }
+        val neuralLoad: (LocalModelId) -> NnLoad = { id ->
+            when {
+                // No open attempt yet: a model on offer will be opened by the
+                // setup; anything else can never load.
+                !neuralRuntimes.containsKey(id) ->
+                    if (id in bundledModels) NnLoad.Idle else NnLoad.Unavailable
+                else -> neuralRuntimes[id]?.load ?: NnLoad.Unavailable
+            }
+        }
+        val preloadNeural: (LocalModelId) -> Unit = { id ->
+            if (id in bundledModels) neuralEngine(id)
         }
         val engineForLevel: (BotLevel) -> PlayingEngine = { level ->
             when (level) {
@@ -473,6 +491,11 @@ class AppGraph(
             // REPLACE: the setup card takes the game-menu card's place over the board.
             override fun show() = transitions.openNewGameSetup()
 
+            // The Start gate reads the card's draft while the card is still up, so
+            // a policy it selects can finish downloading before the game opens.
+            override fun peekDraft(): LocalGameConfig? =
+                routeUiState.read(setupRoute.key, SetupCardCodec)?.draft
+
             // Taking the draft and closing the card are one step: the route's state
             // dies with the route, so a read after the removal would see nothing.
             override fun consumeDraft(): LocalGameConfig? {
@@ -562,6 +585,7 @@ class AppGraph(
                 board = board,
                 engine = engine,
                 engineForLevel = engineForLevel,
+                neuralLoad = neuralLoad,
                 nonHumanStepper = nonHumanStepper,
                 scoreOverlay = scoreTablePort,
                 breakdown = breakdownPort,
@@ -582,6 +606,19 @@ class AppGraph(
                 persistAllowed = { sessionRegistry.kind == SessionKind.FreePlay },
             )
         }
+
+        // A local game the player did not just set up — the cold-start restore,
+        // or a parked save adopted from the menu — still has to wait for the
+        // policies its config selects. The gate covers the board with the same
+        // progress the setup card shows, and it is the one owner of that route.
+        val localBoardRoute = Route.Layer(RouteIds.LOCAL_BOARD)
+        val neuralGate = NeuralLoadGate(
+            router = { routerHolder[0] },
+            boardRoute = localBoardRoute,
+            session = { freePlayHost.session },
+            load = neuralLoad,
+            warm = { id -> engineForLevel(BotLevel.Neural(id)) },
+        )
 
         freePlayPresenter = FreePlayPresenter(
             session = freePlayHost.session,
@@ -1080,6 +1117,9 @@ class AppGraph(
                 },
                 newGameSetupOverlay = { newGameSetup },
                 newGameConfig = { freePlayHost.setupDraft },
+                newGameModelLoad = neuralLoad,
+                newGamePreloadModel = preloadNeural,
+                neuralLoadSummary = { neuralGate.progress() },
                 scoreTableOverlay = { scoreOverlay },
                 matchHistoryOverlay = { matchHistory },
                 matchHistoryRenderInput = matchHistoryRenderInput,
@@ -1276,11 +1316,15 @@ class AppGraph(
             router.remove(onlineTableKey)
             input.logLifecycle("no restorable session; online table popped to the hub")
         }
-        val localBoardKey = Route.Layer(RouteIds.LOCAL_BOARD).key
+        val localBoardKey = localBoardRoute.key
         if (router.stack.contains(localBoardKey) && !freePlayHost.tryRestore(boot.session)) {
             router.remove(localBoardKey)
             input.logLifecycle("local board save is gone; popped to the local play menu")
         }
+        // The restored game may select a policy that is not in this process's
+        // hands yet; it was warmed by `tryRestore`, and this is what puts the
+        // loading card over the board before the first frame can show it.
+        neuralGate.sync()
         // The shell's session is the live lesson, and restoring it hands the host its
         // game and binds the lesson layer inside the shell. A shell whose lesson did
         // not come back goes, so the main menu is what is left rather than a shell
@@ -1430,6 +1474,7 @@ class AppGraph(
             routeUiState = routeUiState,
             soundPlayer = soundPlayer,
             presenceScheduler = presenceScheduler,
+            neuralGate = neuralGate,
             pollNotices = { onlineEffects.pollNotices() },
             startupIntent = startupIntent,
         )

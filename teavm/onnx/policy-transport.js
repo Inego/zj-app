@@ -1,8 +1,17 @@
 (() => {
     function open(path) {
-        const transport = {worker: null, pending: new Map(), nextId: 0};
+        const transport = {
+            worker: null,
+            pending: new Map(),
+            nextId: 0,
+            progress: {phase: 'start', loaded: 0, total: 0, ready: false, error: ''},
+        };
+        transport.state = () => transport.progress;
         transport.close = (reason) => {
-            if (reason) console.error('Neural policy: ' + reason);
+            if (reason) {
+                console.error('Neural policy: ' + reason);
+                transport.progress.error = String(reason);
+            }
             transport.worker?.terminate();
             transport.worker = null;
             for (const finish of transport.pending.values()) finish(null);
@@ -31,6 +40,14 @@
             url.searchParams.set('model', new URL(path, document.baseURI).href);
             transport.worker = new Worker(url, {type: 'module'});
             transport.worker.onmessage = ({data}) => {
+                if (data.progress) {
+                    Object.assign(transport.progress, data.progress);
+                    return;
+                }
+                if (data.ready) {
+                    transport.progress.ready = true;
+                    return;
+                }
                 if (data.error) transport.close(data.error);
                 else transport.pending.get(data.id)?.(data.logits);
             };

@@ -15,6 +15,13 @@ import inego.zungjunggame.ui.stack.RouteKey
 sealed interface Intent {
     // Navigation / stack
     data object Back : Intent
+    /**
+     * A blocking surface owns back but has nothing to do with it: the press is
+     * consumed so it cannot reach a layer underneath. Distinct from returning no
+     * intent, which means "this layer does not answer back" and lets the walk
+     * continue (see `AppDispatcher.back`).
+     */
+    data object BackConsumed : Intent
     data class PushRoute(val route: Route) : Intent
     data class PopRoute(val key: RouteKey) : Intent
 

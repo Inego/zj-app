@@ -29,6 +29,24 @@ final class NativeOnnxPolicy {
     @JSBody(params = {"transport", "features", "callback"}, script = "transport.request(features, callback);")
     static native void request(JSObject transport, JSObject features, Complete callback);
 
+    @JSBody(params = "transport", script = "return transport.state ? transport.state() : null;")
+    static native JSObject state(JSObject transport);
+
+    @JSBody(params = "state", script = "return state.phase || '';")
+    static native String phase(JSObject state);
+
+    @JSBody(params = "state", script = "return state.loaded || 0;")
+    static native double loaded(JSObject state);
+
+    @JSBody(params = "state", script = "return state.total || 0;")
+    static native double total(JSObject state);
+
+    @JSBody(params = "state", script = "return !!state.ready;")
+    static native boolean ready(JSObject state);
+
+    @JSBody(params = "state", script = "return state.error || '';")
+    static native String error(JSObject state);
+
     @JSBody(params = "transport", script = "transport.close();")
     static native void close(JSObject transport);
 

@@ -3,7 +3,9 @@ package inego.zungjunggame.features.local
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.OrthographicCamera
 import inego.zungjunggame.engine.LocalGameConfig
+import inego.zungjunggame.engine.LocalModelId
 import inego.zungjunggame.engine.PatternIds
+import inego.zungjunggame.engines.nn.NnLoad
 import inego.zungjunggame.input.Intent
 import inego.zungjunggame.runtime.FeatureRegistry
 import inego.zungjunggame.runtime.RouteActions
@@ -32,6 +34,8 @@ object NewGameSetupFeature {
         config: () -> LocalGameConfig = { LocalGameConfig() },
         camera: () -> Camera = { OrthographicCamera() },
         routeUi: RouteUiState = RouteUiState(),
+        modelLoad: (LocalModelId) -> NnLoad = { NnLoad.Ready },
+        preloadModel: (LocalModelId) -> Unit = {},
     ) {
         val route = Route.Modal(RouteIds.NEW_GAME_SETUP)
         registry.register(
@@ -43,6 +47,8 @@ object NewGameSetupFeature {
                     config = config,
                     camera = camera,
                     state = routeUi.port(registered.key, SetupCardCodec),
+                    modelLoad = modelLoad,
+                    preloadModel = preloadModel,
                 )
             },
             spec = RouteSpecs.specFor(route),

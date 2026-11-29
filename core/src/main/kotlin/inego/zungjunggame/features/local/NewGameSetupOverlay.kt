@@ -12,7 +12,10 @@ import inego.zungjunggame.engine.GameConfig
 import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engine.LocalModelId
+import inego.zungjunggame.engine.neuralModels
 import inego.zungjunggame.engines.nn.BundledModel
+import inego.zungjunggame.engines.nn.NnLoad
+import inego.zungjunggame.engines.nn.NnLoadSummary
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.assets.WhitePixel
@@ -137,6 +140,14 @@ class NewGameSetupOverlay(
     private var chickenInfoRect: Rect? = null
     private var pressTarget: PressTarget = PressTarget.None
 
+    /**
+     * Whether the last painted frame may start. False while a selected neural
+     * policy is still downloading or starting, and false when one cannot run at
+     * all; the Start button paints disabled and neither it nor Enter (through
+     * the host gate) opens the game.
+     */
+    private var startEnabled = true
+
     private enum class PressTarget { None, Body, Control, Chrome, Dropdown }
 
     private enum class HitKind {
@@ -190,6 +201,18 @@ class NewGameSetupOverlay(
         data object ChickenHandInfo : PointerResult
         /** A rounds/bot/chicken edit produced a new draft; no feature action. */
         data class Draft(val value: LocalGameConfig) : PointerResult
+    }
+
+    /**
+     * What the pinned line above the actions says this frame. It is null when
+     * every selected policy is ready, and the card keeps its natural height.
+     */
+    private sealed interface NeuralNotice {
+        /** At least one selected policy is still busy; [percent] is null when unknown. */
+        data class Loading(val percent: Int?) : NeuralNotice
+
+        /** A selected policy cannot run here; another choice is required. */
+        data object Blocked : NeuralNotice
     }
 
     /**
@@ -402,7 +425,7 @@ class NewGameSetupOverlay(
             PressTarget.Control -> {
                 body.cancel()
                 val result = when (stickyControlAt(x, y)) {
-                    HitKind.Start -> PointerResult.Start
+                    HitKind.Start -> if (startEnabled) PointerResult.Start else null
                     HitKind.Cancel -> PointerResult.Cancel
                     else -> null
                 }
@@ -470,7 +493,7 @@ class NewGameSetupOverlay(
                 HitKind.HintChoice ->
                     hit.hintMode?.let { PointerResult.Draft(draft.copy(hintMode = it)) }
 
-                HitKind.Start -> PointerResult.Start
+                HitKind.Start -> if (startEnabled) PointerResult.Start else null
                 HitKind.Cancel -> PointerResult.Cancel
             }
         }
@@ -493,8 +516,11 @@ class NewGameSetupOverlay(
         draft: LocalGameConfig,
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
+        modelLoad: (LocalModelId) -> NnLoad = { NnLoad.Ready },
     ) {
         this.draft = draft
+        val neuralNotice = neuralNotice(draft, modelLoad)
+        startEnabled = neuralNotice == null
         Fonts.ensureCreated()
         hits.clear()
         pickerAnchor = null
@@ -546,6 +572,7 @@ class NewGameSetupOverlay(
             actions = OverlayForm.Actions.Footer,
             actionWidth = startW + cancelW + btnGap,
             tailWidth = chickenW,
+            noticeHeight = if (neuralNotice != null) neuralNoticeHeight() else 0f,
             sections = { rhythm, rowWidth ->
                 buildList {
                     add(
@@ -689,6 +716,11 @@ class NewGameSetupOverlay(
             chickenInfo.render(batch, px, hoverX, hoverY)
         }
 
+        val noticeRect = geometry.notice
+        if (noticeRect != null && neuralNotice != null) {
+            drawNeuralNotice(batch, px, noticeRect, neuralNotice)
+        }
+
         // Actions, centred at the card's bottom in either density. The band is the
         // form's; paint and hit-testing read the same rect.
         val footer = geometry.footer
@@ -699,6 +731,7 @@ class NewGameSetupOverlay(
                 batch, px, startLabel, pairLeft, footer.bottom,
                 startW, footer.height,
                 pointerWorldX, pointerWorldY, primary = true, HitKind.Start,
+                enabled = startEnabled,
             )
             drawActionButton(
                 batch, px, cancelLabel, pairLeft + startW + btnGap, footer.bottom,
@@ -967,19 +1000,105 @@ class NewGameSetupOverlay(
         pointerY: Float,
         primary: Boolean,
         kind: HitKind,
+        enabled: Boolean = true,
     ) {
         hits += Hit(kind, left, bottom, w, h)
-        val hovered =
+        val hovered = enabled &&
             !pointerX.isNaN() && !pointerY.isNaN() &&
-                inRect(pointerX, pointerY, left, bottom, w, h)
-        val bg = OverlayChrome.actionFill(hovered = hovered, primary = primary)
-        val rim = OverlayChrome.actionRim()
+            inRect(pointerX, pointerY, left, bottom, w, h)
+        val bg = if (enabled) {
+            OverlayChrome.actionFill(hovered = hovered, primary = primary)
+        } else {
+            AppPalette.buttonFillDisabled
+        }
+        val rim = if (enabled) OverlayChrome.actionRim() else AppPalette.rimDisabled
+        val ink = when {
+            !enabled -> AppPalette.inkDisabled
+            hovered -> AppPalette.inkStrong
+            else -> AppPalette.ink
+        }
         val font = Fonts.button
         OverlayChrome.drawButton(
             batch, px, font, label,
-            left, bottom, w, h, bg, rim,
-            if (hovered) AppPalette.inkStrong else AppPalette.ink,
+            left, bottom, w, h, bg, rim, ink,
         )
+    }
+
+    /**
+     * The pinned line above Start. The aggregate keeps the percentage rule in
+     * one place: 100% is the last moment the bar is meaningful, not an end
+     * state, because a downloaded runtime still has to compile.
+     */
+    private fun neuralNotice(
+        draft: LocalGameConfig,
+        modelLoad: (LocalModelId) -> NnLoad,
+    ): NeuralNotice? {
+        val summary = NnLoadSummary.of(draft.neuralModels.map(modelLoad))
+        return when {
+            summary.busy -> NeuralNotice.Loading(summary.percent)
+            summary.failed -> NeuralNotice.Blocked
+            else -> null
+        }
+    }
+
+    /** One label line plus the bar, measured before the card is laid out. */
+    private fun neuralNoticeHeight(): Float = Fonts.button.lineHeight + Fonts.px(9f)
+
+    /**
+     * The pinned line above Start: a label with the percentage in the strength
+     * ink and a progress track under it. It lives outside the scroll body, so a
+     * short card cannot scroll its own loading state out of view.
+     */
+    private fun drawNeuralNotice(
+        batch: SpriteBatch,
+        px: Texture,
+        rect: Rect,
+        notice: NeuralNotice,
+    ) {
+        val font = Fonts.button
+        val labelCenterY = rect.top - font.lineHeight * 0.5f
+        when (notice) {
+            is NeuralNotice.Loading -> {
+                val percent = notice.percent
+                val label = if (percent != null) {
+                    FittedLabel.Label(L10n.get("nn.load.downloading"), " $percent%")
+                } else {
+                    FittedLabel.Label(L10n.get("nn.load.starting"))
+                }
+                FittedLabel.draw(
+                    batch = batch,
+                    font = font,
+                    label = label,
+                    left = rect.left,
+                    centerY = labelCenterY,
+                    maxWidth = rect.width,
+                    color = AppPalette.inkMuted,
+                    suffixColor = AppPalette.strengthInk,
+                )
+                val barH = Fonts.px(4f)
+                batch.setColor(AppPalette.tint(AppPalette.rim, 0.55f))
+                batch.draw(px, rect.left, rect.bottom, rect.width, barH)
+                batch.setColor(AppPalette.accent)
+                batch.draw(
+                    px,
+                    rect.left,
+                    rect.bottom,
+                    rect.width * (percent?.let { it / 100f } ?: 0.25f),
+                    barH,
+                )
+                batch.setColor(Color.WHITE)
+            }
+
+            NeuralNotice.Blocked -> FittedLabel.draw(
+                batch = batch,
+                font = font,
+                text = L10n.get("nn.load.failed"),
+                left = rect.left,
+                centerY = rect.centerY,
+                maxWidth = rect.width,
+                color = AppPalette.warningInk,
+            )
+        }
     }
 
     private fun inRect(

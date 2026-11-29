@@ -97,8 +97,10 @@ internal class AppSessionEffects(
     }
 
     override fun startFromSetup() {
-        freePlayHost.startFromSetup()
-        transitions.localBoard()
+        // The card's Start is disabled while a policy downloads, but Enter reaches
+        // this effect too. The host answers false and keeps the card up; only a
+        // game that could start lands on the board.
+        if (freePlayHost.startFromSetup()) transitions.localBoard()
     }
 
     override fun cancelSetup() {

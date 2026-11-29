@@ -12,3 +12,8 @@
 # left behind fails the stale-entry guard.
 
 turn.preparing
+
+nn.load.title
+nn.load.downloading
+nn.load.starting
+nn.load.failed

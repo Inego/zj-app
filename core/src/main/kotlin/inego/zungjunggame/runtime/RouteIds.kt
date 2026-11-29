@@ -42,6 +42,8 @@ object RouteIds {
     const val REFERENCE = "reference"
     const val SCORE_BREAKDOWN = "score_breakdown"
     const val AWAY = "away"
+    /** Covers a local game whose selected bundled policy is still arriving. */
+    const val NEURAL_LOAD = "neural_load"
     const val HINT_BUTTON = "hint_button"
 
     // Tutorial presentation (the shell's lesson board, quiz, and coach)
@@ -83,6 +85,7 @@ object RouteIds {
         REFERENCE,
         SCORE_BREAKDOWN,
         AWAY,
+        NEURAL_LOAD,
         HINT_BUTTON,
         // Tutorial presentation
         TUTORIAL_LESSON,

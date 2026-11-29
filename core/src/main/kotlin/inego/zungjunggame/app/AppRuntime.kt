@@ -93,6 +93,12 @@ class AppRuntime internal constructor(
     private val soundPlayer: SoundPlayer,
     /** The app's platform timer; one-shot wakes and periodic presence ticks share it. */
     private val presenceScheduler: PresenceScheduler,
+    /**
+     * Covers a live local game whose selected bundled policy is still arriving.
+     * Runs before the frame's session snapshot, so the card's presence is what
+     * this frame sees; null keeps hosts without neural policies unchanged.
+     */
+    private val neuralGate: NeuralLoadGate? = null,
     /** Refresh the notice inbox and present a fresh notice. */
     private val pollNotices: () -> Unit = {},
     /** The one intent a web launch deep link asked for; the runtime fires it once. */
@@ -282,6 +288,7 @@ class AppRuntime internal constructor(
             deltaSec = dt,
             pointers = rawInput.pointers,
         )
+        neuralGate?.sync()
         val advanceFrame = sessionRegistry.frame()
         val advanceState = advanceFrame.liveHand.state
         if (advanceFrame.boardHosted) {

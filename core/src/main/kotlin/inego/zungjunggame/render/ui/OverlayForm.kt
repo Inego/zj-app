@@ -175,6 +175,11 @@ class OverlayForm {
         val tailWidth: Float = 0f,
         val sections: (Rhythm, rowWidth: Float) -> List<Section>,
         val tail: (Rhythm, rowWidth: Float) -> List<Block> = { _, _ -> emptyList() },
+        /**
+         * Height of a non-scrolling notice band between the body and the actions;
+         * 0 for none. A form with footer actions only.
+         */
+        val noticeHeight: Float = 0f,
     )
 
     /** Where one section landed. Rows are in top-to-bottom order. */
@@ -200,6 +205,8 @@ class OverlayForm {
         val close: Rect?,
         /** The action pair's band, present only while [actions] is `Footer`. */
         val footer: Rect?,
+        /** The pinned notice above [footer], present only when [Spec.noticeHeight] is positive. */
+        val notice: Rect? = null,
         val sections: List<SectionPlacement>,
         val tail: List<Rect>,
         val overflowing: Boolean,
@@ -278,6 +285,8 @@ class OverlayForm {
     ): Result {
         val rhythm = rhythm(density)
         val resolved = spec.actions
+        val noticeH = if (resolved == Actions.Footer) spec.noticeHeight.coerceAtLeast(0f) else 0f
+        val noticeGap = if (noticeH > 0f) Fonts.px(6f) else 0f
         val rim = if (spec.chrome == Chrome.WholeCard) OverlayChrome.borderPx() else 0f
         val horizInset = horizontalInset(rhythm, spec.chrome)
         val closeInset = if (spec.hasClose) CloseButton.cornerInset() else 0f
@@ -342,7 +351,7 @@ class OverlayForm {
         val headerContentH = max(titleLineH, closeSide)
         val headerFromPanelTop = headerTopInset + headerContentH + rhythm.titleGap
         val footerBand = if (resolved == Actions.Footer) {
-            rhythm.blockGap + rhythm.actionH + rhythm.padY
+            rhythm.blockGap + noticeH + noticeGap + rhythm.actionH + rhythm.padY
         } else {
             rhythm.padY
         }
@@ -367,7 +376,7 @@ class OverlayForm {
             contentTop = body.contentTop
         } else {
             val bodyInset = if (resolved == Actions.Footer) {
-                rhythm.padY + rhythm.actionH + rhythm.blockGap
+                rhythm.padY + rhythm.actionH + noticeGap + noticeH + rhythm.blockGap
             } else {
                 rhythm.padY
             }
@@ -438,6 +447,16 @@ class OverlayForm {
                 bottom = panel.bottom + rhythm.padY,
                 width = rowWidth,
                 height = rhythm.actionH,
+            )
+        } else {
+            null
+        }
+        val notice = if (footer != null && noticeH > 0f) {
+            Rect(
+                left = footer.left,
+                bottom = footer.bottom + footer.height + noticeGap,
+                width = footer.width,
+                height = noticeH,
             )
         } else {
             null
@@ -532,6 +551,7 @@ class OverlayForm {
             title = title,
             close = close,
             footer = footer,
+            notice = notice,
             sections = placed,
             tail = tailRects,
             overflowing = body.overflowing,

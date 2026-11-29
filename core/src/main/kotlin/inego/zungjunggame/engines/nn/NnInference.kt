@@ -5,6 +5,12 @@ import com.badlogic.gdx.utils.Disposable
 /** A platform session for the shipped V2.1 policy graph. */
 interface NnInference : Disposable {
     val asynchronous: Boolean get() = false
+
+    /**
+     * How far this session is from answering. The default is the native
+     * behaviour: `open` has already built the session when it returns.
+     */
+    val load: NnLoad get() = NnLoad.Ready
     val reportDecisionMicros: ((Long) -> Unit)? get() = null
 
     fun infer(features: FloatArray): FloatArray? = null

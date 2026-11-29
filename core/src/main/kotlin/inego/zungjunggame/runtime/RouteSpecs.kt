@@ -64,6 +64,9 @@ object RouteSpecs {
         RouteIds.AWAY,
         // The board announces the hint button (`PlayTableView` chrome).
         RouteIds.HINT_BUTTON,
+        // The app-level gate covers a local game whose bundled policy is still
+        // arriving; readiness, not the player, takes it down.
+        RouteIds.NEURAL_LOAD,
         // The hand-end presenter shows the breakdown from live hand state.
         RouteIds.SCORE_BREAKDOWN,
         // The notice popup is raised by the online effect when a fresh notice
@@ -229,6 +232,17 @@ object RouteSpecs {
 
             RouteIds.HINT_BUTTON -> LayerSpec.defaultsFor(LayerRole.Overlay)
                 .copy(ownsInput = false)
+
+            // The game it covers is not open yet, so the card takes the whole
+            // display: input stops here, automation pauses, and paint starts at
+            // this layer instead of the board behind it.
+            RouteIds.NEURAL_LOAD -> LayerSpec.defaultsFor(LayerRole.Overlay)
+                .copy(
+                    ownsInput = true,
+                    blocksAutomation = true,
+                    suppressesConnectCard = true,
+                    policy = LayerPolicy(Presentation.Opaque, persists = false),
+                )
 
             RouteIds.TUTORIAL_LESSON, RouteIds.SCORE_BREAKDOWN ->
                 LayerSpec.defaultsFor(LayerRole.Overlay)

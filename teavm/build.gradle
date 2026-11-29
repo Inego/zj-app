@@ -212,6 +212,18 @@ def onnxWeb = tasks.register('stageOnnxWeb', Sync) {
     eachFile { path = name }
     includeEmptyDirs = false
   }
+  // Raw byte sizes for the worker's progress bar. gzip makes the served
+  // Content-Length the compressed size, so the decompressed stream it reads
+  // cannot derive its own total. Written after the sync, which would otherwise
+  // delete it as an extra file.
+  doLast {
+    def dir = destinationDir
+    def rows = dir.listFiles()
+        .findAll { it.isFile() && it.name != 'asset-sizes.txt' }
+        .sort { it.name }
+        .collect { "${it.name}\t${it.length()}" }
+    new File(dir, 'asset-sizes.txt').setText(rows.join('\n') + '\n', 'UTF-8')
+  }
 }
 
 tasks.register('copyTeavmWebExtras') {

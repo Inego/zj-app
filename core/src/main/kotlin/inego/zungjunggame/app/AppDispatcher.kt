@@ -49,6 +49,7 @@ class AppDispatcher(
     fun handle(intent: Intent): Boolean {
         when (intent) {
             Intent.Back -> return back()
+            Intent.BackConsumed -> return true
             is Intent.PushRoute -> return push(intent.route)
             is Intent.PopRoute -> return back()
             Intent.ExitToMainMenu -> session.exitToMainMenu()

@@ -3,6 +3,9 @@ package inego.zungjunggame.features.local
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.OrthographicCamera
 import inego.zungjunggame.engine.LocalGameConfig
+import inego.zungjunggame.engine.LocalModelId
+import inego.zungjunggame.engine.neuralModels
+import inego.zungjunggame.engines.nn.NnLoad
 import inego.zungjunggame.ui.Canvas
 import inego.zungjunggame.ui.Component
 import inego.zungjunggame.ui.ComponentAction
@@ -44,6 +47,10 @@ class NewGameSetupComponent(
     private val actions: (NewGameSetupVerdict) -> ComponentAction? = NewGameSetupActions::actionFor,
     /** The route's stored draft and scroll; absent means this entry kept none. */
     private val state: StatePort<SetupCardState> = StatePort { null },
+    /** How far a bundled policy is from answering; the card paints it and gates Start. */
+    private val modelLoad: (LocalModelId) -> NnLoad = { NnLoad.Ready },
+    /** Open a bundled policy as soon as the card selects it. */
+    private val preloadModel: (LocalModelId) -> Unit = {},
 ) : GestureBridge<NewGameSetupVerdict>(
     surface = { overlay },
     actionFor = { verdict -> cardActionFor(state, config, actions, verdict) },
@@ -57,6 +64,14 @@ class NewGameSetupComponent(
     }
 
     override fun motion(frame: Frame) {
+        // The card is the load trigger: picking a model opens its runtime here,
+        // and a frame is owed for every progress step until it is ready. The
+        // provider is idempotent — an already-open policy costs a map lookup.
+        val models = (state.read()?.draft ?: config()).neuralModels
+        if (models.isNotEmpty()) {
+            models.forEach(preloadModel)
+            if (models.any { modelLoad(it).busy }) frame.keepPainting()
+        }
         val before = overlay.scrollOffset()
         val after = overlay.advance(frame.constraints.deltaSec)
         if (after == before) return
@@ -84,6 +99,7 @@ class NewGameSetupComponent(
             draft = card?.draft ?: config(),
             pointerWorldX = c.pointerX,
             pointerWorldY = c.pointerY,
+            modelLoad = modelLoad,
         )
     }
 }

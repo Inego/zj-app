@@ -14,6 +14,7 @@ import inego.zungjunggame.features.history.MatchHistoryFeature
 import inego.zungjunggame.features.leaderboard.LeaderboardFeature
 import inego.zungjunggame.features.local.NewGameSetupFeature
 import inego.zungjunggame.features.menu.GameMenuFeature
+import inego.zungjunggame.features.neural.NeuralLoadFeature
 import inego.zungjunggame.features.notices.NoticesFeature
 import inego.zungjunggame.features.online.OnlineConnectFeature
 import inego.zungjunggame.features.online.hub.OnlineHubFeature
@@ -61,6 +62,7 @@ object GameFeatures {
         Route.Modal(RouteIds.NOTICES),
         Route.Modal(RouteIds.NOTICE_POPUP),
         Route.Overlay(RouteIds.AWAY),
+        Route.Overlay(RouteIds.NEURAL_LOAD),
         Route.Overlay(RouteIds.HINT_BUTTON),
         Route.Modal(RouteIds.FIRST_LOGIN_ALIAS),
         Route.Modal(RouteIds.CHANGE_DISPLAY_NAME),
@@ -115,6 +117,8 @@ object GameFeatures {
             deps.newGameConfig,
             deps.camera,
             deps.routeUiState,
+            deps.newGameModelLoad,
+            deps.newGamePreloadModel,
         )
         ScoreTableFeature.register(
             registry,
@@ -169,6 +173,7 @@ object GameFeatures {
             deps.routeUiState,
         )
         AwayFeature.register(registry, deps.awayOverlay)
+        NeuralLoadFeature.register(registry, deps.neuralLoadSummary)
         HintButtonFeature.register(registry, deps.hintButtonOverlay, deps.hintButtonRenderInput)
         AliasCardFeature.register(registry, deps.aliasCardOverlay)
         StartingLevelFeature.register(registry, deps.startingLevelOverlay)

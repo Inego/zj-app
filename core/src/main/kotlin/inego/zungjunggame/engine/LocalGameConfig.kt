@@ -136,3 +136,13 @@ data class LocalGameConfig(
         )
     }
 }
+
+/**
+ * The bundled models this config's bot and hint choices need, without
+ * duplicates. A non-neural choice contributes nothing.
+ */
+val LocalGameConfig.neuralModels: List<LocalModelId>
+    get() = buildList {
+        (botLevel as? BotLevel.Neural)?.let { add(it.model) }
+        (hintMode as? HintMode.Neural)?.let { add(it.model) }
+    }.distinct()

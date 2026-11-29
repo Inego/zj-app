@@ -3,9 +3,11 @@ package inego.zungjunggame.session.hosts
 import com.badlogic.gdx.utils.Disposable
 import inego.zungjunggame.audio.SoundCue
 import inego.zungjunggame.engine.BotLevel
-import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
+import inego.zungjunggame.engine.LocalModelId
+import inego.zungjunggame.engine.neuralModels
 import inego.zungjunggame.engines.PlayingEngine
+import inego.zungjunggame.engines.nn.NnLoad
 import inego.zungjunggame.persist.SessionSnapshot
 import inego.zungjunggame.session.DealResult
 import inego.zungjunggame.session.board.EngineNonHumanPicker
@@ -62,6 +64,11 @@ class FreePlayHost(
     private val engine: PlayingEngine,
     /** The policy the bot seats play for a given [BotLevel]. */
     private val engineForLevel: (BotLevel) -> PlayingEngine,
+    /**
+     * How far a bundled model is from answering, read by the setup's Start gate.
+     * Defaults to ready so a headless host without neural policies can start.
+     */
+    private val neuralLoad: (LocalModelId) -> NnLoad = { NnLoad.Ready },
     private val nonHumanStepper: NonHumanTurnStepper,
     private val scoreOverlay: FreePlayScoreTablePort,
     private val breakdown: FreePlayBreakdownPort,
@@ -203,21 +210,19 @@ class FreePlayHost(
     }
 
     /**
-     * Start the ONNX runtimes this game selected, as soon as its first board is
-     * up. Opening a runtime is what fetches it: on Wasm the Worker downloads the
-     * ~13 MB ONNX Runtime plus the model, which is a multi-second stall if it
-     * waits for the first bot decision or HINT press. The deal animates and the
-     * player is not waiting on an answer yet, so the load goes there instead.
+     * Open the ONNX runtimes this config selected. The New Game card calls this
+     * as soon as a model is picked, so the download is visible and finished
+     * before Start opens the game; [applyDealResult] calls it again for a
+     * restored game, whose setup card never appeared. Opening a runtime is what
+     * fetches it: on Wasm the Worker downloads the ~13 MB ONNX Runtime plus the
+     * model, which used to be a multi-second stall on the first bot decision or
+     * HINT press.
      *
-     * Keyed by [engineForLevel]'s cache, so a hand transition costs nothing, and
-     * a level that is not [BotLevel.Neural] costs nothing either.
+     * Keyed by [engineForLevel]'s cache, so a second call or a hand transition
+     * costs nothing, and a non-neural level costs nothing either.
      */
-    private fun warmSelectedPolicies() {
-        val config = session.gameConfig
-        (config.botLevel as? BotLevel.Neural)?.let(engineForLevel)
-        // HINT resolves the same runtime as the bot level of that model; the
-        // presenter's factory shares this cache, so this opens it once.
-        (config.hintMode as? HintMode.Neural)?.let { engineForLevel(BotLevel.Neural(it.model)) }
+    private fun warmSelectedPolicies(config: LocalGameConfig = session.gameConfig) {
+        config.neuralModels.forEach { model -> engineForLevel(BotLevel.Neural(model)) }
     }
 
     /** Apply a [inego.zungjunggame.session.DealResult] to the table / setup UI. */
@@ -259,13 +264,27 @@ class FreePlayHost(
      * the live tutorial runner (keep mid-lesson save) and any online table, enter
      * free-play, deal a fresh wall. An unedited card falls back to this process's
      * draft ([setupDraft]).
+     *
+     * Every selected neural policy must be ready first: the card disables Start
+     * while one downloads and when one cannot run. Enter and any caller that
+     * reaches this method directly get the same rule, so no game opens that has
+     * to wait on the fetch or play a different engine than the one on the card.
+     *
+     * @return true when a game was started; false when the card must stay up
      */
-    fun startFromSetup() {
-        val config = newGameSetup.consumeDraft() ?: setupDraft
+    fun startFromSetup(): Boolean {
+        val draft = newGameSetup.peekDraft() ?: setupDraft
+        if (draft.neuralModels.any { neuralLoad(it) != NnLoad.Ready }) {
+            setupDraft = draft
+            warmSelectedPolicies(draft)
+            return false
+        }
+        val config = newGameSetup.consumeDraft() ?: draft
         setupDraft = config
         clearTutorialForFreePlayStart()
         leaveOnlineForFreePlayStart()
         applyDealResult(session.startGame(config))
+        return true
     }
 
     /**

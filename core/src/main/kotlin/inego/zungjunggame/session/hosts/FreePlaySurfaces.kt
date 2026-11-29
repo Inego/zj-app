@@ -48,6 +48,13 @@ interface FreePlayBreakdownPort {
 interface FreePlaySetupPort {
     fun show()
 
+    /**
+     * The card's current draft without closing it; null when the player never
+     * edited it. The Start gate reads this to decide whether a needed policy is
+     * still downloading before it takes the value with [consumeDraft].
+     */
+    fun peekDraft(): LocalGameConfig?
+
     /** Take the card's draft and close the card; null when the player never edited it. */
     fun consumeDraft(): LocalGameConfig?
 }
