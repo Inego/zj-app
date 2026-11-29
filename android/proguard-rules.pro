@@ -38,3 +38,12 @@
 
 # Android Keystore refresh-token store.
 -keep class inego.zungjunggame.android.AndroidKeystoreAuthStore { *; }
+
+# ONNX Runtime's Java API is a JNI surface: the native libraries construct and
+# look up these types by name. The default native-method rule keeps the classes
+# that declare native methods, but R8 still strips the value types the native
+# code returns (TensorInfo, ValueInfo, OnnxModelMetadata), so the first
+# createSession/validation dies with NoClassDefFoundError and the app reports
+# the engine as unusable. Keep the whole package.
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
