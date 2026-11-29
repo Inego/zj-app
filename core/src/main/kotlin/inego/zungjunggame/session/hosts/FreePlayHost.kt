@@ -3,6 +3,7 @@ package inego.zungjunggame.session.hosts
 import com.badlogic.gdx.utils.Disposable
 import inego.zungjunggame.audio.SoundCue
 import inego.zungjunggame.engine.BotLevel
+import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engines.PlayingEngine
 import inego.zungjunggame.persist.SessionSnapshot
@@ -201,6 +202,24 @@ class FreePlayHost(
         newGameSetup.consumeDraft()?.let { setupDraft = it }
     }
 
+    /**
+     * Start the ONNX runtimes this game selected, as soon as its first board is
+     * up. Opening a runtime is what fetches it: on Wasm the Worker downloads the
+     * ~13 MB ONNX Runtime plus the model, which is a multi-second stall if it
+     * waits for the first bot decision or HINT press. The deal animates and the
+     * player is not waiting on an answer yet, so the load goes there instead.
+     *
+     * Keyed by [engineForLevel]'s cache, so a hand transition costs nothing, and
+     * a level that is not [BotLevel.Neural] costs nothing either.
+     */
+    private fun warmSelectedPolicies() {
+        val config = session.gameConfig
+        (config.botLevel as? BotLevel.Neural)?.let(engineForLevel)
+        // HINT resolves the same runtime as the bot level of that model; the
+        // presenter's factory shares this cache, so this opens it once.
+        (config.hintMode as? HintMode.Neural)?.let { engineForLevel(BotLevel.Neural(it.model)) }
+    }
+
     /** Apply a [inego.zungjunggame.session.DealResult] to the table / setup UI. */
     fun applyDealResult(result: DealResult) {
         when (result) {
@@ -210,6 +229,7 @@ class FreePlayHost(
             is DealResult.Dealt -> {
                 breakdown.hide()
                 stopHint()
+                warmSelectedPolicies()
                 publishTableApply(
                     if (result.restored) TableHandApply.Restored else TableHandApply.Reset,
                 )
