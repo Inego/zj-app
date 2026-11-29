@@ -9,9 +9,11 @@ import inego.zungjunggame.engine.ChoiceList
 import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.HintMode
+import inego.zungjunggame.engine.LocalModelId
 import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engines.PlayingEngine
+import inego.zungjunggame.engines.nn.NnPlayingEngine
 import inego.zungjunggame.hints.OmniscientHintSearch
 import inego.zungjunggame.hints.UcbFlatMcHintSearch
 import inego.zungjunggame.i18n.L10n
@@ -61,6 +63,9 @@ class FreePlayPresenter(
      */
     private val strongEngine: PlayingEngine,
     private val opponentEngine: () -> PlayingEngine = { engine },
+    private val neuralEngine: (LocalModelId) -> PlayingEngine = { strongEngine },
+    private val noviceHintEngine: PlayingEngine = engine,
+    private val beginnerHintEngine: PlayingEngine = engine,
     private val sessionKind: () -> SessionKind,
     private val playHintChoice: (Choice) -> Boolean,
     private val requestFrame: () -> Unit = { Gdx.graphics?.requestRendering() },
@@ -88,6 +93,7 @@ class FreePlayPresenter(
     private var lastAppliedOmniscientRev: Long = -1L
 
     /** Current hint presentation snapshot, published onto [TableRenderInputs]. */
+    private var neuralHintRequest: Any? = null
     var hintState: TableHintState = TableHintState.Empty
         private set
 
@@ -372,8 +378,11 @@ class FreePlayPresenter(
             }
             HintUi.Off -> {
                 when (hintMode) {
+                    HintMode.NOVICE -> showEngineHint(noviceHintEngine, state, allowedList)
+                    HintMode.BEGINNER -> showEngineHint(beginnerHintEngine, state, allowedList)
                     HintMode.STANDARD_BOT -> startMcHintSearch(liveHand, state, allowedList)
                     HintMode.STRONG -> showEngineHint(strongEngine, state, allowedList)
+                    is HintMode.Neural -> showNeuralHint(hintMode, liveHand, state, allowedList)
                     HintMode.OMNISCIENT -> {
                         if (!omniscientTurnStarted) {
                             startOmniscientSearch(liveHand, state, allowed)
@@ -385,9 +394,33 @@ class FreePlayPresenter(
         }
     }
 
-    /** Publish the co-best choices [policy] ranks as the current hint. */
+    private fun showNeuralHint(mode: HintMode.Neural, liveHand: LiveHand, state: GameState, choices: ChoiceList) {
+        val policy = neuralEngine(mode.model)
+        if (policy !is NnPlayingEngine || !policy.asynchronous) {
+            showEngineHint(policy, state, choices)
+            return
+        }
+        if (neuralHintRequest != null) return
+        val request = Any()
+        neuralHintRequest = request
+        policy.requestRank(state, choices) { best ->
+            if (neuralHintRequest !== request) return@requestRank
+            neuralHintRequest = null
+            if (!liveHand.active || liveHand.state !== state || sessionKind() != SessionKind.FreePlay ||
+                session.gameConfig.hintMode != mode ||
+                !TableViewState.fromGameState(state, liveHand.humanSeat).isHumanInteractiveTurn ||
+                board.allowedChoices(state) != choices.asList()
+            ) return@requestRank
+            publishEngineHint(choices, best ?: policy.fallbackRank(state, choices))
+        }
+    }
+
     private fun showEngineHint(policy: PlayingEngine, state: GameState, choices: ChoiceList) {
-        val indices = policy.rank(state, choices)
+        publishEngineHint(choices, policy.rank(state, choices))
+    }
+
+    /** Publish the co-best legal choices as the current hint. */
+    private fun publishEngineHint(choices: ChoiceList, indices: IntArray) {
         val best = ArrayList<Choice>(indices.size)
         for (i in indices) {
             if (i in 0 until choices.size) best.add(choices[i])
@@ -430,6 +463,7 @@ class FreePlayPresenter(
     }
 
     fun stopMcHintSearch() {
+        neuralHintRequest = null
         mcHintSearch.stop()
         mcHintSearch.clearSnapshot()
         omniscientSearch.stop()
@@ -485,7 +519,7 @@ class FreePlayPresenter(
 
         if (hintMode == HintMode.NONE || !interactive) {
             if (mcHintSearch.isRunning || omniscientSearch.isRunning ||
-                omniscientTurnStarted || !hintState.isEmpty
+                omniscientTurnStarted || neuralHintRequest != null || !hintState.isEmpty
             ) {
                 stopMcHintSearch()
             }

@@ -177,7 +177,7 @@ android {
     main {
       manifest.srcFile 'AndroidManifest.xml'
       java.setSrcDirs(['src/main/java', 'src/main/kotlin'])
-      kotlin.setSrcDirs(['src/main/java', 'src/main/kotlin'])
+      kotlin.setSrcDirs(['src/main/java', 'src/main/kotlin', rootProject.file('onnx-jvm/src/main/kotlin')])
       aidl.setSrcDirs(['src/main/java', 'src/main/kotlin'])
       res.setSrcDirs(['res'])
       assets.setSrcDirs([stagedRuntimeAssetsDir.absolutePath])
@@ -279,6 +279,7 @@ dependencies {
   implementation 'com.squareup.okhttp3:okhttp:5.5.0'
   implementation "com.badlogicgames.gdx:gdx-backend-android:$gdxVersion"
   implementation project(':core')
+  implementation "com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntimeVersion"
 
   natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a"
   natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-armeabi-v7a"

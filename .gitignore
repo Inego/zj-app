@@ -8,6 +8,7 @@ gradle-app.setting
 /lwjgl3/build/
 /html/build/
 /teavm/build/
+/onnx-models/*.onnx
 /ios/build/
 /ios-moe/build/
 /headless/build/

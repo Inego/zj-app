@@ -10,7 +10,7 @@ package inego.zungjunggame.engine
  * [id] is the persisted spelling: a stored preference or save names the level by
  * this string, so an enum constant may be renamed without losing the value.
  */
-enum class BotLevel(
+sealed class BotLevel(
     /** Stable codec id, not the enum name. */
     val id: String,
 ) {
@@ -18,24 +18,25 @@ enum class BotLevel(
      * Weakest beginner policy (~796 Elo, ~404 below Standard): one-pair tunnel
      * vision and shiny-button calling. Never passes a legal Hu.
      */
-    NOVICE("novice"),
+    data object NOVICE : BotLevel("novice")
 
     /**
      * Intermediate beginner policy (~943 Elo, ~257 below Standard): myopic greedy
      * meld reading with eager calling. Never passes a legal Hu.
      */
-    BEGINNER("beginner"),
+    data object BEGINNER : BotLevel("beginner")
 
     /** The full default policy: the canonical 1200-Elo origin for every other label. */
-    STANDARD("standard"),
+    data object STANDARD : BotLevel("standard")
 
     /**
      * Strongest policy: the Ev expected-value engine ([inego.zungjunggame.engines.EvEngine])
      * in its linear, match-unaware form (~1300 Elo, ~100 above Standard).
      * Deterministic, with no RNG.
      */
-    STRONG("strong"),
-    ;
+    data object STRONG : BotLevel("strong")
+
+    data class Neural(val model: LocalModelId) : BotLevel(model.selectionId)
 
     companion object {
         /** What an install that never chose a level plays, and what an unknown id falls back to. */
@@ -49,7 +50,13 @@ enum class BotLevel(
         const val STRONG_RATING: Int = 1300
 
         /** The level [id] names, or [DEFAULT] when this build does not know it. */
-        fun fromId(id: String?): BotLevel = values().firstOrNull { it.id == id } ?: DEFAULT
+        fun fromId(id: String?): BotLevel = when (id) {
+            NOVICE.id -> NOVICE
+            BEGINNER.id -> BEGINNER
+            STANDARD.id -> STANDARD
+            STRONG.id -> STRONG
+            else -> LocalModelId.decode(id)?.let(::Neural) ?: DEFAULT
+        }
     }
 }
 
@@ -59,37 +66,50 @@ enum class BotLevel(
  * [id] is the persisted spelling: a stored preference or save names the mode by
  * this string, so an enum constant may be renamed without losing the value.
  */
-enum class HintMode(
+sealed class HintMode(
     /** Stable codec id, not the enum name. */
     val id: String,
 ) {
     /** Hints disabled: no HINT button, H key is inert. */
-    NONE("none"),
+    data object NONE : HintMode("none")
+
+    data object NOVICE : HintMode("novice")
+
+    data object BEGINNER : HintMode("beginner")
 
     /** Standard bot advice (`DefaultEngine.rank` + desktop UCB flat MC). */
-    STANDARD_BOT("standard"),
+    data object STANDARD_BOT : HintMode("standard")
 
     /**
      * Strong bot advice: the linear, match-unaware Ev policy
      * ([inego.zungjunggame.engines.EvEngine]) ranks the choices. Deterministic;
      * no MC refinement.
      */
-    STRONG("strong"),
+    data object STRONG : HintMode("strong")
 
     /**
      * Omniscient "God guidance" search: perfect-information SP-MCTS + pattern
      * seekers against the table's deterministic bots, continuously improving
      * per-option best scores and pattern breakdowns at 1 Hz.
      */
-    OMNISCIENT("omniscient"),
-    ;
+    data object OMNISCIENT : HintMode("omniscient")
+
+    data class Neural(val model: LocalModelId) : HintMode(model.selectionId)
 
     companion object {
         /** What an install that never chose a hint mode plays, and what an unknown id falls back to. */
         val DEFAULT: HintMode = STANDARD_BOT
 
         /** The mode [id] names, or [DEFAULT] when this build does not know it. */
-        fun fromId(id: String?): HintMode = values().firstOrNull { it.id == id } ?: DEFAULT
+        fun fromId(id: String?): HintMode = when (id) {
+            NONE.id -> NONE
+            NOVICE.id -> NOVICE
+            BEGINNER.id -> BEGINNER
+            STANDARD_BOT.id -> STANDARD_BOT
+            STRONG.id -> STRONG
+            OMNISCIENT.id -> OMNISCIENT
+            else -> LocalModelId.decode(id)?.let(::Neural) ?: DEFAULT
+        }
     }
 }
 

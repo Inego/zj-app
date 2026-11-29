@@ -134,12 +134,14 @@ tasks.register('packTileAtlases', JavaExec) {
 // packed language artifact in it, so the game can list packs without opening
 // one. `stageRuntimeAssets` adds the zips; desktop and Android read them as plain
 // internal files. Sync (not Copy) so a removed authoring file disappears.
+apply from: rootProject.file('gradle/onnx-policy.gradle')
+
 def stagedAssetsDir = layout.buildDirectory.dir('staged-assets')
 def stagedRuntimeDir = layout.buildDirectory.dir('staged-runtime')
 tasks.register('stageAssets', Sync) {
   group = 'build'
   description = 'Stage the startup asset set: pre-baked tile atlases, no zips, no loose markdown/properties.'
-  dependsOn 'packLanguagePacks', 'packTileAtlases'
+  dependsOn 'packLanguagePacks', 'packTileAtlases', 'stageOnnxPolicy'
   inputs.dir("${project.rootDir}/assets")
     .withPropertyName('authoringAssets')
     .withPathSensitivity(PathSensitivity.RELATIVE)
@@ -167,17 +169,25 @@ tasks.register('stageAssets', Sync) {
   from(tileAtlasesDir) {
     include 'tiles/atlas_*.png'
   }
+  from(tasks.named('stageOnnxPolicy')) {
+    include 'index.txt'
+    into 'nn'
+  }
   into stagedAssetsDir
 }
 tasks.register('stageRuntimeAssets', Sync) {
   group = 'build'
   description = 'Stage the startup set plus lang/<tag>.zip for desktop and Android.'
-  dependsOn 'stageAssets'
+  dependsOn 'stageAssets', 'stageOnnxPolicy'
   inputs.dir(stagedAssetsDir)
     .withPropertyName('stagedAssets')
     .withPathSensitivity(PathSensitivity.RELATIVE)
   outputs.dir(stagedRuntimeDir)
   from(stagedAssetsDir)
+  from(tasks.named('stageOnnxPolicy')) {
+    include '*.onnx'
+    into 'nn'
+  }
   from(languagePacksDir) {
     include 'lang/*.zip'
   }

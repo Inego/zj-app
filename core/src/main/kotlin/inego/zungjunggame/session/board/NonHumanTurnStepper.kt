@@ -138,7 +138,7 @@ class NonHumanTurnStepper(
     private fun stepActOnHand(state: GameState): Boolean {
         if (!decisionElapsed(state)) return false
         val applied = picker.applyOne(state)
-        if (applied) finishApplied() else clearDecision()
+        if (applied) finishApplied() else if (!picker.waitingForChoice) clearDecision()
         return applied
     }
 

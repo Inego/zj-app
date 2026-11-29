@@ -18,6 +18,7 @@ import inego.zungjunggame.platform.DesktopPresenceScheduler
 import inego.zungjunggame.platform.GoogleAuthProvider
 import inego.zungjunggame.platform.JvmWebSocketClient
 import inego.zungjunggame.platform.McHints
+import inego.zungjunggame.platform.OrtCpuInference
 import inego.zungjunggame.platform.WebSocketClient
 import java.time.Instant
 import java.time.ZoneId
@@ -82,6 +83,7 @@ fun main(args: Array<String>) {
     }
     // HINT gets UCB MC playouts on desktop only: they need a preemptive worker
     // thread, and a playout is fast enough here to be worth showing ([McHints]).
+    OrtCpuInference.install(logDecisionTime = java.lang.Boolean.getBoolean("zj.nnTiming"))
     McHints.enabled = true
 
     // Restore last window size / maximize / fullscreen before the window opens.

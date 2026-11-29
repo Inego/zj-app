@@ -153,12 +153,14 @@ if (JavaVersion.current().isJava9Compatible()) {
   compileJava.options.release.set(21)
 }
 kotlin.compilerOptions.jvmTarget.set(JvmTarget.JVM_21)
+kotlin.sourceSets.main.kotlin.srcDir(rootProject.file('onnx-jvm/src/main/kotlin'))
 
 dependencies {
   implementation "com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion"
   implementation "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
   implementation "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-desktop"
   implementation project(':core')
+  implementation "com.microsoft.onnxruntime:onnxruntime:$onnxRuntimeVersion"
   // Windows Credential Manager / macOS Keychain. Linux uses secret-tool.
   implementation "net.java.dev.jna:jna:$jnaVersion"
 
@@ -270,6 +272,7 @@ run {
 // You can uncomment the next line if your IDE claims a build failure even when the app closed properly.
   //setIgnoreExitValue(true)
   jvmArgs += desktopCrashJvmArgs
+  systemProperty 'zj.nnTiming', providers.gradleProperty('nnTiming').getOrElse('false')
   if (desktopDataDir) args("--data-dir=${desktopDataDir}".toString())
   if (os.contains('mac')) jvmArgs += "-XstartOnFirstThread"
 }

@@ -11,13 +11,16 @@ import inego.zungjunggame.engine.BotLevel
 import inego.zungjunggame.engine.GameConfig
 import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
+import inego.zungjunggame.engine.LocalModelId
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.ui.InfoButton
+import inego.zungjunggame.render.ui.ModelDropdown
 import inego.zungjunggame.render.ui.OverlayChrome
 import inego.zungjunggame.render.ui.OverlayForm
+import inego.zungjunggame.render.ui.UiIcons
 import inego.zungjunggame.render.ui.UiPlate
 import inego.zungjunggame.ui.GestureSurface
 import inego.zungjunggame.ui.Rect
@@ -69,8 +72,7 @@ data class NewGameSetupVerdict(
 
 /**
  * Modal New Game setup: rounds as a **vertical radio list**
- * (1 / 2 / 4 / Unlimited), the bot level as a second vertical radio list
- * (Novice / Beginner / Standard), then a separate checkbox for chicken hands
+ * (1 / 2 / 4 / Unlimited), separate scrollable bot and hint pickers, and a checkbox for chicken hands
  * with a rimless [InfoButton] deep-link to Reference.
  *
  * Desktop also accepts Enter to Start and Esc to Cancel (handled in
@@ -93,13 +95,26 @@ class NewGameSetupOverlay(
      * exactly the two ranked axes, 1 and 2.
      */
     private val roundOptions: List<Int?> = DEFAULT_ROUND_OPTIONS,
-    /** The bot levels the radio offers, top to bottom (Novice, Beginner, Standard). */
-    private val botOptions: List<BotLevel> = DEFAULT_BOT_OPTIONS,
-    /** The hint modes the radio offers, top to bottom (None, Standard bot, Omniscient). */
-    private val hintOptions: List<HintMode> = DEFAULT_HINT_OPTIONS,
+    /** The built-in bot options in display order. */
+    botOptions: List<BotLevel> = DEFAULT_BOT_OPTIONS,
+    /** The built-in hint options in display order. */
+    hintOptions: List<HintMode> = DEFAULT_HINT_OPTIONS,
     /** The card title's bundle key; the local and duplicate setups differ. */
     private val titleKey: String = "setup.title",
+    private val modelLabels: Map<LocalModelId, String> = emptyMap(),
 ) : Disposable, GestureSurface<NewGameSetupVerdict> {
+    private val botOptions = botOptions + modelLabels.keys.map { BotLevel.Neural(it) }
+    private val hintOptions = hintOptions + modelLabels.keys.map { HintMode.Neural(it) }
+    private val dropdown = ModelDropdown()
+    private var openPicker: Picker? = null
+    private var pickerAnchor: Rect? = null
+
+    private enum class Picker { Bots, Hints }
+
+    fun closeModelPicker() {
+        openPicker = null
+        dropdown.reset()
+    }
     private val glyphLayout = GlyphLayout()
     private val chickenInfo = InfoButton()
     private val form = OverlayForm()
@@ -119,11 +134,13 @@ class NewGameSetupOverlay(
     private var chickenInfoRect: Rect? = null
     private var pressTarget: PressTarget = PressTarget.None
 
-    private enum class PressTarget { None, Body, Control, Chrome }
+    private enum class PressTarget { None, Body, Control, Chrome, Dropdown }
 
     private enum class HitKind {
         /** Finite round count stored in [Hit.roundsValue], or unlimited when null. */
         RoundsChoice,
+        BotPicker,
+        HintPicker,
         /** Bot level stored in [Hit.botLevel]. */
         BotChoice,
         /** Hint mode stored in [Hit.hintMode]. */
@@ -178,10 +195,13 @@ class NewGameSetupOverlay(
      */
     override fun scrollOffset(): Float = body.scrollY
 
-    override fun scrollCoasting(): Boolean = body.isCoasting
+    override fun scrollCoasting(): Boolean = body.isCoasting || dropdown.isCoasting()
 
     /** Advance the body's fling inertia; [deltaSec] comes from the host's frame. */
-    fun advance(deltaSec: Float): Float = body.advance(deltaSec)
+    fun advance(deltaSec: Float): Float {
+        dropdown.advance(deltaSec)
+        return body.advance(deltaSec)
+    }
 
     /**
      * Pure snapshot of the controls the last [render] laid out: card, rounds
@@ -306,13 +326,22 @@ class NewGameSetupOverlay(
     }
 
     override fun onScroll(amountY: Float, x: Float, y: Float): Boolean {
-        body.wheel(amountY)
+        if (openPicker != null) dropdown.wheel(amountY) else body.wheel(amountY)
         return true
     }
 
     override fun onPointerDown(x: Float, y: Float): Boolean {
         body.cancel()
         pressTarget = PressTarget.None
+        if (openPicker != null) {
+            if (!containsPanel(x, y)) {
+                closeModelPicker()
+                return false
+            }
+            pressTarget = PressTarget.Dropdown
+            dropdown.press(x, y)
+            return true
+        }
         if (!containsPanel(x, y)) return false
         val sticky = stickyControlAt(x, y)
         if (sticky != null) {
@@ -328,6 +357,7 @@ class NewGameSetupOverlay(
     }
 
     override fun onPointerDrag(x: Float, y: Float): NewGameSetupVerdict? {
+        if (pressTarget == PressTarget.Dropdown) dropdown.drag(y)
         if (pressTarget != PressTarget.Body) return null
         return NewGameSetupVerdict(dragScrollOffset = body.dragTo(y))
     }
@@ -337,9 +367,26 @@ class NewGameSetupOverlay(
         pressTarget = PressTarget.None
         if (x.isNaN() || y.isNaN()) {
             body.cancel()
+            closeModelPicker()
             return NewGameSetupVerdict()
         }
         return when (target) {
+            PressTarget.Dropdown -> when (val result = dropdown.release(x, y)) {
+                ModelDropdown.Release.KeepOpen -> NewGameSetupVerdict()
+                ModelDropdown.Release.Dismiss -> {
+                    closeModelPicker()
+                    NewGameSetupVerdict()
+                }
+                is ModelDropdown.Release.Select -> {
+                    val selected = when (openPicker) {
+                        Picker.Bots -> draft.copy(botLevel = botOptions[result.index])
+                        Picker.Hints -> draft.copy(hintMode = hintOptions[result.index])
+                        null -> null
+                    }
+                    closeModelPicker()
+                    NewGameSetupVerdict(draft = selected)
+                }
+            }
             PressTarget.Body -> {
                 val wasDrag = body.endPointer()
                 if (wasDrag) return NewGameSetupVerdict(settledScrollOffset = body.scrollY)
@@ -367,6 +414,7 @@ class NewGameSetupOverlay(
 
     /** Abort an in-flight body drag when the gesture is cancelled (OS cancel). */
     override fun cancelGesture() {
+        closeModelPicker()
         body.cancel()
         pressTarget = PressTarget.None
     }
@@ -407,6 +455,12 @@ class NewGameSetupOverlay(
                 HitKind.FastBotsToggle ->
                     PointerResult.Draft(draft.copy(fastBots = !draft.fastBots))
 
+                HitKind.BotPicker, HitKind.HintPicker -> {
+                    dropdown.reset()
+                    openPicker = if (hit.kind == HitKind.BotPicker) Picker.Bots else Picker.Hints
+                    null
+                }
+
                 HitKind.BotChoice ->
                     hit.botLevel?.let { PointerResult.Draft(draft.copy(botLevel = it)) }
 
@@ -440,6 +494,7 @@ class NewGameSetupOverlay(
         this.draft = draft
         Fonts.ensureCreated()
         hits.clear()
+        pickerAnchor = null
 
         val px = whitePixel()
         val touch = InputProfile.detect() == InputProfile.Touch
@@ -499,7 +554,7 @@ class NewGameSetupOverlay(
                         OverlayForm.Section(
                             label = sectionBots,
                             contentWidth = botsW,
-                            rows = List(botOptions.size) { rhythm.rowH },
+                            rows = listOf(rhythm.rowH),
                             accessory = OverlayForm.SectionAccessory(
                                 width = fastBotsW,
                                 belowHeight = checkRowHeight(rhythm, rowWidth, labelFastBots, checkInset),
@@ -511,7 +566,7 @@ class NewGameSetupOverlay(
                             OverlayForm.Section(
                                 label = sectionHints,
                                 contentWidth = hintsW,
-                                rows = List(hintOptions.size) { rhythm.rowH },
+                                rows = listOf(rhythm.rowH),
                             ),
                         )
                     }
@@ -560,33 +615,11 @@ class NewGameSetupOverlay(
                 roundsValue = rounds,
             )
         }
-        val botRows = botOptions.map { level ->
-            RadioRow(
-                label = botOptionLabel(level),
-                selected = draft.botLevel == level,
-                kind = HitKind.BotChoice,
-                botLevel = level,
-            )
-        }
-        val hintRows = hintOptions.map { mode ->
-            RadioRow(
-                label = hintOptionLabel(mode),
-                selected = draft.hintMode == mode,
-                kind = HitKind.HintChoice,
-                hintMode = mode,
-            )
-        }
         val sectionLabels = buildList {
             add(sectionRounds)
             add(sectionBots)
             if (hintOptions.isNotEmpty()) add(sectionHints)
         }
-        val sectionRows = buildList {
-            add(roundRows)
-            add(botRows)
-            if (hintOptions.isNotEmpty()) add(hintRows)
-        }
-
         body.drawBody(batch, camera, px, pointerWorldX, pointerWorldY) {
             for ((index, placement) in geometry.sections.withIndex()) {
                 placement.label?.let { label ->
@@ -599,15 +632,15 @@ class NewGameSetupOverlay(
                     )
                     sectionFont.color = Color.WHITE
                 }
-                drawRadioGroup(
-                    rows = sectionRows[index],
-                    group = placement.group,
-                    rowRects = placement.rows,
-                    batch = batch,
-                    px = px,
-                    pointerWorldX = hoverX,
-                    pointerWorldY = hoverY,
-                )
+                when (index) {
+                    0 -> drawRadioGroup(roundRows, placement.group, placement.rows, batch, px, hoverX, hoverY)
+                    1 -> drawModelPicker(
+                        batch, px, placement.group, Picker.Bots, botOptionLabel(draft.botLevel), hoverX, hoverY,
+                    )
+                    2 -> drawModelPicker(
+                        batch, px, placement.group, Picker.Hints, hintOptionLabel(draft.hintMode), hoverX, hoverY,
+                    )
+                }
                 placement.accessory?.let { acc ->
                     drawCheckRow(
                         batch = batch,
@@ -668,6 +701,47 @@ class NewGameSetupOverlay(
                 pointerWorldX, pointerWorldY, primary = false, HitKind.Cancel,
             )
         }
+        pickerAnchor?.let { anchor ->
+            when (openPicker) {
+                Picker.Bots -> dropdown.draw(
+                    batch, camera, px, anchor, panel, botOptions.map(::botOptionLabel),
+                    botOptions.indexOf(draft.botLevel), pointerWorldX, pointerWorldY,
+                )
+                Picker.Hints -> dropdown.draw(
+                    batch, camera, px, anchor, panel, hintOptions.map(::hintOptionLabel),
+                    hintOptions.indexOf(draft.hintMode), pointerWorldX, pointerWorldY,
+                )
+                null -> Unit
+            }
+        }
+    }
+
+    private fun drawModelPicker(
+        batch: SpriteBatch,
+        px: Texture,
+        rect: Rect,
+        picker: Picker,
+        label: String,
+        pointerX: Float,
+        pointerY: Float,
+    ) {
+        val expanded = openPicker == picker
+        val kind = if (picker == Picker.Bots) HitKind.BotPicker else HitKind.HintPicker
+        hits += Hit(kind, rect.left, rect.bottom, rect.width, rect.height)
+        if (expanded) pickerAnchor = rect
+        val hovered = body.hitsContent(pointerX, pointerY) && rect.contains(pointerX, pointerY)
+        val fill = if (hovered) OverlayChrome.rowFill(hovered = true) else AppPalette.panelDeep
+        OverlayChrome.drawPanel(batch, px, rect.left, rect.bottom, rect.width, rect.height, fill)
+        val pad = Fonts.px(10f)
+        FittedLabel.draw(
+            batch, Fonts.button, label, rect.left + pad, rect.centerY,
+            (rect.width - 4 * pad).coerceAtLeast(1f), AppPalette.ink,
+        )
+        val icon = if (expanded) UiIcons.chevronUp else UiIcons.chevronDown
+        val iconSize = 2 * pad
+        batch.setColor(AppPalette.ink)
+        batch.draw(icon, rect.right - pad - iconSize, rect.centerY - iconSize * 0.5f, iconSize, iconSize)
+        batch.setColor(Color.WHITE)
     }
 
     /**
@@ -925,14 +999,18 @@ class NewGameSetupOverlay(
         BotLevel.BEGINNER -> L10n.get("setup.bots.beginner")
         BotLevel.STANDARD -> L10n.get("setup.bots.standard")
         BotLevel.STRONG -> L10n.format("setup.strong", BotLevel.STRONG_RATING.toString())
+        is BotLevel.Neural -> modelLabels[level.model] ?: level.model.value
     }
 
     /** The label for one hint-mode row. */
     private fun hintOptionLabel(mode: HintMode): String = when (mode) {
         HintMode.NONE -> L10n.get("setup.hints.none")
+        HintMode.NOVICE -> botOptionLabel(BotLevel.NOVICE)
+        HintMode.BEGINNER -> botOptionLabel(BotLevel.BEGINNER)
         HintMode.STANDARD_BOT -> L10n.get("setup.hints.standard")
         HintMode.STRONG -> L10n.format("setup.strong", BotLevel.STRONG_RATING.toString())
         HintMode.OMNISCIENT -> L10n.get("setup.hints.omniscient")
+        is HintMode.Neural -> modelLabels[mode.model] ?: mode.model.value
     }
 
     companion object {
@@ -951,9 +1029,11 @@ class NewGameSetupOverlay(
             BotLevel.STRONG,
         )
 
-        /** None, Standard bot, Strong, Omniscient; the draft's default is Standard bot. */
+        /** Built-in hint choices. The draft defaults to Standard bot advice. */
         val DEFAULT_HINT_OPTIONS: List<HintMode> = listOf(
             HintMode.NONE,
+            HintMode.NOVICE,
+            HintMode.BEGINNER,
             HintMode.STANDARD_BOT,
             HintMode.STRONG,
             HintMode.OMNISCIENT,

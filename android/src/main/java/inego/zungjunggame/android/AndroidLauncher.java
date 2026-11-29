@@ -23,6 +23,7 @@ import com.badlogic.gdx.backends.android.surfaceview.ResolutionStrategy;
 
 import inego.zungjunggame.BuildConfig;
 import inego.zungjunggame.Main;
+import inego.zungjunggame.platform.OrtCpuInference;
 import inego.zungjunggame.net.ApiConfig;
 import inego.zungjunggame.platform.AndroidGpuContexts;
 import inego.zungjunggame.platform.GoogleAuthProvider;
@@ -203,6 +204,7 @@ public class AndroidLauncher extends AndroidApplication {
         // on this backend, so there is no second cap to fight that clock.
         // Main turns continuous rendering off; a still picture is not redrawn.
         bootLog("onCreate:initialize(Main) begin");
+        OrtCpuInference.install();
         initialize(new Main(), configuration);
         bootLog("onCreate:initialize(Main) returned (GL create/render may still be pending)");
         installWindowChrome();

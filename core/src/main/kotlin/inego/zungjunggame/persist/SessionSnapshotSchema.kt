@@ -14,6 +14,7 @@ import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.PlayerLayout
 import inego.zungjunggame.engine.PlayerState
+import inego.zungjunggame.engine.PublicHandHistory
 import inego.zungjunggame.engine.WALL_SIZE
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -35,8 +36,7 @@ import inego.zungjunggame.state.StateKey
  * format for tutorial scenarios.
  *
  * A payload written by a version with no migration falls back to the key's
- * default. The one migration is v7→v8, which appends the bot level; it is
- * possible because that field is the payload's tail.
+ * default. Tail fields allow older payloads to be migrated without rewriting the hand.
  *
  * Pure JVM (no libGDX) so unit tests can round-trip without a backend.
  */
@@ -52,8 +52,9 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
      * v8: bot level, the payload's tail field (v7 migrates as Standard).
      * v9: hint mode, the payload's tail field (v8 migrates as Standard bot).
      * v10: fastBots flag, the payload's tail field (v9 migrates as false).
+     * v11: public hand history (v10 migrates with incomplete history).
      */
-    override val version: Int = 10
+    override val version: Int = 11
 
     private const val MAGIC: Int = 0x5A4A5331 // "ZJS1"
 
@@ -72,8 +73,8 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
             writeGameState(d, value.game)
             d.writeUTF(value.botLevel.id)
             d.writeUTF(value.hintMode.id)
-            // Tail field: this is what lets the v9→v10 migration be an append.
             d.writeBoolean(value.fastBots)
+            writePublicHistory(d, value.game.publicHistory)
         }
         return out.toByteArray()
     }
@@ -83,6 +84,7 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
      * - v7→v8 appends [BotLevel.DEFAULT] and updates the embedded version int to 8.
      * - v8→v9 appends [HintMode.DEFAULT] and updates the embedded version int to 9.
      * - v9→v10 appends `fastBots = false` and updates the embedded version int to 10.
+     * - v10→v11 appends incomplete, empty public history.
      */
     override val migrations: List<Migration> = listOf(
         Migration { fromVersion, bytes ->
@@ -104,6 +106,15 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
                 MigrationResult.Drop
             } else {
                 appendTailBoolean(bytes, value = false, targetVersion = 10)
+            }
+        },
+        Migration { fromVersion, bytes ->
+            if (fromVersion != 10 || bytes.size < 8) {
+                MigrationResult.Drop
+            } else {
+                val migrated = bytes + byteArrayOf(0, 0) // incomplete, zero events
+                ByteBuffer.wrap(migrated).putInt(4, 11)
+                MigrationResult.Migrated(migrated)
             }
         },
     )
@@ -149,6 +160,7 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
                 val botLevel = BotLevel.fromId(d.readUTF())
                 val hintMode = HintMode.fromId(d.readUTF())
                 val fastBots = d.readBoolean()
+                readPublicHistory(d, game.publicHistory)
                 SessionSnapshot(
                     scoreRows = scoreRows,
                     game = game,
@@ -170,6 +182,40 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
         } catch (_: IllegalStateException) {
             null
         }
+    }
+
+    private fun writePublicHistory(d: DataOutputStream, history: PublicHandHistory) {
+        d.writeBoolean(history.complete)
+        check(history.events.size <= 255)
+        d.writeByte(history.events.size)
+        for (event in history.events) {
+            d.writeByte(event.seat)
+            when (event) {
+                is PublicHandHistory.Event.Discard -> {
+                    d.writeByte(event.tile)
+                    d.writeByte(event.origin.ordinal)
+                }
+                is PublicHandHistory.Event.Meld -> d.writeByte(if (event.concealed) 35 else 34)
+            }
+        }
+    }
+
+    private fun readPublicHistory(d: DataInputStream, history: PublicHandHistory) {
+        val complete = d.readBoolean()
+        val events = List(d.readUnsignedByte()) {
+            val seat = d.readUnsignedByte()
+            require(seat in 0 until NUM_PLAYERS)
+            when (val code = d.readUnsignedByte()) {
+                in 0 until NUM_TILE_TYPES -> {
+                    val origin = d.readUnsignedByte()
+                    require(origin in PublicHandHistory.DiscardOrigin.entries.indices)
+                    PublicHandHistory.Event.Discard(seat, code, PublicHandHistory.DiscardOrigin.entries[origin])
+                }
+                34, 35 -> PublicHandHistory.Event.Meld(seat, concealed = code == 35)
+                else -> throw IllegalArgumentException("Invalid public event code $code")
+            }
+        }
+        history.restore(complete, events)
     }
 
     private fun writeScoreRows(d: DataOutputStream, rows: List<HandScoreRow>) {

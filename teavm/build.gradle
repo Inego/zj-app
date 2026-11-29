@@ -174,10 +174,50 @@ def injectTeavmHostedCredit = { String text ->
   return text
 }
 
+configurations {
+  onnxRuntimeWeb {
+    canBeConsumed = false
+    canBeResolved = true
+    transitive = false
+  }
+}
+repositories {
+  exclusiveContent {
+    forRepository {
+      ivy {
+        url = 'https://registry.npmjs.org'
+        patternLayout { artifact '[artifact]/-/[artifact]-[revision].[ext]' }
+        metadataSources { artifact() }
+      }
+    }
+    filter { includeModule('npm', 'onnxruntime-web') }
+  }
+}
+dependencies {
+  onnxRuntimeWeb "npm:onnxruntime-web:$onnxRuntimeVersion@tgz"
+}
+
+def stagedOnnxModels = project(':core').fileTree(project(':core').layout.buildDirectory.dir('onnx-policy')) {
+  include '*.onnx'
+}
+def onnxWeb = tasks.register('stageOnnxWeb', Sync) {
+  dependsOn ':core:stageOnnxPolicy'
+  into layout.buildDirectory.dir('onnx-web')
+  from(stagedOnnxModels)
+  from({ stagedOnnxModels.isEmpty() ? [] : file('onnx') })
+  from({ stagedOnnxModels.isEmpty() ? [] : tarTree(resources.gzip(configurations.onnxRuntimeWeb.singleFile)) }) {
+    include 'package/dist/ort.wasm.min.mjs'
+    include 'package/dist/ort-wasm-simd-threaded.mjs'
+    include 'package/dist/ort-wasm-simd-threaded.wasm'
+    eachFile { path = name }
+    includeEmptyDirs = false
+  }
+}
+
 tasks.register('copyTeavmWebExtras') {
   group = 'application'
   description = 'Copy web config and language-pack zips into the TeaVM webapp'
-  dependsOn ':core:packLanguagePacks'
+  dependsOn ':core:packLanguagePacks', onnxWeb
   doLast {
     def extras = file('webapp')
     def clientId = (findProperty('googleWebClientId') ?: '').toString()
@@ -202,12 +242,19 @@ tasks.register('copyTeavmWebExtras') {
       // file left in dest by an older build, so drop it explicitly.
       def staleLicense = new File(dest, 'license.html')
       if (staleLicense.exists()) staleLicense.delete()
+      project.sync { spec ->
+        spec.from(onnxWeb)
+        spec.into(new File(dest, 'nn'))
+      }
       def html = new File(dest, 'index.html')
       if (html.exists()) {
         def text = html.getText('UTF-8')
         if (!text.contains('zj-config.js')) {
           text = text.replaceFirst(/(?m)^(\s*)<\/head>/, '        <script src="zj-config.js"></script>\n$1</head>')
         }
+        def policyScript = '        <script src="nn/policy-transport.js"></script>\n'
+        text = text.replace(policyScript, '')
+        if (includesOnnxPolicy) text = text.replace('</head>', policyScript + '</head>')
         text = injectTeavmHostedCredit(text)
         // Mobile browsers otherwise lay the page out at ~980 CSS px and shrink
         // the canvas to fit. Desktop windows are already device-width, so this

@@ -13,6 +13,10 @@ import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engines.DefaultEngine
 import inego.zungjunggame.engines.EvEngine
 import inego.zungjunggame.engines.EvEngineConfig
+import inego.zungjunggame.engine.LocalModelId
+import inego.zungjunggame.engines.nn.LocalModelCatalog
+import inego.zungjunggame.engines.nn.NnInference
+import inego.zungjunggame.engines.nn.NnPlayingEngine
 import inego.zungjunggame.engines.GreedyMeldEngine
 import inego.zungjunggame.engines.PairHunterEngine
 import inego.zungjunggame.engines.PlayingEngine
@@ -339,22 +343,36 @@ class AppGraph(
         // Strong bot's engine.
         val noviceEngine = PairHunterEngine()
         val beginnerEngine = GreedyMeldEngine()
-        // The strongest level is the Ev policy in its linear, match-unaware form:
-        // the rated ~1300 variant, not the finite-match-aware one.
         val strongEngine = EvEngine(EvEngineConfig(matchAware = false))
+        val bundledModels = LocalModelCatalog.read().associateBy { it.id }
+        val neuralEngines = mutableMapOf<LocalModelId, PlayingEngine>()
+        val neuralEngine: (LocalModelId) -> PlayingEngine = { id ->
+            neuralEngines.getOrPut(id) {
+                val runtime = bundledModels[id]?.let { NnInference.open(it.asset) }
+                if (runtime == null) {
+                    strongEngine
+                } else {
+                    scope.own(id.selectionId) { runtime }
+                    NnPlayingEngine(runtime, strongEngine)
+                }
+            }
+        }
         val engineForLevel: (BotLevel) -> PlayingEngine = { level ->
             when (level) {
                 BotLevel.STANDARD -> engine
                 BotLevel.STRONG -> strongEngine
                 BotLevel.BEGINNER -> beginnerEngine
                 BotLevel.NOVICE -> noviceEngine
+                is BotLevel.Neural -> neuralEngine(level.model)
             }
         }
         // Render overlay ownership now lives here (composition root) rather than
         // inside FreePlayHost; the host drives them through session ports.
         val scoreOverlay = scope.own("scoreTable") { ScoreTableOverlay() }
         val scoreBreakdownOverlay = scope.own("scoreBreakdown") { ScoreBreakdownOverlay() }
-        val newGameSetup = scope.own("newGameSetup") { NewGameSetupOverlay() }
+        val newGameSetup = scope.own("newGameSetup") {
+            NewGameSetupOverlay(modelLabels = bundledModels.mapValues { it.value.label })
+        }
 
         // The router is built near the end (the feature registry comes first), so
         // the screen authority is late-bound like the effects below it.
@@ -572,6 +590,9 @@ class AppGraph(
             board = board,
             engine = engine,
             strongEngine = strongEngine,
+            neuralEngine = neuralEngine,
+            noviceHintEngine = noviceEngine,
+            beginnerHintEngine = beginnerEngine,
             opponentEngine = { freePlayHost.botEngine() },
             sessionKind = { sessionRegistry.kind },
             playHintChoice = { choice -> sessionEffects.commitChoice(choice) },

@@ -52,6 +52,10 @@ class NewGameSetupComponent(
     Component {
     override val id: ComponentId = ComponentId(route.key.value)
 
+    init {
+        overlay.closeModelPicker()
+    }
+
     override fun motion(frame: Frame) {
         val before = overlay.scrollOffset()
         val after = overlay.advance(frame.constraints.deltaSec)

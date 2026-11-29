@@ -1,0 +1,82 @@
+// Apply in :core. Export only when requested so ordinary builds need no Python.
+def checkpoint = providers.gradleProperty('nnCheckpoint')
+def prebuilt = providers.gradleProperty('nnModel')
+if (checkpoint.present && prebuilt.present) {
+  throw new GradleException('Specify only one of -PnnCheckpoint and -PnnModel.')
+}
+def trainingDir = rootProject.file(providers.gradleProperty('nnTrainingDir').getOrElse('../zj-server/training'))
+def exporter = rootProject.file('tools/export_onnx_policy.py')
+def exported = layout.buildDirectory.file('onnx/strong.onnx')
+def staged = layout.buildDirectory.dir('onnx-policy')
+def exportPython = providers.gradleProperty('nnPython').orElse('python')
+
+def exportOnnx = tasks.register('buildOnnxModel', Exec) {
+  group = 'build'
+  description = 'Export and check an ONNX policy from -PnnCheckpoint=<PyTorch checkpoint>.'
+  if (checkpoint.present) {
+    inputs.file(rootProject.file(checkpoint.get()))
+    inputs.files(exporter, new File(trainingDir, 'model_v2.py'), new File(trainingDir, 'dataset_v2.py'))
+    inputs.property('python', exportPython)
+    outputs.file(exported)
+    workingDir rootProject.projectDir
+    commandLine exportPython.get(), exporter, '--training-dir', trainingDir,
+        '--checkpoint', rootProject.file(checkpoint.get()), '--output', exported.get().asFile
+  } else {
+    doFirst {
+      throw new GradleException('Pass -PnnCheckpoint=<rl.pt>. Set -PnnPython to the Python with torch, onnx and onnxruntime.')
+    }
+  }
+}
+
+def modelDirectory = rootProject.file(providers.gradleProperty('nnModelsDir').getOrElse('onnx-models'))
+def selectedModel = checkpoint.present ? rootProject.file(checkpoint.get()) :
+    (prebuilt.present ? rootProject.file(prebuilt.get()) : null)
+def defaultId = checkpoint.present ? selectedModel.parentFile.name : selectedModel?.name?.replaceFirst(/\.onnx$/, '')
+if (defaultId == 'gen-52') defaultId = 'v2-pro-gen52'
+def selectedId = providers.gradleProperty('nnModelId').getOrElse(defaultId ?: '')
+def label = providers.gradleProperty('nnModelLabel').getOrElse(
+    selectedId == 'v2-pro-gen52' ? 'V2-Pro Gen 52' : selectedId)
+def directoryModels = rootProject.fileTree(modelDirectory) {
+  include '*.onnx'
+  if (selectedModel != null) exclude "${selectedId}.onnx".toString()
+}
+def catalogFile = layout.buildDirectory.file('onnx-catalog/index.txt')
+
+def generateCatalog = tasks.register('generateOnnxCatalog') {
+  inputs.files(directoryModels).withPathSensitivity(PathSensitivity.NAME_ONLY)
+  if (selectedModel != null) inputs.file(selectedModel)
+  inputs.property('modelId', selectedId)
+  inputs.property('modelLabel', label)
+  outputs.file(catalogFile)
+  doLast {
+    def models = new TreeMap<String, String>()
+    directoryModels.files.each { model ->
+      def id = model.name.replaceFirst(/\.onnx$/, '')
+      models[id] = id == 'v2-pro-gen52' ? 'V2-Pro Gen 52' : id
+    }
+    if (selectedModel != null) {
+      models[selectedId] = label
+    }
+    models.each { id, title ->
+      if (!(id ==~ /[a-z0-9][a-z0-9_-]{0,63}/) || title.isBlank() || title.find(/[\r\n\t]/)) {
+        throw new GradleException("Invalid ONNX catalog entry: $id")
+      }
+    }
+    def output = catalogFile.get().asFile
+    output.parentFile.mkdirs()
+    output.setText(models.collect { id, title -> "$id\t$title\n" }.join(), 'UTF-8')
+  }
+}
+
+tasks.register('stageOnnxPolicy', Sync) {
+  into staged
+  from(generateCatalog)
+  from(directoryModels)
+  if (checkpoint.present) {
+    dependsOn exportOnnx
+    from(exported) { rename { "${selectedId}.onnx" } }
+  }
+  if (prebuilt.present) {
+    from(selectedModel) { rename { "${selectedId}.onnx" } }
+  }
+}

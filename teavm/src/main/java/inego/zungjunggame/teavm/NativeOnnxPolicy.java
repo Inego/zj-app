@@ -1,0 +1,36 @@
+package inego.zungjunggame.teavm;
+
+import org.teavm.jso.JSBody;
+import org.teavm.jso.JSFunctor;
+import org.teavm.jso.JSObject;
+
+/** Browser Worker transport for both TeaVM backends. */
+final class NativeOnnxPolicy {
+    @JSFunctor
+    interface Complete extends JSObject {
+        void complete(JSObject logits);
+    }
+
+    @JSBody(params = "path", script = "return window.zjOnnxPolicy ? window.zjOnnxPolicy.open(path) : null;")
+    static native JSObject open(String path);
+
+    @JSBody(params = "size", script = "return new Float32Array(size);")
+    static native JSObject floats(int size);
+
+    @JSBody(params = {"array", "index", "value"}, script = "array[index] = value;")
+    static native void set(JSObject array, int index, float value);
+
+    @JSBody(params = {"array", "index"}, script = "return array[index];")
+    static native float get(JSObject array, int index);
+
+    @JSBody(params = "array", script = "return array.length;")
+    static native int length(JSObject array);
+
+    @JSBody(params = {"transport", "features", "callback"}, script = "transport.request(features, callback);")
+    static native void request(JSObject transport, JSObject features, Complete callback);
+
+    @JSBody(params = "transport", script = "transport.close();")
+    static native void close(JSObject transport);
+
+    private NativeOnnxPolicy() {}
+}

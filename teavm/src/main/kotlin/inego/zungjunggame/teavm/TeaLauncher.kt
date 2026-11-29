@@ -15,6 +15,7 @@ import inego.zungjunggame.persist.AuthPersistedSessionKey
 import inego.zungjunggame.platform.PlatformTimeZone
 import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.net.ApiConfig
+import inego.zungjunggame.engines.nn.NnInference
 import inego.zungjunggame.platform.GoogleAuthProvider
 import inego.zungjunggame.platform.OverlayClipboard
 import inego.zungjunggame.platform.SessionCoordination
@@ -34,6 +35,7 @@ class TeaLauncher {
 
         @JvmStatic
         fun main(args: Array<String>) {
+            NnInference.open = WebOrtInference.Companion::open
             ApiConfig.baseUrl = NativeApiConfig.resolveApiBase(ApiConfig.DEFAULT_BASE_URL)
             // Sampled once, before Main reads InputProfile. A finger gets the
             // touch profile (tile magnifier, empty-felt menu). A mouse stays desktop.

@@ -138,6 +138,47 @@ After a restored or started game, setup starts from that game’s rules. Edits y
 
 **Session restore (desktop and Android):** leaving mid-game saves scores and the current hand; the next launch resumes that board. A mid-lesson tutorial is saved separately and is restored when you open Tutorial again, even after a free-play game. Desktop stores the files under `~/.zj-app/` (Windows: `%USERPROFILE%\.zj-app\`).
 
+### Neural bots and hints
+
+Standard Gradle builds include ONNX models found in the local `onnx-models/`
+folder at the project root. Each lowercase filename stem is a stable selection
+ID. With `onnx-models/v2-pro-gen52.onnx` in place, launch Desktop as usual and
+pick **V2-Pro Gen 52** in **Play against bots → New game**, under **Bot level**,
+**Hints**, or both. **Strong** is the rated EV engine. **Omniscient** is
+available in the hints list.
+
+To recreate the local Gen 52 export from its checkpoint, run this from `zj-app`
+in PowerShell with `torch`, `onnx`, and `onnxruntime` installed in the Python
+environment:
+
+```powershell
+.\gradlew.bat :core:buildOnnxModel '-PnnCheckpoint=../nn-v2/2026-11-29/overnight-20261128/gen-52/rl.pt' '-PnnPython=../.venv-nn/Scripts/python.exe'
+New-Item -ItemType Directory -Force onnx-models | Out-Null
+Copy-Item core/build/onnx/strong.onnx onnx-models/v2-pro-gen52.onnx
+```
+
+Pass `-PnnModelsDir=<directory>` to use a different model folder. You can also
+supply a single model with `-PnnModel` or `-PnnCheckpoint` and label that entry
+with `-PnnModelId` and `-PnnModelLabel`. That explicit entry takes precedence
+if its ID already exists in the folder. Use a new ID for each distinct model.
+The same options work with
+`:android:assembleDebug`, `:teavm:buildWeb`, and `:teavm:buildWasm`.
+The browser package hosts its own ONNX Runtime WASM files and runs inference in
+a worker.
+
+To measure neural decision latency on Desktop, add `-PnnTiming=true` to your
+usual `:lwjgl3:run` arguments. Play with a neural bot or request neural hints,
+then search `~/.zj-app/zj-desktop.log` for `policy_us=`. Each sample measures
+feature encoding, ONNX inference, and ranking the legal choices in microseconds.
+Model loading, gameplay delays, and forced moves do not contribute samples.
+
+Future V2 checkpoints registered in the training model definition can use the
+same Gradle task. Models need the V2.1 play-policy contract
+(`features` float32 `[1, 96, 34]` to `policy_logits` float32 `[1, 76]`).
+Changes to the observation or action schema also require a matching app encoder
+or move mapping. Pass `-PnnTrainingDir=<path>` if the training sources are
+elsewhere.
+
 **Alternate data folder (desktop only):** `--data-dir <path>` (or `--data-dir=<path>`) redirects the whole `~/.zj-app/` folder — preferences, session save, window state, logs and crash dumps — to `<path>`. Use it to run several clients with independent sign-ins. From Gradle, pass it as `-PdataDir=<path>` (forwarded to the app's `--data-dir` and to the native crash flags), e.g. `./gradlew.bat :lwjgl3:run -PapiBaseUrl=https://play.zungjung.org -PdataDir=C:\tmp\userA`. The equivalent `-Dzj.dataDir=<path>` system property also works and is inherited by the crash-JVM relaunch.
 
 **Window restore (desktop only):** the last window size, position, maximized state, and fullscreen mode are saved on close (and pause) and reapplied on the next launch (`~/.zj-app/window.properties`).

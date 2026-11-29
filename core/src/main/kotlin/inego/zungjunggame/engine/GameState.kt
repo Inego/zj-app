@@ -12,6 +12,7 @@ class GameState {
     // --- wall ----------------------------------------------------------
     val wall = IntArray(WALL_SIZE)
     var liveWallSize: Int = 0
+    val publicHistory = PublicHandHistory()
 
     // --- per-player ----------------------------------------------------
     val players = Array(NUM_PLAYERS) { PlayerState() }
@@ -136,6 +137,7 @@ class GameState {
     fun copyFrom(source: GameState) {
         System.arraycopy(source.wall, 0, wall, 0, WALL_SIZE)
         liveWallSize = source.liveWallSize
+        publicHistory.restore(source.publicHistory.complete, source.publicHistory.events)
         for (p in 0 until NUM_PLAYERS) {
             players[p].copyFrom(source.players[p])
             System.arraycopy(
@@ -192,6 +194,7 @@ class GameState {
     fun hydrateFrom(layout: GameStateLayout) {
         System.arraycopy(layout.wall, 0, wall, 0, WALL_SIZE)
         liveWallSize = layout.liveWallSize
+        publicHistory.restore(complete = false)
         for (p in 0 until NUM_PLAYERS) {
             val pl = layout.players[p]
             val ps = players[p]
@@ -384,6 +387,7 @@ class GameState {
     fun applyChoiceWithUndo(choice: Choice): GameStateUndo {
         val undo = GameStateUndo()
         undo.liveWallSize = liveWallSize
+        undo.publicHistorySize = publicHistory.events.size
         undo.lastDiscarder = lastDiscarder
         undo.lastDiscarded = lastDiscarded
         undo.lastDrawnTile = lastDrawnTile
@@ -463,6 +467,7 @@ class GameState {
         }
 
         liveWallSize = undo.liveWallSize
+        publicHistory.truncate(undo.publicHistorySize)
         lastDiscarder = undo.lastDiscarder
         lastDiscarded = undo.lastDiscarded
         lastDrawnTile = undo.lastDrawnTile
@@ -812,6 +817,7 @@ class GameState {
                 onTileRevealedToAllPlayers(tile, 1, undo)
                 markPlayerHandChanged(currentPlayer)
 
+                publicHistory.discard(currentPlayer, tile, lastDrawnPlayer == currentPlayer && lastDrawnTile == tile)
                 lastDiscarded = tile
                 lastDiscarder = currentPlayer
                 // After discard the hand is fully re-sorted (no right-side drawn tile).
@@ -854,6 +860,7 @@ class GameState {
                 onTileRevealedToAllPlayers(tile, 4, undo)
                 markPlayerHandChanged(currentPlayer)
 
+                publicHistory.meld(currentPlayer, concealed = true)
                 // Fresh ActOnHand after supplement: re-offer any remaining fours.
                 clearDeclinedConcealedKongs()
                 drawWallTileToPlayer(currentPlayer, undo)
@@ -877,6 +884,7 @@ class GameState {
                 onTileRevealedToAllPlayers(tile, 1, undo)
                 markPlayerHandChanged(promoter)
 
+                publicHistory.meld(promoter)
                 lastDiscarded = tile
                 lastDiscarder = promoter
                 lastDrawnTile = -1
@@ -975,6 +983,7 @@ class GameState {
                     return
                 }
 
+                publicHistory.meld(bestPlayer)
                 if (bestChoice.kind == ChoiceKind.Pung) {
                     val tile = bestChoice.tile()
                     check(tile == lastDiscarded)
@@ -1445,6 +1454,7 @@ class GameState {
             for (p in gs.players) p.clear()
             for (p in 0 until NUM_PLAYERS) gs.discards[p].clear()
             gs.initializeUnknownTileCounts()
+            gs.publicHistory.restore(complete = true)
             gs.liveWallSize = LIVE_WALL_DRAWABLE_SIZE
 
             for (player in 0 until NUM_PLAYERS) {

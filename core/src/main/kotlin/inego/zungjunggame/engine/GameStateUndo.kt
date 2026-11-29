@@ -39,6 +39,7 @@ class HuScoreCacheEntry {
 
 /** Snapshot sufficient to reverse one [GameState.applyChoiceWithUndo]. */
 class GameStateUndo {
+    var publicHistorySize: Int = 0
     var liveWallSize: Int = 0
     var lastDiscarder: Int = -1
     var lastDiscarded: Int = -1
