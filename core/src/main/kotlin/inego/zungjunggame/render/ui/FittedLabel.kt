@@ -32,15 +32,74 @@ object FittedLabel {
     }
 
     /**
-     * Paints [text] on one line inside its slot.
+     * One label: its [name], plus an optional [suffix] painted in a second ink
+     * after the name. A suffix carries a value the name alone does not say — an
+     * engine's strength — and is fitted with the name as one line, so the two
+     * runs cannot drift or shrink separately.
+     */
+    data class Label(val name: String, val suffix: String? = null)
+
+    /** Natural width of [label] as [draw] paints it, at its natural scale. */
+    fun width(font: BitmapFont, label: Label): Float {
+        val tail = label.suffix
+        return Fonts.textWidth(font, label.name) +
+            if (tail.isNullOrEmpty()) 0f else Fonts.textWidth(font, tail)
+    }
+
+    /**
+     * Paints [label] on one line inside its slot.
      *
      * @param left the slot's left edge.
      * @param centerY the slot's vertical centre; the ink's line box is centred
      *   on it.
      * @param maxWidth the slot's width. The face shrinks so the ink fits it,
      *   down to the readable floor of [Fonts.fitScale].
-     * @param color the ink.
+     * @param color the name's ink.
+     * @param suffixColor the suffix's ink; [color] when the suffix is just more
+     *   of the name.
      * @param align where the ink sits in the slot.
+     */
+    fun draw(
+        batch: SpriteBatch,
+        font: BitmapFont,
+        label: Label,
+        left: Float,
+        centerY: Float,
+        maxWidth: Float,
+        color: Color,
+        suffixColor: Color = color,
+        align: Align = Align.Left,
+    ) {
+        if (label.name.isEmpty() && label.suffix.isNullOrEmpty()) return
+        val natural = width(font, label)
+        val scale = Fonts.fitScale(natural, maxWidth)
+        Fonts.withFaceScale(font, scale) {
+            // At the floor the run is left overflowing: [Fonts.fitScale] has
+            // already said it cannot fit at a readable size.
+            val inkW = if (scale == 1f) natural else width(font, label)
+            val inkH = maxOf(
+                Fonts.textHeight(font, label.name),
+                label.suffix?.let { Fonts.textHeight(font, it) } ?: 0f,
+            )
+            var x = when (align) {
+                Align.Left -> left
+                Align.Center -> left + (maxWidth - inkW) * 0.5f
+                Align.Right -> left + (maxWidth - inkW)
+            }
+            val baseline = centerY + inkH * 0.5f
+            if (label.name.isNotEmpty()) {
+                Fonts.drawText(batch, font, label.name, x, baseline, color)
+                x += Fonts.textWidth(font, label.name)
+            }
+            val suffix = label.suffix
+            if (!suffix.isNullOrEmpty()) {
+                Fonts.drawText(batch, font, suffix, x, baseline, suffixColor)
+            }
+        }
+    }
+
+    /**
+     * Paints [text] on one line inside its slot; see the [Label] overload.
      */
     fun draw(
         batch: SpriteBatch,
@@ -51,21 +110,5 @@ object FittedLabel {
         maxWidth: Float,
         color: Color,
         align: Align = Align.Left,
-    ) {
-        if (text.isEmpty()) return
-        val natural = Fonts.textWidth(font, text)
-        val scale = Fonts.fitScale(natural, maxWidth)
-        Fonts.withFaceScale(font, scale) {
-            // At the floor the run is left overflowing: [Fonts.fitScale] has
-            // already said it cannot fit at a readable size.
-            val inkW = if (scale == 1f) natural else Fonts.textWidth(font, text)
-            val inkH = Fonts.textHeight(font, text)
-            val x = when (align) {
-                Align.Left -> left
-                Align.Center -> left + (maxWidth - inkW) * 0.5f
-                Align.Right -> left + (maxWidth - inkW)
-            }
-            Fonts.drawText(batch, font, text, x, centerY + inkH * 0.5f, color)
-        }
-    }
+    ) = draw(batch, font, Label(text), left, centerY, maxWidth, color, color, align)
 }

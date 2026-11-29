@@ -254,7 +254,13 @@ tasks.register('copyTeavmWebExtras') {
         }
         def policyScript = '        <script src="nn/policy-transport.js"></script>\n'
         text = text.replace(policyScript, '')
-        if (includesOnnxPolicy) text = text.replace('</head>', policyScript + '</head>')
+        // The tag is loaded only when the model staging above actually shipped
+        // the transport. A dist without ONNX models must not request a 404, and
+        // the question is answered by the copy in hand, not by a build flag that
+        // could disagree with it.
+        if (new File(dest, 'nn/policy-transport.js').isFile()) {
+          text = text.replace('</head>', policyScript + '</head>')
+        }
         text = injectTeavmHostedCredit(text)
         // Mobile browsers otherwise lay the page out at ~980 CSS px and shrink
         // the canvas to fit. Desktop windows are already device-width, so this

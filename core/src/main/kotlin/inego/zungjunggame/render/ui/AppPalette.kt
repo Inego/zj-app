@@ -95,6 +95,11 @@ object AppPalette {
     val accentBright = Color(1f, 0.97f, 0.72f, 1f)
     val accentSoft = tint(accent, 0.95f)
     val accentFaint = tint(accent, 0.22f)
+    /**
+     * An engine's strength beside its name: the accent at a quieter alpha, so
+     * the figure reads as a value and not as part of the name it rates.
+     */
+    val strengthInk = tint(accent, 0.80f)
     /** Aggregate and total figures: the accent, named for what it marks. */
     val totalAccent = accent
     val linkInk = Color(0.75f, 0.92f, 1f, 1f)

@@ -13,41 +13,42 @@ package inego.zungjunggame.engine
 sealed class BotLevel(
     /** Stable codec id, not the enum name. */
     val id: String,
+    /**
+     * The rating this level shows beside its name, on the project scale anchored
+     * at [STANDARD] = 1200, or null when the level names none. A bundled model's
+     * strength lives in its catalog entry instead, so that a model without a
+     * measured rating can still be offered — by name alone.
+     */
+    val rating: Int?,
 ) {
     /**
      * Weakest beginner policy (~796 Elo, ~404 below Standard): one-pair tunnel
      * vision and shiny-button calling. Never passes a legal Hu.
      */
-    data object NOVICE : BotLevel("novice")
+    data object NOVICE : BotLevel("novice", 796)
 
     /**
      * Intermediate beginner policy (~943 Elo, ~257 below Standard): myopic greedy
      * meld reading with eager calling. Never passes a legal Hu.
      */
-    data object BEGINNER : BotLevel("beginner")
+    data object BEGINNER : BotLevel("beginner", 943)
 
     /** The full default policy: the canonical 1200-Elo origin for every other label. */
-    data object STANDARD : BotLevel("standard")
+    data object STANDARD : BotLevel("standard", 1200)
 
     /**
      * Strongest policy: the Ev expected-value engine ([inego.zungjunggame.engines.EvEngine])
      * in its linear, match-unaware form (~1300 Elo, ~100 above Standard).
      * Deterministic, with no RNG.
      */
-    data object STRONG : BotLevel("strong")
+    data object STRONG : BotLevel("strong", 1300)
 
-    data class Neural(val model: LocalModelId) : BotLevel(model.selectionId)
+    /** A bundled policy; its rating is the catalog entry's, not this level's. */
+    data class Neural(val model: LocalModelId) : BotLevel(model.selectionId, null)
 
     companion object {
         /** What an install that never chose a level plays, and what an unknown id falls back to. */
         val DEFAULT: BotLevel = STANDARD
-
-        /**
-         * The rating [STRONG] shows in its label, on the project scale anchored at
-         * STANDARD = 1200. Also the rating shown for the Strong hint engine, which
-         * is the same policy.
-         */
-        const val STRONG_RATING: Int = 1300
 
         /** The level [id] names, or [DEFAULT] when this build does not know it. */
         fun fromId(id: String?): BotLevel = when (id) {

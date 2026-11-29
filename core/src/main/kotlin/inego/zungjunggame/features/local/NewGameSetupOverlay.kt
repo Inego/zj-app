@@ -12,6 +12,7 @@ import inego.zungjunggame.engine.GameConfig
 import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engine.LocalModelId
+import inego.zungjunggame.engines.nn.BundledModel
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.assets.WhitePixel
@@ -73,7 +74,8 @@ data class NewGameSetupVerdict(
 /**
  * Modal New Game setup: rounds as a **vertical radio list**
  * (1 / 2 / 4 / Unlimited), separate scrollable bot and hint pickers, and a checkbox for chicken hands
- * with a rimless [InfoButton] deep-link to Reference.
+ * with a rimless [InfoButton] deep-link to Reference. Each picker row carries the
+ * engine's strength after its name when one is known, in the strength ink.
  *
  * Desktop also accepts Enter to Start and Esc to Cancel (handled in
  * [inego.zungjunggame.Main]).
@@ -101,10 +103,11 @@ class NewGameSetupOverlay(
     hintOptions: List<HintMode> = DEFAULT_HINT_OPTIONS,
     /** The card title's bundle key; the local and duplicate setups differ. */
     private val titleKey: String = "setup.title",
-    private val modelLabels: Map<LocalModelId, String> = emptyMap(),
+    /** The bundled neural models on offer, by id. */
+    private val models: Map<LocalModelId, BundledModel> = emptyMap(),
 ) : Disposable, GestureSurface<NewGameSetupVerdict> {
-    private val botOptions = botOptions + modelLabels.keys.map { BotLevel.Neural(it) }
-    private val hintOptions = hintOptions + modelLabels.keys.map { HintMode.Neural(it) }
+    private val botOptions = botOptions + models.keys.map { BotLevel.Neural(it) }
+    private val hintOptions = hintOptionsWithModels(hintOptions, models.keys)
     private val dropdown = ModelDropdown()
     private var openPicker: Picker? = null
     private var pickerAnchor: Rect? = null
@@ -522,11 +525,13 @@ class NewGameSetupOverlay(
         val roundsW = roundOptions.maxOfOrNull {
             Fonts.textWidth(sectionFont, roundOptionLabel(it)) + rowInset
         } ?: 0f
-        val botsW = botOptions.maxOfOrNull {
-            Fonts.textWidth(sectionFont, botOptionLabel(it)) + rowInset
+        val botLabels = botOptions.map(::botOptionLabel)
+        val hintLabels = hintOptions.map(::hintOptionLabel)
+        val botsW = botLabels.maxOfOrNull {
+            FittedLabel.width(sectionFont, it) + rowInset
         } ?: 0f
-        val hintsW = hintOptions.maxOfOrNull {
-            Fonts.textWidth(sectionFont, hintOptionLabel(it)) + rowInset
+        val hintsW = hintLabels.maxOfOrNull {
+            FittedLabel.width(sectionFont, it) + rowInset
         } ?: 0f
         val checkInset = Fonts.px(4f) + Fonts.px(22f) + Fonts.px(14f)
         val chickenW = checkInset + Fonts.textWidth(sectionFont, labelChicken) + infoGap + infoSide
@@ -704,11 +709,11 @@ class NewGameSetupOverlay(
         pickerAnchor?.let { anchor ->
             when (openPicker) {
                 Picker.Bots -> dropdown.draw(
-                    batch, camera, px, anchor, panel, botOptions.map(::botOptionLabel),
+                    batch, camera, px, anchor, panel, botLabels,
                     botOptions.indexOf(draft.botLevel), pointerWorldX, pointerWorldY,
                 )
                 Picker.Hints -> dropdown.draw(
-                    batch, camera, px, anchor, panel, hintOptions.map(::hintOptionLabel),
+                    batch, camera, px, anchor, panel, hintLabels,
                     hintOptions.indexOf(draft.hintMode), pointerWorldX, pointerWorldY,
                 )
                 null -> Unit
@@ -721,7 +726,7 @@ class NewGameSetupOverlay(
         px: Texture,
         rect: Rect,
         picker: Picker,
-        label: String,
+        label: FittedLabel.Label,
         pointerX: Float,
         pointerY: Float,
     ) {
@@ -736,6 +741,7 @@ class NewGameSetupOverlay(
         FittedLabel.draw(
             batch, Fonts.button, label, rect.left + pad, rect.centerY,
             (rect.width - 4 * pad).coerceAtLeast(1f), AppPalette.ink,
+            suffixColor = AppPalette.strengthInk,
         )
         val icon = if (expanded) UiIcons.chevronUp else UiIcons.chevronDown
         val iconSize = 2 * pad
@@ -993,25 +999,33 @@ class NewGameSetupOverlay(
     private fun roundOptionLabel(rounds: Int?): String =
         rounds?.toString() ?: L10n.get("setup.unlimited")
 
-    /** The label for one bot row. */
-    private fun botOptionLabel(level: BotLevel): String = when (level) {
-        BotLevel.NOVICE -> L10n.get("setup.bots.novice")
-        BotLevel.BEGINNER -> L10n.get("setup.bots.beginner")
-        BotLevel.STANDARD -> L10n.get("setup.bots.standard")
-        BotLevel.STRONG -> L10n.format("setup.strong", BotLevel.STRONG_RATING.toString())
-        is BotLevel.Neural -> modelLabels[level.model] ?: level.model.value
+    /** The label for one bot row: the policy's name and, when rated, its strength. */
+    private fun botOptionLabel(level: BotLevel): FittedLabel.Label = when (level) {
+        BotLevel.NOVICE -> rated(L10n.get("setup.bots.novice"), level.rating)
+        BotLevel.BEGINNER -> rated(L10n.get("setup.bots.beginner"), level.rating)
+        BotLevel.STANDARD -> rated(L10n.get("setup.bots.standard"), level.rating)
+        BotLevel.STRONG -> rated(L10n.get("setup.strong"), level.rating)
+        is BotLevel.Neural -> modelLabel(level.model)
     }
 
-    /** The label for one hint-mode row. */
-    private fun hintOptionLabel(mode: HintMode): String = when (mode) {
-        HintMode.NONE -> L10n.get("setup.hints.none")
+    /** The label for one hint-mode row: the advice's name and, when rated, its strength. */
+    private fun hintOptionLabel(mode: HintMode): FittedLabel.Label = when (mode) {
+        HintMode.NONE -> FittedLabel.Label(L10n.get("setup.hints.none"))
         HintMode.NOVICE -> botOptionLabel(BotLevel.NOVICE)
         HintMode.BEGINNER -> botOptionLabel(BotLevel.BEGINNER)
-        HintMode.STANDARD_BOT -> L10n.get("setup.hints.standard")
-        HintMode.STRONG -> L10n.format("setup.strong", BotLevel.STRONG_RATING.toString())
-        HintMode.OMNISCIENT -> L10n.get("setup.hints.omniscient")
-        is HintMode.Neural -> modelLabels[mode.model] ?: mode.model.value
+        HintMode.STANDARD_BOT -> rated(L10n.get("setup.hints.standard"), BotLevel.STANDARD.rating)
+        HintMode.STRONG -> botOptionLabel(BotLevel.STRONG)
+        HintMode.OMNISCIENT -> FittedLabel.Label(L10n.get("setup.hints.omniscient"))
+        is HintMode.Neural -> modelLabel(mode.model)
     }
+
+    /** The label for one bundled model: its catalog name, with the rating it declares. */
+    private fun modelLabel(id: LocalModelId): FittedLabel.Label =
+        models[id]?.let { rated(it.label, it.rating) } ?: FittedLabel.Label(id.value)
+
+    /** [name] with the strength it shows: `Strong-1300`, or the bare name when unrated. */
+    private fun rated(name: String, rating: Int?): FittedLabel.Label =
+        FittedLabel.Label(name, rating?.let { "-$it" })
 
     companion object {
         internal const val SELECT_START = "start"
@@ -1039,4 +1053,19 @@ class NewGameSetupOverlay(
             HintMode.OMNISCIENT,
         )
     }
+}
+
+/**
+ * The hint picker's display order: the caller's choices with the bundled models
+ * inserted before Omniscient. Omniscient is the perfect-information reference,
+ * not one more engine in the strength ladder, so it stays last however many
+ * models are offered.
+ */
+private fun hintOptionsWithModels(
+    options: List<HintMode>,
+    models: Set<LocalModelId>,
+): List<HintMode> = buildList {
+    addAll(options.filterNot { it == HintMode.OMNISCIENT })
+    addAll(models.map { HintMode.Neural(it) })
+    addAll(options.filter { it == HintMode.OMNISCIENT })
 }

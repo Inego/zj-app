@@ -66,7 +66,7 @@ class ModelDropdown {
         pixel: Texture,
         anchor: Rect,
         panel: Rect,
-        labels: List<String>,
+        labels: List<FittedLabel.Label>,
         selected: Int,
         pointerX: Float,
         pointerY: Float,
@@ -105,6 +105,7 @@ class ModelDropdown {
                 FittedLabel.draw(
                     batch, Fonts.button, labels[index], anchor.left + pad, rowBottom + rowHeight * 0.5f,
                     (width - 2 * pad).coerceAtLeast(1f), AppPalette.ink,
+                    suffixColor = AppPalette.strengthInk,
                 )
             }
         }

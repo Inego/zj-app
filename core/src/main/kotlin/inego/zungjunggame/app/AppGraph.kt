@@ -371,7 +371,7 @@ class AppGraph(
         val scoreOverlay = scope.own("scoreTable") { ScoreTableOverlay() }
         val scoreBreakdownOverlay = scope.own("scoreBreakdown") { ScoreBreakdownOverlay() }
         val newGameSetup = scope.own("newGameSetup") {
-            NewGameSetupOverlay(modelLabels = bundledModels.mapValues { it.value.label })
+            NewGameSetupOverlay(models = bundledModels)
         }
 
         // The router is built near the end (the feature registry comes first), so

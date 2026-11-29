@@ -36,6 +36,11 @@ if (defaultId == 'gen-52') defaultId = 'v2-pro-gen52'
 def selectedId = providers.gradleProperty('nnModelId').getOrElse(defaultId ?: '')
 def label = providers.gradleProperty('nnModelLabel').getOrElse(
     selectedId == 'v2-pro-gen52' ? 'V2-Pro Gen 52' : selectedId)
+// Measured strength on the project scale (Standard = 1200). The New Game setup
+// shows it beside the model's name; a model without an entry shows no strength.
+// An unmeasured model must not claim a rating, so absence is the honest default.
+def knownRatings = ['v2-pro-gen52': '1375']
+def selectedRating = providers.gradleProperty('nnModelRating').getOrElse(knownRatings[selectedId] ?: '')
 def directoryModels = rootProject.fileTree(modelDirectory) {
   include '*.onnx'
   if (selectedModel != null) exclude "${selectedId}.onnx".toString()
@@ -47,24 +52,36 @@ def generateCatalog = tasks.register('generateOnnxCatalog') {
   if (selectedModel != null) inputs.file(selectedModel)
   inputs.property('modelId', selectedId)
   inputs.property('modelLabel', label)
+  inputs.property('modelRating', selectedRating)
+  inputs.property('knownRatings', knownRatings.toString())
   outputs.file(catalogFile)
   doLast {
     def models = new TreeMap<String, String>()
+    def ratings = new TreeMap<String, String>()
     directoryModels.files.each { model ->
       def id = model.name.replaceFirst(/\.onnx$/, '')
       models[id] = id == 'v2-pro-gen52' ? 'V2-Pro Gen 52' : id
+      if (knownRatings.containsKey(id)) ratings[id] = knownRatings[id]
     }
     if (selectedModel != null) {
       models[selectedId] = label
+      if (selectedRating) ratings[selectedId] = selectedRating
     }
     models.each { id, title ->
       if (!(id ==~ /[a-z0-9][a-z0-9_-]{0,63}/) || title.isBlank() || title.find(/[\r\n\t]/)) {
         throw new GradleException("Invalid ONNX catalog entry: $id")
       }
+      def rating = ratings[id]
+      if (rating && !(rating ==~ /[1-9][0-9]*/)) {
+        throw new GradleException("Invalid ONNX catalog rating for $id: $rating")
+      }
     }
     def output = catalogFile.get().asFile
     output.parentFile.mkdirs()
-    output.setText(models.collect { id, title -> "$id\t$title\n" }.join(), 'UTF-8')
+    output.setText(models.collect { id, title ->
+      def rating = ratings[id]
+      rating ? "$id\t$title\t$rating\n" : "$id\t$title\n"
+    }.join(), 'UTF-8')
   }
 }
 
