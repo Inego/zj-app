@@ -680,15 +680,19 @@ class ClaimActionPanel(
         val isHu = hit.choice.kind == ChoiceKind.Hu
         val showHuStyle = isHu && !recommended
 
-        if (showHuStyle) {
-            // Soft green glow highlight blooming around the Hu button
+        if (isHu) {
             drawer.drawGlow(
                 batch = batch,
                 cx = hit.cx,
                 cy = hit.cy,
                 w = hit.w,
                 h = buttonH,
-                color = if (hovered) AppPalette.successGlowHover else AppPalette.successGlow,
+                color = when {
+                    recommended && hovered -> AppPalette.infoGlowHover
+                    recommended -> AppPalette.infoGlow
+                    hovered -> AppPalette.successGlowHover
+                    else -> AppPalette.successGlow
+                },
                 expand = 2.15f,
             )
             drawer.drawGlow(
@@ -697,7 +701,12 @@ class ClaimActionPanel(
                 cy = hit.cy,
                 w = hit.w,
                 h = buttonH,
-                color = if (hovered) AppPalette.successGlowStrongHover else AppPalette.successGlowStrong,
+                color = when {
+                    recommended && hovered -> AppPalette.infoGlowStrongHover
+                    recommended -> AppPalette.infoGlowStrong
+                    hovered -> AppPalette.successGlowStrongHover
+                    else -> AppPalette.successGlowStrong
+                },
                 expand = 1.70f,
             )
         }

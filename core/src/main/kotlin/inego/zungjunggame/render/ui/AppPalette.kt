@@ -142,6 +142,10 @@ object AppPalette {
     val infoFill = Color(0.10f, 0.28f, 0.34f, 0.94f)
     val infoFillStrong = Color(0.20f, 0.40f, 0.60f, 0.95f)
     val infoRim = Color(0.45f, 0.95f, 1f, 1f)
+    val infoGlow = tint(infoRim, 0.48f)
+    val infoGlowHover = tint(infoRim, 0.65f)
+    val infoGlowStrong = tint(infoRim, 0.55f)
+    val infoGlowStrongHover = tint(infoRim, 0.75f)
     val infoInkSoft = Color(0.85f, 0.98f, 1f, 1f)
 
     /** Positive, negative or neutral ink for a signed change. */
