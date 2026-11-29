@@ -127,9 +127,9 @@ class HintButtonOverlay(
         bounds: Rect? = null,
     ): Layout {
         val touch = InputProfile.detect() == InputProfile.Touch
-        // Android draws the whole chip — plate *and* label — at two thirds of its
-        // design size. The plate is sized for a fingertip and for the park gesture;
-        // on a phone it crowds the felt above the hand, and the label shrinks with
+        // Android draws the whole chip — plate *and* label — at 0.87 of its
+        // design size, 30% larger than the original two-thirds. The plate is
+        // sized for a fingertip and for the park gesture; the label scales with
         // it rather than staying full size inside a smaller plate.
         val labelScale =
             if (Gdx.app?.type == Application.ApplicationType.Android) ANDROID_SCALE else 1f
@@ -342,11 +342,12 @@ class HintButtonOverlay(
         const val PARK_LABEL = "hint-button"
 
         /**
-         * Android draws the chip at two thirds of its design size — a third
-         * smaller. One factor for plate and label together, so the proportions
-         * inside the chip are unchanged; desktop and the browser keep 1.
+         * Android draws the chip at 0.87 of its design size — 30% larger than
+         * the original two-thirds, which read too small on a phone. One factor
+         * for plate and label together, so the proportions inside the chip are
+         * unchanged; desktop and the browser keep 1.
          */
-        private const val ANDROID_SCALE = 0.67f
+        private const val ANDROID_SCALE = 0.871f
         /** Tiny readout above the HINT chip (Fonts.button is 18 px → ~12 px). */
         private const val METRIC_SCALE = 0.68f
         private val METRIC_INK: Color = AppPalette.inkMuted
