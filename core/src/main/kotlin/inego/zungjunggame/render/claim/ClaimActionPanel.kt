@@ -678,8 +678,9 @@ class ClaimActionPanel(
         val left = hit.cx - hit.w * 0.5f
         val bottom = hit.cy - buttonH * 0.5f
         val isHu = hit.choice.kind == ChoiceKind.Hu
+        val showHuStyle = isHu && !recommended
 
-        if (isHu) {
+        if (showHuStyle) {
             // Soft green glow highlight blooming around the Hu button
             drawer.drawGlow(
                 batch = batch,
@@ -701,25 +702,25 @@ class ClaimActionPanel(
             )
         }
 
-        // Panel background: Hu emerald vs hover sage vs recommendation cyan vs default dark
         val bg = when {
+            recommended && hovered -> AppPalette.infoFillStrong
+            recommended -> AppPalette.infoFill
             isHu && hovered -> AppPalette.successFillHover
             isHu -> AppPalette.successFill
             hovered -> AppPalette.tint(AppPalette.plateHover, 0.94f)
-            recommended -> AppPalette.infoFill
             else -> AppPalette.tint(AppPalette.plate, 0.90f)
         }
         val border = when {
+            recommended -> AppPalette.infoRim
             isHu && hovered -> AppPalette.successRimHover
             isHu -> AppPalette.successRim
             hovered -> AppPalette.hoverRim
-            recommended -> AppPalette.infoRim
             else -> AppPalette.tint(AppPalette.rim, 0.55f)
         }
         val t = max(1.5f, tileH * 0.04f)
         val borderT = when {
+            recommended -> t * 1.6f
             isHu -> t * 1.35f
-            recommended && !hovered -> t * 1.6f
             else -> t
         }
         UiPlate.drawPlate(batch, whitePixel, left, bottom, hit.w, buttonH, bg, border, borderT)
@@ -757,7 +758,11 @@ class ClaimActionPanel(
             val scoreH = glyphLayout.height
             val contentCenterY = bottom + padY + tilesBlockH * 0.5f
             val prevScoreColor = scoreFont.color.cpy()
-            scoreFont.color = if (hovered) AppPalette.successScoreHover else AppPalette.successScore
+            scoreFont.color = when {
+                recommended -> AppPalette.infoInkSoft
+                hovered -> AppPalette.successScoreHover
+                else -> AppPalette.successScore
+            }
             scoreFont.draw(
                 batch,
                 scoreStr,
@@ -773,7 +778,7 @@ class ClaimActionPanel(
         val textTop = bottom + buttonH - padY
         val textCenterY = textTop - textH * 0.5f
         val prevFontColor = font.color.cpy()
-        if (isHu) {
+        if (showHuStyle) {
             font.color = if (hovered) AppPalette.successInkBright else AppPalette.successInk
         }
         font.draw(
@@ -782,7 +787,7 @@ class ClaimActionPanel(
             hit.cx - glyphLayout.width * 0.5f,
             textCenterY + textH * 0.5f,
         )
-        if (isHu) {
+        if (showHuStyle) {
             font.color = prevFontColor
         }
     }
