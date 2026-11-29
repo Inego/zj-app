@@ -17,11 +17,20 @@ class ModelDropdown {
     private var count = 0
     private var pressed = false
 
+    /**
+     * Whether the next painted frame is a fresh open and must bring the selected
+     * row into view. Set here and on [reset] rather than derived from `visible`,
+     * so a resize that hides the list for a frame cannot re-reveal it and throw
+     * away the player's own scroll.
+     */
+    private var revealPending = true
+
     fun reset() {
         list.cancel()
         visible = false
         pressed = false
         offset = 0f
+        revealPending = true
     }
 
     fun wheel(amount: Float) {
@@ -84,6 +93,18 @@ class ModelDropdown {
 
         val contentHeight = count * rowHeight
         list.layout(anchor.left, bottom, anchor.width, height, contentHeight, offset)
+        if (revealPending) {
+            // A fresh open lands on the current value, as the language picker
+            // does: minimal travel from the top, computed against this layout.
+            revealPending = false
+            offset = list.revealRowOffset(
+                index = selected,
+                rowH = rowHeight,
+                strideY = rowHeight,
+                currentScrollY = 0f,
+            )
+            list.layout(anchor.left, bottom, anchor.width, height, contentHeight, offset)
+        }
         offset = list.scrollY
         OverlayChrome.drawPanel(batch, pixel, anchor.left, bottom, anchor.width, height, AppPalette.panelDeep)
         val hoverX = list.hoverX(pointerX)
