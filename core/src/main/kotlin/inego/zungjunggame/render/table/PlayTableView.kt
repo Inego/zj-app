@@ -277,7 +277,7 @@ class PlayTableView(
 
         val hint = if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn) {
             hintButton.hitBox(
-                rowRightX = seats.humanRowRightX,
+                rowRightX = seats.humanRightmostTileX,
                 rowCenterY = seats.humanRowCenterY,
                 handH = layout.humanMetrics.handTileH,
                 screenW = screenW,

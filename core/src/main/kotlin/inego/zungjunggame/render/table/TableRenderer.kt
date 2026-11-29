@@ -225,7 +225,7 @@ internal class TableRenderer(
         if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn) {
             hintButton.render(
                 batch = batch,
-                rowRightX = seats.humanRowRightX,
+                rowRightX = seats.humanRightmostTileX,
                 rowCenterY = seats.humanRowCenterY,
                 handH = layout.humanMetrics.handTileH,
                 screenW = screenW,

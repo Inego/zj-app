@@ -39,14 +39,14 @@ data class SeatSlots(
     val seatBounds: Map<Int, FloatArray> = emptyMap(),
     val pendingDiscardX: Float,
     val pendingDiscardY: Float,
-    val humanRowRightX: Float,
     val humanRowCenterY: Float,
     /**
      * Right edge of the human's rightmost tile or slot — the last meld tile
      * when melds are open, else the parked draw slot (even while it is only
      * reserved) or the last hand tile. NaN when the human row laid nothing
-     * out. The above-row seat label right-aligns to this, so claiming a meld
-     * (which widens the row) carries the label with the tiles.
+     * out. The above-row seat label right-aligns to this, and the HINT button
+     * rests on it, so a parked button keeps its place through a hand's draw
+     * cycle: a 13-tile claim turn has no drawn tile, only the reservation.
      */
     val humanRightmostTileX: Float = Float.NaN,
     val winnerHandAnchorX: Float = Float.NaN,
@@ -90,7 +90,6 @@ object TableSeatPlacer {
         val seatBounds = HashMap<Int, FloatArray>(NUM_PLAYERS)
         var pendingDiscardX = Float.NaN
         var pendingDiscardY = Float.NaN
-        var humanRowRightX = Float.NaN
         var humanRowCenterY = Float.NaN
         var winnerHandMinX = Float.POSITIVE_INFINITY
         var winnerHandMaxX = Float.NEGATIVE_INFINITY
@@ -201,16 +200,16 @@ object TableSeatPlacer {
                         box[3] = max(box[3], wy + halfY)
                     }
                 }
+                // The HINT button's rest pose is the row's right edge
+                // ([SeatSlots.humanRightmostTileX]), so only the centerline is
+                // gathered here.
+                if (relative == 0 && p.region != PlayerAreaLayout.Region.River) {
+                    humanRowCenterY = wy
+                }
                 if (p.emptyDrawReservation) continue
                 if (riverGlow) {
                     pendingDiscardX = wx
                     pendingDiscardY = wy
-                }
-                if (relative == 0 && p.region != PlayerAreaLayout.Region.River) {
-                    val right = wx + p.w * 0.5f
-                    humanRowRightX =
-                        if (humanRowRightX.isNaN()) right else max(humanRowRightX, right)
-                    humanRowCenterY = wy
                 }
                 if (seat == winnerSeat && p.region != PlayerAreaLayout.Region.River) {
                     winnerHandMinX = min(winnerHandMinX, wx - p.w * 0.5f)
@@ -283,7 +282,6 @@ object TableSeatPlacer {
             seatBounds = seatBounds,
             pendingDiscardX = pendingDiscardX,
             pendingDiscardY = pendingDiscardY,
-            humanRowRightX = humanRowRightX,
             humanRowCenterY = humanRowCenterY,
             humanRightmostTileX = humanRightmostTileX,
             winnerHandAnchorX = winnerHandAnchorX,
