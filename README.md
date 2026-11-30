@@ -140,13 +140,15 @@ After a restored or started game, setup starts from that game’s rules. Edits y
 
 ### Neural bots and hints
 
-Standard Gradle builds include ONNX models found in the local `onnx-models/`
-folder at the project root. Each lowercase filename stem is a stable selection
-ID. With `onnx-models/v2-pro-gen52.onnx` in place, launch Desktop as usual and
-pick **V2-Pro Gen 52-1375** in **Play against bots → New game**, under **Bot
+Standard Gradle builds include one bundled ONNX model. Launch Desktop as usual and
+pick **V2-Pro Gen 148-1389** in **Play against bots → New game**, under **Bot
 level**, **Hints**, or both. The figure after the name is the model's measured
 strength on the bot rating scale. **Strong** is the rated EV engine.
 **Omniscient** is available in the hints list.
+
+Saved selections for the bundled NN follow upgrades, including saves made with
+Gen 52. To promote a new release model, update the bundled version, label and
+rating in `gradle/onnx-policy.gradle` and track the matching ONNX file.
 
 To recreate the local Gen 52 export from its checkpoint, run this from `zj-app`
 in PowerShell with `torch`, `onnx`, and `onnxruntime` installed in the Python
@@ -158,15 +160,17 @@ New-Item -ItemType Directory -Force onnx-models | Out-Null
 Copy-Item core/build/onnx/strong.onnx onnx-models/v2-pro-gen52.onnx
 ```
 
-Pass `-PnnModelsDir=<directory>` to use a different model folder. You can also
+Pass `-PnnModelsDir=onnx-models` (or another directory) to opt in to local
+candidate models. You can also
 supply a single model with `-PnnModel` or `-PnnCheckpoint` and label that entry
 with `-PnnModelId` and `-PnnModelLabel`. That explicit entry takes precedence
 if its ID already exists in the folder. Use a new ID for each distinct model.
 Give a measured model its strength with `-PnnModelRating=<rating>`; the shipped
-`v2-pro-gen52` entry defaults to `1375`, and a model without a rating shows its
+`v2-pro-gen52` candidate defaults to `1375`, and a model without a rating shows its
 name alone.
 The same options work with
 `:android:assembleDebug`, `:teavm:buildWeb`, and `:teavm:buildWasm`.
+Android release packaging requires the bundled model alone.
 The browser package hosts its own ONNX Runtime WASM files and runs inference in
 a worker.
 

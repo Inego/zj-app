@@ -28,26 +28,41 @@ def exportOnnx = tasks.register('buildOnnxModel', Exec) {
   }
 }
 
-def modelDirectory = rootProject.file(providers.gradleProperty('nnModelsDir').getOrElse('onnx-models'))
+def bundledVersion = 'v2-pro-gen148'
+def bundledLabel = 'V2-Pro Gen 148'
+def bundledRating = '1389'
+def bundledWeights = rootProject.file("onnx-models/${bundledVersion}.onnx")
+def candidateDirectory = providers.gradleProperty('nnModelsDir')
+def candidateId = { id ->
+  id in ['v2-pro-gen52', 'v2-pro-gen148'] ? "candidate-${id}".toString() : id
+}
 def selectedModel = checkpoint.present ? rootProject.file(checkpoint.get()) :
     (prebuilt.present ? rootProject.file(prebuilt.get()) : null)
 def defaultId = checkpoint.present ? selectedModel.parentFile.name : selectedModel?.name?.replaceFirst(/\.onnx$/, '')
 if (defaultId == 'gen-52') defaultId = 'v2-pro-gen52'
+if (defaultId == 'gen-148') defaultId = 'v2-pro-gen148'
 def selectedId = providers.gradleProperty('nnModelId').getOrElse(defaultId ?: '')
-def label = providers.gradleProperty('nnModelLabel').getOrElse(
-    selectedId == 'v2-pro-gen52' ? 'V2-Pro Gen 52' : selectedId)
+def knownLabels = ['v2-pro-gen52': 'V2-Pro Gen 52', 'v2-pro-gen148': 'V2-Pro Gen 148']
+def label = providers.gradleProperty('nnModelLabel').getOrElse(knownLabels[selectedId] ?: selectedId)
 // Measured strength on the project scale (Standard = 1200). The New Game setup
 // shows it beside the model's name; a model without an entry shows no strength.
 // An unmeasured model must not claim a rating, so absence is the honest default.
-def knownRatings = ['v2-pro-gen52': '1375']
+def knownRatings = ['v2-pro-gen52': '1375', 'v2-pro-gen148': '1389']
 def selectedRating = providers.gradleProperty('nnModelRating').getOrElse(knownRatings[selectedId] ?: '')
-def directoryModels = rootProject.fileTree(modelDirectory) {
+def directoryModels = rootProject.fileTree(candidateDirectory.map { rootProject.file(it) }.getOrElse(rootProject.file('onnx-models'))) {
+  if (!candidateDirectory.present) exclude '**'
+  exclude 'bundled.onnx'
+  exclude "${bundledVersion}.onnx".toString()
   include '*.onnx'
   if (selectedModel != null) exclude "${selectedId}.onnx".toString()
 }
 def catalogFile = layout.buildDirectory.file('onnx-catalog/index.txt')
 
 def generateCatalog = tasks.register('generateOnnxCatalog') {
+  inputs.file(bundledWeights)
+  inputs.property('bundledLabel', bundledLabel)
+  inputs.property('bundledRating', bundledRating)
+  inputs.property('knownLabels', knownLabels.toString())
   inputs.files(directoryModels).withPathSensitivity(PathSensitivity.NAME_ONLY)
   if (selectedModel != null) inputs.file(selectedModel)
   inputs.property('modelId', selectedId)
@@ -58,14 +73,18 @@ def generateCatalog = tasks.register('generateOnnxCatalog') {
   doLast {
     def models = new TreeMap<String, String>()
     def ratings = new TreeMap<String, String>()
-    directoryModels.files.each { model ->
+    models['bundled'] = bundledLabel
+    ratings['bundled'] = bundledRating
+    directoryModels.files.sort { it.name }.each { model ->
       def id = model.name.replaceFirst(/\.onnx$/, '')
-      models[id] = id == 'v2-pro-gen52' ? 'V2-Pro Gen 52' : id
-      if (knownRatings.containsKey(id)) ratings[id] = knownRatings[id]
+      def key = candidateId(id)
+      models[key] = knownLabels[id] ?: id
+      if (knownRatings.containsKey(id)) ratings[key] = knownRatings[id]
     }
     if (selectedModel != null) {
-      models[selectedId] = label
-      if (selectedRating) ratings[selectedId] = selectedRating
+      if (selectedId == 'bundled') throw new GradleException('The bundled model ID is reserved.')
+      models[candidateId(selectedId)] = label
+      if (selectedRating) ratings[candidateId(selectedId)] = selectedRating
     }
     models.each { id, title ->
       if (!(id ==~ /[a-z0-9][a-z0-9_-]{0,63}/) || title.isBlank() || title.find(/[\r\n\t]/)) {
@@ -88,12 +107,14 @@ def generateCatalog = tasks.register('generateOnnxCatalog') {
 tasks.register('stageOnnxPolicy', Sync) {
   into staged
   from(generateCatalog)
-  from(directoryModels)
+  duplicatesStrategy = DuplicatesStrategy.FAIL
+  from(bundledWeights) { rename { 'bundled.onnx' } }
+  from(directoryModels) { rename { name -> candidateId(name - '.onnx') + '.onnx' } }
   if (checkpoint.present) {
     dependsOn exportOnnx
-    from(exported) { rename { "${selectedId}.onnx" } }
+    from(exported) { rename { "${candidateId(selectedId)}.onnx" } }
   }
   if (prebuilt.present) {
-    from(selectedModel) { rename { "${selectedId}.onnx" } }
+    from(selectedModel) { rename { "${candidateId(selectedId)}.onnx" } }
   }
 }

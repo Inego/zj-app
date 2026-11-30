@@ -151,6 +151,9 @@ gradle.taskGraph.whenReady { graph ->
       it.name.startsWith('assemble') || it.name.startsWith('bundle') || it.name.startsWith('install')
     }
     if (!releaseTasks.isEmpty()) {
+      if (['nnModelsDir', 'nnModel', 'nnCheckpoint'].any { providers.gradleProperty(it).present }) {
+        throw new GradleException('Android releases package only the bundled NN. Remove the candidate model options.')
+      }
       def namedRelease = releaseTasks.find {
         it.name.startsWith('assemble') || it.name.startsWith('bundle')
       }
