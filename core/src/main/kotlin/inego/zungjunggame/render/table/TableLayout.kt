@@ -201,11 +201,18 @@ data class TableLayout(
     /**
      * The human seat's own metrics. On a landscape Android window the bottom
      * gutter is a whole label band that only the human needs, so it is spent
-     * on taller human tiles (see [compute]); the three felt seats keep [metrics]
-     * and every anchor above the row stays where it was. Equal to [metrics]
-     * wherever the row did not grow.
+     * on taller human tiles (see [compute]); every anchor above the row stays
+     * where it was. Equal to [metrics] wherever the row did not grow.
      */
     val humanMetrics: PlayerAreaLayout.Metrics,
+    /**
+     * The Left/Right seats' metrics. Same as [metrics], except a side river may
+     * take a fourth row when the pane is wide enough to keep it clear of the
+     * wall stack: those rows run across the width, while the top/bottom rivers
+     * run toward the wall. Four 6-wide rows cover the longest possible river
+     * (22 discards), so a side dealer's oldest discards stay on the felt.
+     */
+    val sideMetrics: PlayerAreaLayout.Metrics,
     /** The bottom row's centreline. */
     val humanEdgeInsetBottom: Float,
     /**
@@ -407,6 +414,26 @@ data class TableLayout(
                 drawnGap = drawnGap,
             )
 
+            // Side rivers run toward the screen's centre across the width, not
+            // toward the wall's immediate neighbourhood the way the top/bottom
+            // rows do. On a landscape pane that leaves room for a fourth row; it
+            // must still clear the wall stack, whose near edge is half a marker
+            // plus breathing room from the centre. Four 6-wide rows hold the
+            // longest possible river (22 discards), so the oldest discards of a
+            // side dealer stay on the felt instead of scrolling off.
+            val sideBaseY = metrics.handTileH * 0.5f + metrics.rowGap + metrics.discardTileH * 0.5f
+            val sideRowPitch = metrics.discardTileH + metrics.rowGap
+            val sideRowFourFarEdge = max(edgeInsetLeft, edgeInsetRight) +
+                sideBaseY + 3f * sideRowPitch + metrics.discardTileW * 0.5f
+            val wallClearance = handW * LiveWallMarker.TILE_SCALE * 0.5f + env.dpToPx(12f)
+            val sideMaxDiscardRows =
+                if (sideRowFourFarEdge <= screenW * 0.5f - wallClearance) {
+                    max(maxDiscardRows, 4)
+                } else {
+                    maxDiscardRows
+                }
+            val sideMetrics = metrics.copy(maxDiscardRows = sideMaxDiscardRows)
+
             // ── The human row spends the bottom gutter on tiles, not on the label ──
             // On a landscape Android window the bottom gutter is a full label band
             // (`minGutter` ≈ 1.05 × handH) that the other three seats never need: their
@@ -492,6 +519,7 @@ data class TableLayout(
                     (humanTopY + (screenH - edgeInsetOpposite - handH * 0.5f)) * 0.5f,
                 metrics = metrics,
                 humanMetrics = humanMetrics,
+                sideMetrics = sideMetrics,
                 humanEdgeInsetBottom =
                     if (humanGrew) humanOuterY + humanHandH * 0.5f else edgeInsetBottom,
                 humanRowTopY = humanTopY,

@@ -140,8 +140,13 @@ object TableSeatPlacer {
                 seatView = seatView,
                 showHandFaces = showFaces,
                 // The human row may be taller than the felt rows (the reclaimed
-                // bottom gutter), so it brings its own metrics.
-                metrics = if (relative == 0) layout.humanMetrics else layout.metrics,
+                // bottom gutter), so it brings its own metrics; the side rivers
+                // may take a fourth row where the felt is deep enough for one.
+                metrics = when (side) {
+                    SeatSide.Bottom -> layout.humanMetrics
+                    SeatSide.Left, SeatSide.Right -> layout.sideMetrics
+                    SeatSide.Opposite -> layout.metrics
+                },
                 maxHalfSpan = span.half,
                 ownerSeat = seat,
                 handSelectable = relative == 0 && humanDiscarding,

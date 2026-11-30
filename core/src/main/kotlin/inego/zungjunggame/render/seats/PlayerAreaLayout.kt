@@ -458,15 +458,27 @@ object PlayerAreaLayout {
         // Discard rows above the hand (toward table center).
         // Newest row is always at baseY (nearest the hand); when it fills, older
         // rows shift one step toward the center so new tiles keep landing in place.
-        val discards = input.river.take(metrics.discardsPerRow * metrics.maxDiscardRows)
-        if (discards.isNotEmpty()) {
+        //
+        // The river is a window over its **newest rows**: a hand can discard more
+        // than the layout holds, and the oldest row falls off the far side as the
+        // window advances a whole row at a time (not one tile per discard, which
+        // would reflow every tile on every turn). The window must never drop the
+        // river's last entry — it is the pending discard still open for claims, or
+        // the winning tile at hand end, and the claim panel and win-on-discard
+        // curve anchor to it. [regionIndex] stays the absolute river index so a
+        // tile's slot identity survives the window sliding (and so the anchor
+        // above resolves against the same list).
+        if (input.river.isNotEmpty()) {
             val perRow = metrics.discardsPerRow.coerceAtLeast(1)
-            val rowCount = (discards.size + perRow - 1) / perRow
+            val newestRow = (input.river.size - 1) / perRow
+            val firstRow = (newestRow - metrics.maxDiscardRows + 1).coerceAtLeast(0)
+            val firstShown = firstRow * perRow
+            val rowCount = newestRow - firstRow + 1
             val baseY = metrics.handTileH * 0.5f + metrics.rowGap + metrics.discardTileH * 0.5f
             val rowPitch = metrics.discardTileH + metrics.rowGap
             for (row in 0 until rowCount) {
-                val start = row * perRow
-                val end = minOf(start + perRow, discards.size)
+                val start = firstShown + row * perRow
+                val end = minOf(start + perRow, input.river.size)
                 val count = end - start
                 val rowW = rowWidth(count, metrics.discardTileW, metrics.tileGap)
                 var dx = -rowW * 0.5f
@@ -478,7 +490,7 @@ object PlayerAreaLayout {
                         cx,
                         dy,
                         open = true,
-                        tileType = discards[i],
+                        tileType = input.river[i],
                         w = metrics.discardTileW,
                         h = metrics.discardTileH,
                         region = Region.River,
