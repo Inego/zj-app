@@ -7,6 +7,7 @@ import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import com.badlogic.gdx.Gdx
 import inego.zungjunggame.engines.nn.NnInference
+import java.io.File
 import java.nio.FloatBuffer
 
 /** Shared by the Android and desktop launchers. */
@@ -14,6 +15,7 @@ class OrtCpuInference private constructor(
     private val environment: OrtEnvironment,
     private val session: OrtSession,
     override val reportDecisionMicros: ((Long) -> Unit)?,
+    private val decisionLog: DecisionLog?,
 ) : NnInference {
     override fun infer(features: FloatArray): FloatArray? = try {
         OnnxTensor.createTensor(environment, FloatBuffer.wrap(features), INPUT_SHAPE).use { input ->
@@ -28,7 +30,51 @@ class OrtCpuInference private constructor(
     }
 
     override fun dispose() {
+        decisionLog?.flush()
         session.close()
+    }
+
+    /**
+     * Appends one `epoch_ms,model,policy_us` line per decision to a file the
+     * platform owns. Logcat is a convenience, not a transport: this handset
+     * redacts it, so a field build needs its own sink.
+     */
+    private class DecisionLog(private val file: File) {
+        private val pending = StringBuilder()
+        private var count = 0
+        private var lastFlush = System.currentTimeMillis()
+
+        @Synchronized
+        fun append(model: String, micros: Long) {
+            pending.append(System.currentTimeMillis()).append(',')
+                .append(model).append(',').append(micros).append('\n')
+            count++
+            if (count >= FLUSH_EVERY || System.currentTimeMillis() - lastFlush >= FLUSH_AFTER_MS) {
+                flushLocked()
+            }
+        }
+
+        @Synchronized
+        fun flush() = flushLocked()
+
+        private fun flushLocked() {
+            if (count == 0) return
+            try {
+                file.parentFile?.mkdirs()
+                file.appendText(pending.toString())
+            } catch (_: Exception) {
+                // Diagnostics must never break the game.
+            } finally {
+                pending.setLength(0)
+                count = 0
+                lastFlush = System.currentTimeMillis()
+            }
+        }
+
+        companion object {
+            private const val FLUSH_EVERY = 32
+            private const val FLUSH_AFTER_MS = 2_000L
+        }
     }
 
     companion object {
@@ -37,11 +83,11 @@ class OrtCpuInference private constructor(
 
         @JvmStatic
         @JvmOverloads
-        fun install(logDecisionTime: Boolean = false) {
-            NnInference.open = { path -> open(path, logDecisionTime) }
+        fun install(logDecisionTime: Boolean = false, diagnosticsDir: File? = null) {
+            NnInference.open = { path -> open(path, logDecisionTime, diagnosticsDir) }
         }
 
-        private fun open(path: String, logDecisionTime: Boolean): NnInference? {
+        private fun open(path: String, logDecisionTime: Boolean, diagnosticsDir: File?): NnInference? {
             val asset = Gdx.files.internal(path)
             if (!asset.exists()) return null
 
@@ -59,10 +105,17 @@ class OrtCpuInference private constructor(
                     require(output?.type == OnnxJavaType.FLOAT && output.shape.contentEquals(OUTPUT_SHAPE))
                     require(session.metadata.customMetadata["zj.policy_schema"] == "v2.1")
                     Gdx.app.log("Neural policy", "Loaded $path with ONNX Runtime CPU")
-                    val report: ((Long) -> Unit)? = if (logDecisionTime) {
-                        { micros -> Gdx.app.log("NN timing", "$path policy_us=$micros") }
+                    val model = path.substringAfterLast('/')
+                    val decisionLog = if (logDecisionTime && diagnosticsDir != null) {
+                        DecisionLog(File(diagnosticsDir, "nn-timing.csv"))
                     } else null
-                    OrtCpuInference(environment, session, report)
+                    val report: ((Long) -> Unit)? = if (logDecisionTime) {
+                        { micros ->
+                            Gdx.app.log("NN timing", "$path policy_us=$micros")
+                            decisionLog?.append(model, micros)
+                        }
+                    } else null
+                    OrtCpuInference(environment, session, report, decisionLog)
                 } catch (error: Exception) {
                     session.close()
                     throw error

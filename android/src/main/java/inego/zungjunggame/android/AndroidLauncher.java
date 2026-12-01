@@ -204,10 +204,13 @@ public class AndroidLauncher extends AndroidApplication {
         // on this backend, so there is no second cap to fight that clock.
         // Main turns continuous rendering off; a still picture is not redrawn.
         bootLog("onCreate:initialize(Main) begin");
-        // Debug builds log each policy decision ("NN timing ... policy_us="), and
-        // -PnnTiming=true turns the same log on for a release test build; the
-        // shipped configuration stays silent.
-        OrtCpuInference.install(BuildConfig.DEBUG || BuildConfig.NN_TIMING);
+        // Debug builds log each decision to logcat; -PnnTiming=true turns the
+        // same report on for a release test build and mirrors it to a file in
+        // app-specific external storage, which adb can pull even though this
+        // handset redacts logcat. The shipped configuration stays silent.
+        OrtCpuInference.install(
+                BuildConfig.DEBUG || BuildConfig.NN_TIMING,
+                BuildConfig.NN_TIMING ? getExternalFilesDir("diagnostics") : null);
         initialize(new Main(), configuration);
         bootLog("onCreate:initialize(Main) returned (GL create/render may still be pending)");
         installWindowChrome();
