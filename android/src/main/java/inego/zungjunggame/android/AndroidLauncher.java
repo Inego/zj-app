@@ -204,7 +204,9 @@ public class AndroidLauncher extends AndroidApplication {
         // on this backend, so there is no second cap to fight that clock.
         // Main turns continuous rendering off; a still picture is not redrawn.
         bootLog("onCreate:initialize(Main) begin");
-        OrtCpuInference.install();
+        // Debug builds log each policy decision ("NN timing ... policy_us=") so a
+        // test handset can produce sustained latency numbers; release stays silent.
+        OrtCpuInference.install(BuildConfig.DEBUG);
         initialize(new Main(), configuration);
         bootLog("onCreate:initialize(Main) returned (GL create/render may still be pending)");
         installWindowChrome();
