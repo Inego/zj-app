@@ -28,9 +28,10 @@ def exportOnnx = tasks.register('buildOnnxModel', Exec) {
   }
 }
 
-def bundledVersion = 'v2-pro-gen148'
-def bundledLabel = 'V2-Pro Gen 148'
-def bundledRating = '1389'
+def bundledDefaults = ['v2-pro-gen148': ['V2-Pro Gen 148', '1389'], 'v2-large-gen51': ['V2-Large Gen 51', '']]
+def bundledVersion = providers.gradleProperty('nnBundledVersion').getOrElse('v2-pro-gen148')
+def bundledLabel = providers.gradleProperty('nnBundledLabel').getOrElse(bundledDefaults[bundledVersion]?[0] ?: bundledVersion)
+def bundledRating = providers.gradleProperty('nnBundledRating').getOrElse(bundledDefaults[bundledVersion]?[1] ?: '')
 def bundledWeights = rootProject.file("onnx-models/${bundledVersion}.onnx")
 def candidateDirectory = providers.gradleProperty('nnModelsDir')
 def candidateId = { id ->
