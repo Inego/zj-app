@@ -42,7 +42,7 @@ def defaultId = checkpoint.present ? selectedModel.parentFile.name : selectedMod
 if (defaultId == 'gen-52') defaultId = 'v2-pro-gen52'
 if (defaultId == 'gen-148') defaultId = 'v2-pro-gen148'
 def selectedId = providers.gradleProperty('nnModelId').getOrElse(defaultId ?: '')
-def knownLabels = ['v2-pro-gen52': 'V2-Pro Gen 52', 'v2-pro-gen148': 'V2-Pro Gen 148']
+def knownLabels = ['v2-pro-gen52': 'V2-Pro Gen 52', 'v2-pro-gen148': 'V2-Pro Gen 148', 'v2-large-gen51': 'V2-Large Gen 51']
 def label = providers.gradleProperty('nnModelLabel').getOrElse(knownLabels[selectedId] ?: selectedId)
 // Measured strength on the project scale (Standard = 1200). The New Game setup
 // shows it beside the model's name; a model without an entry shows no strength.
