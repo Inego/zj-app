@@ -224,6 +224,11 @@ android {
     // Empty keeps the dev-URL file / loopback behaviour.
     def escapedApiBaseUrl = bakedApiBaseUrl.replace('\\', '\\\\').replace('"', '\\"')
     buildConfigField 'String', 'API_BASE_URL', "\"${escapedApiBaseUrl}\""
+    // Per-decision policy timing. Debug builds always log it; a release test
+    // build opts in with -PnnTiming=true so a release-signed handset can be
+    // measured without installing a debug package.
+    def nnTiming = (findProperty('nnTiming') ?: 'false').toString().toBoolean()
+    buildConfigField 'boolean', 'NN_TIMING', "${nnTiming}"
   }
   buildFeatures {
     buildConfig = true
