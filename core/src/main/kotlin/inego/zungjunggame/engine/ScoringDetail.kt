@@ -1170,22 +1170,6 @@ internal object ScoringDetail {
             state.kongRobWindow &&
             state.lastDiscarded in 0 until NUM_TILE_TYPES
 
-    /**
-     * True while the opening table is still untouched: no post-deal wall draws, no kong
-     * supplement, no finalized discards in any river, and no melds (open or concealed)
-     * declared by any seat.
-     */
-    private fun isOpeningTableUntouched(state: GameState): Boolean {
-        if (state.liveWallSize != INITIAL_DECISION_LIVE_WALL_SIZE) return false
-        if (state.lastDrawWasKongSupplement) return false
-        for (p in 0 until NUM_PLAYERS) {
-            if (state.discards[p].isNotEmpty()) return false
-            val player = state.players[p]
-            if (player.meldCount != 0 || Deficiency.countOpenMelds(player) != 0) return false
-        }
-        return true
-    }
-
     private fun isBlessingOfHeavenContext(
         state: GameState,
         winner: Int,
@@ -1197,7 +1181,7 @@ internal object ScoringDetail {
             state.decisionType == DecisionType.ActOnHand &&
             state.lastDiscarder == -1 &&
             state.lastDiscarded == -1 &&
-            isOpeningTableUntouched(state)
+            state.isOpeningTableUntouched()
     }
 
     private fun isBlessingOfEarthContext(
@@ -1212,6 +1196,6 @@ internal object ScoringDetail {
             !state.kongRobWindow &&
             state.lastDiscarder == dealer &&
             state.lastDiscarded in 0 until NUM_TILE_TYPES &&
-            isOpeningTableUntouched(state)
+            state.isOpeningTableUntouched()
     }
 }

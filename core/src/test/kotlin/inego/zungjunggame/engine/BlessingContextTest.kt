@@ -222,6 +222,94 @@ class BlessingContextTest {
     }
 
     @Test
+    fun sameTileCachedUnderBlessingOfEarthIsRecomputedAfterClaimChain() {
+        val state = freshOpeningState(0)
+
+        // East (seat 0): two 9p (first and second discard), two 7m to pung later.
+        val east = state.players[0]
+        east.concealed[Tiles.DOT_9] = 2
+        east.concealed[Tiles.CHAR_7] = 2
+        east.concealed[Tiles.CHAR_1] = 1
+        east.concealed[Tiles.CHAR_2] = 1
+        east.concealed[Tiles.CHAR_3] = 1
+        east.concealed[Tiles.CHAR_4] = 1
+        east.concealed[Tiles.CHAR_5] = 1
+        east.concealed[Tiles.CHAR_6] = 1
+        east.concealed[Tiles.DOT_1] = 1
+        east.concealed[Tiles.DOT_2] = 1
+        east.concealed[Tiles.DOT_3] = 1
+        east.concealed[Tiles.BAMBOO_9] = 1
+
+        // Seat 1: chows East's first 9p with 7p+8p, then discards 7m (East pungs it).
+        val s1 = state.players[1]
+        s1.concealed[Tiles.DOT_7] = 1
+        s1.concealed[Tiles.DOT_8] = 1
+        s1.concealed[Tiles.CHAR_7] = 1
+        s1.concealed[Tiles.CHAR_1] = 1
+        s1.concealed[Tiles.CHAR_2] = 1
+        s1.concealed[Tiles.CHAR_3] = 1
+        s1.concealed[Tiles.CHAR_4] = 1
+        s1.concealed[Tiles.CHAR_5] = 1
+        s1.concealed[Tiles.CHAR_6] = 1
+        s1.concealed[Tiles.DOT_1] = 1
+        s1.concealed[Tiles.DOT_2] = 1
+        s1.concealed[Tiles.DOT_3] = 1
+        s1.concealed[Tiles.DOT_5] = 1
+
+        // Seat 2: untouched concealed hand waiting on 9p (All Sequences + Concealed = 10).
+        concealedAllSequencesWaiting9p(state.players[2])
+
+        // 1) East's opening 9p. Seat 1 claims the chow, but before the claim resolves
+        // seat 2 is queried while the table is untouched: Blessing of Earth is legal
+        // (10 + 155), and that score enters discardReactionHuCache[2].
+        state.applyChoice(Choice.discard(Tiles.DOT_9))
+        state.applyChoice(Choice.chow(Tiles.DOT_7))
+        assertEquals(2, state.currentPlayer)
+        val openingHu = state.enumerateChoices().asList().first { it.kind == ChoiceKind.Hu }
+        assertEquals(165, openingHu.huScore(), "opening table: 10 + 155")
+        state.applyChoice(Choice.pass()) // seat 2
+        state.applyChoice(Choice.pass()) // seat 3
+
+        // 2) Seat 1 discards 7m; East pungs it. Only the claimers' own caches are
+        // invalidated, and the wall stays at 69.
+        assertEquals(1, state.currentPlayer)
+        state.applyChoice(Choice.discard(Tiles.CHAR_7))
+        state.applyChoice(Choice.pass()) // seat 2
+        state.applyChoice(Choice.pass()) // seat 3
+        state.applyChoice(Choice.pung(Tiles.CHAR_7)) // seat 0
+
+        // 3) East discards the second 9p. Every per-seat key field matches the first 9p
+        // again, but the table is no longer untouched: the Hu must be 10, not 165.
+        assertEquals(0, state.currentPlayer)
+        state.applyChoice(Choice.discard(Tiles.DOT_9))
+        assertEquals(INITIAL_DECISION_LIVE_WALL_SIZE, state.liveWallSize)
+        assertEquals(0, state.lastDiscarder)
+
+        state.applyChoice(Choice.pass()) // seat 1
+        assertEquals(2, state.currentPlayer)
+        assertEquals(
+            10,
+            Scoring.computeHandScoreDetails(state, 2, includeClaimedDiscard = true).totalScore,
+            "uncached detailed score after the claim chain",
+        )
+
+        val hu = state.enumerateChoices().asList().first { it.kind == ChoiceKind.Hu }
+        assertEquals(10, hu.huScore(), "stale Blessing of Earth cache hit")
+
+        state.applyChoice(hu)
+        state.applyChoice(Choice.pass()) // seat 3
+
+        val ids = settlementIds(state)
+        assertTrue(PatternIds.ALL_SEQUENCES in ids)
+        assertTrue(PatternIds.CONCEALED_HAND in ids)
+        assertFalse(
+            PatternIds.BLESSING_OF_EARTH in ids,
+            "second 9p after the claim chain must not score Blessing of Earth, got $ids",
+        )
+        assertEquals(10, state.handScore)
+    }
+
+    @Test
     fun nonDealerSeatZeroDiscardAfterClaimIsNotBlessingOfEarth() {
         val state = freshOpeningState(2)
 

@@ -23,17 +23,26 @@ class GameStateCellChange {
     var oldValue: Int = 0
 }
 
+/**
+ * One cached Hu score. Every field above [score] is part of the key: the scorer reads
+ * all of them. [openingTableUntouched] is not covered by a per-seat [GameState.handRevisions]
+ * entry because Blessing of Earth also depends on the other seats' melds and rivers.
+ */
 class HuScoreCacheEntry {
     var valid: Boolean = false
     var handRevision: Int = 0
     var tile: Int = -1
     var liveWallSize: Int = -1
+    var lastDiscarded: Int = -1
     var lastDiscarder: Int = -1
     var lastDrawnPlayer: Int = -1
     var seabedPlayer: Int = -1
+    var eastSeat: Int = -1
     var decisionType: DecisionType = DecisionType.ActOnHand
+    var allowChickenHands: Boolean = false
     var lastDrawWasKongSupplement: Boolean = false
     var kongRobWindow: Boolean = false
+    var openingTableUntouched: Boolean = false
     var score: Int = -1
 }
 

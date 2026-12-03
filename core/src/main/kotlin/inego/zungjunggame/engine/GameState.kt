@@ -501,6 +501,26 @@ class GameState {
     fun canDeclareSelfDrawHu(actingSeat: Int = currentPlayer): Boolean =
         lastDiscarder < 0 || lastDrawnPlayer == actingSeat
 
+    /**
+     * True while the opening table is still untouched: no post-deal wall draws, no kong
+     * supplement, no finalized discards in any river, and no melds (open or concealed)
+     * declared by any seat.
+     *
+     * Blessing of Heaven (9.4.1) and Blessing of Earth (9.4.2) require this. It is also
+     * part of the Hu score cache key: another seat's claim can change this seat's score
+     * without touching this seat's [handRevisions] entry.
+     */
+    internal fun isOpeningTableUntouched(): Boolean {
+        if (liveWallSize != INITIAL_DECISION_LIVE_WALL_SIZE) return false
+        if (lastDrawWasKongSupplement) return false
+        for (p in 0 until NUM_PLAYERS) {
+            if (discards[p].isNotEmpty()) return false
+            val player = players[p]
+            if (player.meldCount != 0 || Deficiency.countOpenMelds(player) != 0) return false
+        }
+        return true
+    }
+
     /** Returns -1 if the current player cannot declare Hu on the current discard. */
     fun discardReactionHuScoreOrNegative(): Int {
         check(currentPlayer in 0 until NUM_PLAYERS)
@@ -627,6 +647,57 @@ class GameState {
         discardReactionHuCache[player].valid = false
     }
 
+    /**
+     * True when [cache] was filled for the same state inputs [Scoring.computeHandScoreValue]
+     * reads. The key is a superset for the self-draw and discard-reaction caches:
+     * [openingTableUntouched] covers every seat's melds and rivers, so another seat's claim
+     * can invalidate this seat's score without touching this seat's hand revision.
+     */
+    private fun huScoreCacheMatches(
+        cache: HuScoreCacheEntry,
+        player: Int,
+        tile: Int,
+        openingTableUntouched: Boolean,
+    ): Boolean =
+        cache.valid &&
+            cache.handRevision == handRevisions[player] &&
+            cache.tile == tile &&
+            cache.liveWallSize == liveWallSize &&
+            cache.lastDiscarded == lastDiscarded &&
+            cache.lastDiscarder == lastDiscarder &&
+            cache.lastDrawnPlayer == lastDrawnPlayer &&
+            cache.seabedPlayer == seabedPlayer &&
+            cache.eastSeat == eastSeat &&
+            cache.decisionType == decisionType &&
+            cache.allowChickenHands == allowChickenHands &&
+            cache.lastDrawWasKongSupplement == lastDrawWasKongSupplement &&
+            cache.kongRobWindow == kongRobWindow &&
+            cache.openingTableUntouched == openingTableUntouched
+
+    private fun storeHuScoreCache(
+        cache: HuScoreCacheEntry,
+        player: Int,
+        tile: Int,
+        openingTableUntouched: Boolean,
+        score: Int,
+    ) {
+        cache.valid = true
+        cache.handRevision = handRevisions[player]
+        cache.tile = tile
+        cache.liveWallSize = liveWallSize
+        cache.lastDiscarded = lastDiscarded
+        cache.lastDiscarder = lastDiscarder
+        cache.lastDrawnPlayer = lastDrawnPlayer
+        cache.seabedPlayer = seabedPlayer
+        cache.eastSeat = eastSeat
+        cache.decisionType = decisionType
+        cache.allowChickenHands = allowChickenHands
+        cache.lastDrawWasKongSupplement = lastDrawWasKongSupplement
+        cache.kongRobWindow = kongRobWindow
+        cache.openingTableUntouched = openingTableUntouched
+        cache.score = score
+    }
+
     internal fun selfDrawHuScoreOrNegativeForPlayer(player: Int): Int {
         check(player in 0 until NUM_PLAYERS)
 
@@ -635,32 +706,14 @@ class GameState {
             return if (score > 0) score else -1
         }
 
+        val openingTableUntouched = isOpeningTableUntouched()
         val cache = selfDrawHuCache[player]
-        if (cache.valid &&
-            cache.handRevision == handRevisions[player] &&
-            cache.liveWallSize == liveWallSize &&
-            cache.lastDiscarder == lastDiscarder &&
-            cache.lastDrawnPlayer == lastDrawnPlayer &&
-            cache.seabedPlayer == seabedPlayer &&
-            cache.decisionType == decisionType &&
-            cache.lastDrawWasKongSupplement == lastDrawWasKongSupplement &&
-            cache.kongRobWindow == kongRobWindow
-        ) {
+        if (huScoreCacheMatches(cache, player, -1, openingTableUntouched)) {
             return cache.score
         }
 
         val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = false)
-        cache.valid = true
-        cache.handRevision = handRevisions[player]
-        cache.tile = -1
-        cache.liveWallSize = liveWallSize
-        cache.lastDiscarder = lastDiscarder
-        cache.lastDrawnPlayer = lastDrawnPlayer
-        cache.seabedPlayer = seabedPlayer
-        cache.decisionType = decisionType
-        cache.lastDrawWasKongSupplement = lastDrawWasKongSupplement
-        cache.kongRobWindow = kongRobWindow
-        cache.score = if (score > 0) score else -1
+        storeHuScoreCache(cache, player, -1, openingTableUntouched, if (score > 0) score else -1)
         return cache.score
     }
 
@@ -673,31 +726,20 @@ class GameState {
             return if (score > 0) score else -1
         }
 
+        val openingTableUntouched = isOpeningTableUntouched()
         val cache = discardReactionHuCache[player]
-        if (cache.valid &&
-            cache.handRevision == handRevisions[player] &&
-            cache.tile == discardedTile &&
-            cache.liveWallSize == liveWallSize &&
-            cache.lastDiscarder == lastDiscarder &&
-            cache.seabedPlayer == seabedPlayer &&
-            cache.decisionType == decisionType &&
-            cache.lastDrawWasKongSupplement == lastDrawWasKongSupplement &&
-            cache.kongRobWindow == kongRobWindow
-        ) {
+        if (huScoreCacheMatches(cache, player, discardedTile, openingTableUntouched)) {
             return cache.score
         }
 
         val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = true)
-        cache.valid = true
-        cache.handRevision = handRevisions[player]
-        cache.tile = discardedTile
-        cache.liveWallSize = liveWallSize
-        cache.lastDiscarder = lastDiscarder
-        cache.seabedPlayer = seabedPlayer
-        cache.decisionType = decisionType
-        cache.lastDrawWasKongSupplement = lastDrawWasKongSupplement
-        cache.kongRobWindow = kongRobWindow
-        cache.score = if (score > 0) score else -1
+        storeHuScoreCache(
+            cache,
+            player,
+            discardedTile,
+            openingTableUntouched,
+            if (score > 0) score else -1,
+        )
         return cache.score
     }
 
