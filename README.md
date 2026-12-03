@@ -141,23 +141,23 @@ After a restored or started game, setup starts from that game’s rules. Edits y
 ### Neural bots and hints
 
 Standard Gradle builds include one bundled ONNX model. Launch Desktop as usual and
-pick **V2-Pro Gen 148-1389** in **Play against bots → New game**, under **Bot
+pick **V2-Large Gen 211-1400** in **Play against bots → New game**, under **Bot
 level**, **Hints**, or both. The figure after the name is the model's measured
 strength on the bot rating scale. **Strong** is the rated EV engine.
 **Omniscient** is available in the hints list.
 
 Saved selections for the bundled NN follow upgrades, including saves made with
-Gen 52. To promote a new release model, update the bundled version, label and
+Gen 52, Gen 148, or Gen 101. To promote a new release model, update the bundled version, label and
 rating in `gradle/onnx-policy.gradle` and track the matching ONNX file.
 
-To recreate the local Gen 52 export from its checkpoint, run this from `zj-app`
+To recreate the bundled Gen 211 export from its checkpoint, run this from `zj-app`
 in PowerShell with `torch`, `onnx`, and `onnxruntime` installed in the Python
 environment:
 
 ```powershell
-.\gradlew.bat :core:buildOnnxModel '-PnnCheckpoint=../nn-v2/2026-11-29/overnight-20261128/gen-52/rl.pt' '-PnnPython=../.venv-nn/Scripts/python.exe'
+.\gradlew.bat :core:buildOnnxModel '-PnnCheckpoint=../nn-v2/2026-12-03/belief-rl/gen-211/rl.pt' '-PnnPython=../.venv-nn/Scripts/python.exe'
 New-Item -ItemType Directory -Force onnx-models | Out-Null
-Copy-Item core/build/onnx/strong.onnx onnx-models/v2-pro-gen52.onnx
+Copy-Item core/build/onnx/strong.onnx onnx-models/v2-large-gen211.onnx
 ```
 
 Pass `-PnnModelsDir=onnx-models` (or another directory) to opt in to local
@@ -195,7 +195,7 @@ elsewhere.
 
 ## Controls
 
-Computer seats play automatically (paced by tile animations); the game only waits for your choices. New Game lists each bot level with its rating on the project scale: **Novice-796**, **Beginner-943**, **Standard-1200** (the full heuristic policy, **DefaultEngine**) and **Strong-1300** (the Ev expected-value policy, linear and match-unaware), plus any bundled neural model with its measured strength (for example **V2-Pro Gen 52-1375**). Beginner and Novice play regular hands only, ignore scoring patterns, and read tiles more simply. The **Hints** setting offers **Standard bot-1200** advice (**DefaultEngine**, refined by desktop MC playouts), **Strong-1300** advice (the same Ev policy, ranking only), bundled models, **Omniscient** perfect-information search (always last), or off; hints show every co-best option deterministically. Ctrl+Space AI assist follows the selected bot level.
+Computer seats play automatically (paced by tile animations); the game only waits for your choices. New Game lists each bot level with its rating on the project scale: **Novice-796**, **Beginner-943**, **Standard-1200** (the full heuristic policy, **DefaultEngine**) and **Strong-1300** (the Ev expected-value policy, linear and match-unaware), plus any bundled neural model with its measured strength (for example **V2-Large Gen 211-1400**). Beginner and Novice play regular hands only, ignore scoring patterns, and read tiles more simply. The **Hints** setting offers **Standard bot-1200** advice (**DefaultEngine**, refined by desktop MC playouts), **Strong-1300** advice (the same Ev policy, ranking only), bundled models, **Omniscient** perfect-information search (always last), or off; hints show every co-best option deterministically. Ctrl+Space AI assist follows the selected bot level.
 
 **Mouse / touch**
 

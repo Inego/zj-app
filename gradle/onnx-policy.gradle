@@ -28,27 +28,29 @@ def exportOnnx = tasks.register('buildOnnxModel', Exec) {
   }
 }
 
-def bundledDefaults = ['v2-pro-gen148': ['V2-Pro Gen 148', '1389'], 'v2-large-gen51': ['V2-Large Gen 51', '']]
-def bundledVersion = providers.gradleProperty('nnBundledVersion').getOrElse('v2-pro-gen148')
+def bundledDefaults = ['v2-large-gen211': ['V2-Large Gen 211', '1400'], 'v2-large-gen101': ['V2-Large Gen 101', '1397'], 'v2-pro-gen148': ['V2-Pro Gen 148', '1389'], 'v2-large-gen51': ['V2-Large Gen 51', '']]
+def bundledVersion = providers.gradleProperty('nnBundledVersion').getOrElse('v2-large-gen211')
 def bundledLabel = providers.gradleProperty('nnBundledLabel').getOrElse(bundledDefaults[bundledVersion]?[0] ?: bundledVersion)
 def bundledRating = providers.gradleProperty('nnBundledRating').getOrElse(bundledDefaults[bundledVersion]?[1] ?: '')
 def bundledWeights = rootProject.file("onnx-models/${bundledVersion}.onnx")
 def candidateDirectory = providers.gradleProperty('nnModelsDir')
 def candidateId = { id ->
-  id in ['v2-pro-gen52', 'v2-pro-gen148'] ? "candidate-${id}".toString() : id
+  id in ['v2-pro-gen52', 'v2-pro-gen148', 'v2-large-gen101', 'v2-large-gen211'] ? "candidate-${id}".toString() : id
 }
 def selectedModel = checkpoint.present ? rootProject.file(checkpoint.get()) :
     (prebuilt.present ? rootProject.file(prebuilt.get()) : null)
 def defaultId = checkpoint.present ? selectedModel.parentFile.name : selectedModel?.name?.replaceFirst(/\.onnx$/, '')
 if (defaultId == 'gen-52') defaultId = 'v2-pro-gen52'
+if (defaultId == 'gen-101') defaultId = 'v2-large-gen101'
 if (defaultId == 'gen-148') defaultId = 'v2-pro-gen148'
+if (defaultId == 'gen-211') defaultId = 'v2-large-gen211'
 def selectedId = providers.gradleProperty('nnModelId').getOrElse(defaultId ?: '')
-def knownLabels = ['v2-pro-gen52': 'V2-Pro Gen 52', 'v2-pro-gen148': 'V2-Pro Gen 148', 'v2-large-gen51': 'V2-Large Gen 51']
+def knownLabels = ['v2-pro-gen52': 'V2-Pro Gen 52', 'v2-pro-gen148': 'V2-Pro Gen 148', 'v2-large-gen51': 'V2-Large Gen 51', 'v2-large-gen101': 'V2-Large Gen 101', 'v2-large-gen211': 'V2-Large Gen 211']
 def label = providers.gradleProperty('nnModelLabel').getOrElse(knownLabels[selectedId] ?: selectedId)
 // Measured strength on the project scale (Standard = 1200). The New Game setup
 // shows it beside the model's name; a model without an entry shows no strength.
 // An unmeasured model must not claim a rating, so absence is the honest default.
-def knownRatings = ['v2-pro-gen52': '1375', 'v2-pro-gen148': '1389']
+def knownRatings = ['v2-pro-gen52': '1375', 'v2-pro-gen148': '1389', 'v2-large-gen101': '1397', 'v2-large-gen211': '1400']
 def selectedRating = providers.gradleProperty('nnModelRating').getOrElse(knownRatings[selectedId] ?: '')
 def directoryModels = rootProject.fileTree(candidateDirectory.map { rootProject.file(it) }.getOrElse(rootProject.file('onnx-models'))) {
   if (!candidateDirectory.present) exclude '**'
