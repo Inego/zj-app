@@ -36,20 +36,19 @@ class GameState {
      * took [liveWallSize] to 0. `-1` while the wall still holds tiles.
      *
      * Their discard is the **riverbed**: the only discard that can score
-     * [PatternIds.FINAL_DISCARD] (9.1.2). Recorded here because [lastDrawnPlayer] is
-     * cleared by that very discard, and because a later discard — after the riverbed
-     * was claimed for pung/chow — must **not** score 9.1.2 a second time.
+     * [PatternIds.FINAL_DISCARD] (9.1.2). The riverbed may only be won, never claimed
+     * for pung, kong, or chow, so no later empty-wall discard can occur.
      */
     var seabedPlayer: Int = -1
         internal set
     /**
-     * True once the hand is over: a win, or the wall ran out and nobody claimed the
+     * True once the hand is over: a win, or the wall ran out and nobody won on the
      * riverbed.
      *
      * An empty wall is **not** on its own an end of hand — [isTerminal] combines this
      * with [handScore]. After the seabed draw the seabed player still owes a discard
-     * everyone may win on (9.1.2), and after the wall is empty the hand can still
-     * continue through claims until a discard finally goes unclaimed.
+     * everyone may win on (9.1.2); if nobody does, the hand is a draw because claims
+     * are not allowed once the live wall is empty.
      */
     var handEnded: Boolean = false
         internal set
@@ -324,32 +323,38 @@ class GameState {
             // Small-exposed-kong rob: Hu or Pass only (no pung/chow/kong).
             if (reactionContext.kongRobWindow) return out
 
-            if (ps.concealed[discardedTile] >= 2) {
-                out.pushBack(Choice.pung(discardedTile))
-            }
-            if (ps.concealed[discardedTile] >= 3 && reactionContext.liveWallSize > 0) {
-                out.pushBack(Choice.kong(discardedTile))
-            }
-
-            val nextAfterDiscarder = (reactionContext.sourceSeat + 1) % NUM_PLAYERS
-            if (seat == nextAfterDiscarder && discardedTile < 27) {
-                val rank = discardedTile % 9
-
-                if (rank >= 2) {
-                    val first = discardedTile - 2
-                    if (ps.concealed[first] > 0 && ps.concealed[first + 1] > 0) {
-                        out.pushBack(Choice.chow(first))
-                    }
+            // Official ZJ: the riverbed discard (empty live wall) may only be won,
+            // never claimed for pung, kong, or chow; with no win the hand is a draw.
+            if (reactionContext.liveWallSize > 0) {
+                if (ps.concealed[discardedTile] >= 2) {
+                    out.pushBack(Choice.pung(discardedTile))
                 }
-                if (rank in 1..7) {
-                    val first = discardedTile - 1
-                    if (ps.concealed[first] > 0 && ps.concealed[first + 2] > 0) {
-                        out.pushBack(Choice.chow(first))
-                    }
+                if (ps.concealed[discardedTile] >= 3) {
+                    out.pushBack(Choice.kong(discardedTile))
                 }
-                if (rank <= 6) {
-                    if (ps.concealed[discardedTile + 1] > 0 && ps.concealed[discardedTile + 2] > 0) {
-                        out.pushBack(Choice.chow(discardedTile))
+
+                val nextAfterDiscarder = (reactionContext.sourceSeat + 1) % NUM_PLAYERS
+                if (seat == nextAfterDiscarder && discardedTile < 27) {
+                    val rank = discardedTile % 9
+
+                    if (rank >= 2) {
+                        val first = discardedTile - 2
+                        if (ps.concealed[first] > 0 && ps.concealed[first + 1] > 0) {
+                            out.pushBack(Choice.chow(first))
+                        }
+                    }
+                    if (rank in 1..7) {
+                        val first = discardedTile - 1
+                        if (ps.concealed[first] > 0 && ps.concealed[first + 2] > 0) {
+                            out.pushBack(Choice.chow(first))
+                        }
+                    }
+                    if (rank <= 6) {
+                        if (ps.concealed[discardedTile + 1] > 0 &&
+                            ps.concealed[discardedTile + 2] > 0
+                        ) {
+                            out.pushBack(Choice.chow(discardedTile))
+                        }
                     }
                 }
             }

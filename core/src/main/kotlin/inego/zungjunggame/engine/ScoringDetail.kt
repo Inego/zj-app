@@ -1146,9 +1146,9 @@ internal object ScoringDetail {
     /**
      * Win on the **riverbed**: the discard of the seat that drew the seabed.
      *
-     * Keys on [GameState.seabedPlayer], not on the empty wall alone: once the riverbed
-     * is claimed for pung/chow the hand continues, and that claimer's own discard is
-     * equally "a discard with an empty wall" but is **not** the riverbed.
+     * Keys on [GameState.seabedPlayer], not on the empty wall alone. The riverbed may
+     * only be won (no pung/kong/chow claims once the live wall is empty), so this is
+     * the only empty-wall discard it can match.
      */
     private fun isFinalDiscardContext(state: GameState, includeClaimedDiscard: Boolean): Boolean =
         includeClaimedDiscard &&

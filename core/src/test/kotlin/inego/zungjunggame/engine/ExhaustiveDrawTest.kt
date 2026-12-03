@@ -10,9 +10,9 @@ import kotlin.test.assertTrue
  * End of hand on an exhausted wall.
  *
  * The wall running out is **not** the end of the hand: the seat that drew the
- * **seabed** (the last live wall tile) must still discard the **riverbed**, and the
- * other seats may win on it (Final Discard, 9.1.2) or claim it for pung/chow. The hand
- * ends only once a discard goes unclaimed with nothing left to draw.
+ * **seabed** (the last live wall tile) must still discard the **riverbed**. The other
+ * seats may only win on it (Final Discard, 9.1.2) — pung, kong, and chow are not
+ * allowed once the live wall is empty. With no win, the riverbed ends the hand as a draw.
  *
  * Regression guard for the bug where the seabed tile stayed parked in the drawer's
  * hand for the whole table to see, because the hand was declared over the moment the
@@ -76,7 +76,7 @@ class ExhaustiveDrawTest {
         assertEquals(DecisionType.ReactToDiscard, state.decisionType)
         assertEquals(0, state.liveWallSize)
         assertEquals(0, state.lastDiscarder)
-        assertFalse(state.isTerminal(), "the riverbed must stay open for claims")
+        assertFalse(state.isTerminal(), "the riverbed must stay open for a winning reaction")
         assertEquals(
             emptyList(),
             state.discards[0],
@@ -114,50 +114,15 @@ class ExhaustiveDrawTest {
         assertEquals(-1, drawnTileForDisplay(state, 0))
     }
 
-    /**
-     * Only the seabed player's own discard is the riverbed. After a pung on the
-     * riverbed the hand continues, and the claimer's later discard must not score
-     * 9.1.2 a second time.
-     */
-    @Test
-    fun discardAfterClaimingRiverbedIsNotFinalDiscard() {
-        val state = seabedTurnState(witnessWaitsOn = Tiles.BAMBOO_9)
-        state.applyChoice(Choice.discard(Tiles.DOT_9))
-
-        // Seat 1 passes on the riverbed (it waits on 9b); seat 2 pungs it.
-        state.applyChoice(Choice.pass())
-        state.applyChoice(Choice.pung(Tiles.DOT_9))
-        state.applyChoice(Choice.pass())
-
-        assertEquals(DecisionType.ActOnHand, state.decisionType)
-        assertEquals(2, state.currentPlayer)
-        assertEquals(0, state.seabedPlayer, "the seabed seat does not move on a claim")
-
-        // Seat 2 discards the tile seat 1 waits on: a win, but not on the riverbed.
-        // Reaction order runs from the discarder clockwise (3, 0, 1).
-        state.applyChoice(Choice.discard(Tiles.BAMBOO_9))
-        assertEquals(3, state.currentPlayer)
-        state.applyChoice(Choice.pass())
-        state.applyChoice(Choice.pass())
-        val hu = state.enumerateChoices().asList().first { it.kind == ChoiceKind.Hu }
-        state.applyChoice(hu)
-
-        assertTrue(state.isTerminal())
-        assertEquals(1, state.winnerSeat)
-        val ids = Scoring.computeHandScoreDetails(state).components.map { it.id }
-        assertFalse(PatternIds.FINAL_DISCARD in ids, "only the riverbed scores 9.1.2, got $ids")
-    }
-
     // --- fixtures -------------------------------------------------------
 
     /**
      * Seat 0 has just drawn the seabed: the wall held a single 9p, which completes
      * four triplets and a pair, and seat 3's discard went unclaimed.
      *
-     * Seat 1 is the witness, waiting on [witnessWaitsOn] (a lone 9p or 9b). Seat 2
-     * holds two 9p so it can pung the riverbed, and a spare 9b to discard after.
+     * Seat 1 is the witness, waiting on 9p.
      */
-    private fun seabedTurnState(witnessWaitsOn: Int = Tiles.DOT_9): GameState {
+    private fun seabedTurnState(): GameState {
         val state = GameState()
         state.eastSeat = 0
         state.allowChickenHands = false
@@ -165,9 +130,7 @@ class ExhaustiveDrawTest {
         state.wall[LIVE_WALL_DRAWABLE_SIZE - 1] = Tiles.DOT_9
 
         tripletsAndSingle(state.players[0], Tiles.DOT_9)
-        tripletsAndSingle(state.players[1], witnessWaitsOn)
-        state.players[2].concealed[Tiles.DOT_9] = 2
-        state.players[2].concealed[Tiles.BAMBOO_9] = 1
+        tripletsAndSingle(state.players[1], Tiles.DOT_9)
         for (player in state.players) player.activeConcealedTileCount = -1
 
         // Everything passes on seat 3's discard, so seat 0 draws the seabed.

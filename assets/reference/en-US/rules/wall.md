@@ -28,8 +28,11 @@ After the seabed is drawn, that player's **discard** (if no one has won
 yet) is the **riverbed**. Winning on that discard is
 [Final Discard (9.1.2)](pattern-9.1.2).
 
+Only a win is legal on the riverbed: it cannot be claimed for pung, kong,
+or chow.
+
 ## Draw (no-win)
 
 If the live wall is exhausted without a win — typically after the
-seabed player discards and no one claims the riverbed — the hand is a
+seabed player discards and no one wins on the riverbed — the hand is a
 **draw** (no-win). No one scores a winning hand.
