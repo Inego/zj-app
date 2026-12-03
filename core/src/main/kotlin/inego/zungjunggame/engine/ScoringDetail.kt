@@ -295,21 +295,31 @@ internal object ScoringDetail {
             return 480
         }
 
-        if (facts.totalMeldedSets == 0 && HuCheck.isSevenPairsHand(ps.concealed)) {
-            var add = 30
-            var overCap = 0
-            if (facts.noTerminals) add += 5
-            if (facts.allHonors) add += 320
-            if (facts.mixedOneSuit) add += 40
-            if (facts.pureOneSuit) add += 80
-            val term = greaterTerminalsGroupScore(facts)
-            if (term > 320) overCap = max(overCap, term) else add += term
-            return if (overCap > 0) overCap else min(add, 320)
-        }
+        val sevenPairsScore =
+            if (facts.totalMeldedSets == 0 && HuCheck.isSevenPairsHand(ps.concealed)) {
+                var add = 30
+                var overCap = 0
+                if (facts.noTerminals) add += 5
+                if (facts.allHonors) add += 320
+                if (facts.mixedOneSuit) add += 40
+                if (facts.pureOneSuit) add += 80
+                val term = greaterTerminalsGroupScore(facts)
+                if (term > 320) overCap = max(overCap, term) else add += term
+                val score = if (overCap > 0) overCap else min(add, 320)
+                // Almost all Seven Pairs hands cannot also form 4 sets + pair; check cheaply
+                // (even when `knownWinningShape` is true, since that may hold via Seven Pairs
+                // alone) before falling through to regular decomposition.
+                if (!HuCheck.canDecompose(ps.concealed, 4)) return score
+                score
+            } else {
+                0
+            }
 
         val setsNeeded = 4 - facts.totalMeldedSets
         if (setsNeeded !in 0..4) return 0
-        if (!knownWinningShape && !HuCheck.canDecompose(ps.concealed, setsNeeded)) return 0
+        if (sevenPairsScore == 0 && !knownWinningShape && !HuCheck.canDecompose(ps.concealed, setsNeeded)) {
+            return 0
+        }
 
         System.arraycopy(ps.concealed, 0, s.workCounts, 0, NUM_TILE_TYPES)
         if (facts.meldedChows > 0) {
@@ -341,7 +351,7 @@ internal object ScoringDetail {
             seatWindTile = seatWindTile,
             claimedDiscard = claimedDiscard,
             s = s,
-            bestSoFar = -1,
+            bestSoFar = if (sevenPairsScore > 0) sevenPairsScore else -1,
         )
         if (best < 0) return 0
         if (best == 0) return if (allowChickenHands) 1 else 0

@@ -54,8 +54,21 @@ object Scoring {
             return ScoringDetail.computeNineGatesDetails()
         }
 
-        if (facts.isConcealed && HuCheck.isSevenPairsHand(ps.concealed)) {
-            return ScoringDetail.computeSevenPairsDetails(facts)
+        // Seven Pairs — may also admit a higher-scoring regular 4-sets+pair decomposition
+        // (e.g. concealed Four Identical Sequences 5.1.4 or Two Identical Sequences Twice 5.1.2).
+        if (facts.totalMeldedSets == 0 && HuCheck.isSevenPairsHand(ps.concealed)) {
+            val sevenPairs = ScoringDetail.computeSevenPairsDetails(facts)
+            if (HuCheck.canDecompose(ps.concealed, 4)) {
+                val regular = ScoringDetail.computeBestRegularHandDetails(
+                    ps,
+                    facts,
+                    SeatWinds.tileForPlayer(playerIndex, eastSeat),
+                    allowChickenHands = allowChickenHands,
+                    claimedDiscard = claimedDiscard,
+                )
+                if (regular.totalScore > sevenPairs.totalScore) return regular
+            }
+            return sevenPairs
         }
 
         return ScoringDetail.computeBestRegularHandDetails(
