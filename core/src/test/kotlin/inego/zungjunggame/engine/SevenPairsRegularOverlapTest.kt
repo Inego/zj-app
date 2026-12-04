@@ -131,7 +131,7 @@ class SevenPairsRegularOverlapTest {
         assertAllScorersAgree(
             ps = hand("EE SS WW NN RR GG BB"),
             expectedScore = 320,
-            expectedPatterns = listOf(PatternIds.SEVEN_PAIRS, PatternIds.ALL_HONORS),
+            expectedPatterns = listOf(PatternIds.ALL_HONORS),
         )
     }
 

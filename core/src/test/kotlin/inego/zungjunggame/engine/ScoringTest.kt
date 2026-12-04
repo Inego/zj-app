@@ -145,7 +145,7 @@ class ScoringTest {
             "All Honors has no terminal, so 8.1.1 must not score: $ids",
         )
         assertEquals(320, details.totalScore, "components: $ids")
-        assertEquals(620, details.uncappedTotal, "components: $ids")
+        assertEquals(320, details.uncappedTotal, "components: $ids")
     }
 
     @Test
@@ -162,6 +162,86 @@ class ScoringTest {
         assertTrue(
             details.components.any { it.id == PatternIds.MIXED_LESSER_TERMINALS },
             "a terminal chow plus honors is still Mixed Lesser Terminals: ${details.components}",
+        )
+    }
+
+    // --- ZJR-007: 320-point Listed Limit hands score only their pattern ---------
+
+    @Test
+    fun smallFourWindsScoresOnlyItsListedPattern() {
+        // 123m EEE SSS WWW NN
+        assertListedLimit(hand("123m EEESSSWWWNN"), PatternIds.SMALL_FOUR_WINDS)
+    }
+
+    @Test
+    fun allHonorsRegularScoresOnlyItsListedPattern() {
+        // EEE SSS WWW RRR GG
+        assertListedLimit(hand("EEESSSWWWRRRGG"), PatternIds.ALL_HONORS)
+    }
+
+    @Test
+    fun allHonorsSevenPairsScoresOnlyItsListedPattern() {
+        // EE SS WW NN RR GG BB
+        assertListedLimit(hand("EE SS WW NN RR GG BB"), PatternIds.ALL_HONORS)
+    }
+
+    @Test
+    fun compoundLimitBelowTheListedThresholdKeepsAllPatterns() {
+        // Official Ex8 core patterns: Pure One-Suit 80 + Three Consecutive
+        // Triplets 100 + Four Concealed Triplets 125 + All Triplets 30 +
+        // Concealed Hand 5 = 340, plus No Terminals 5 = 345, capped to 320.
+        // No single pattern reaches 320, so nothing is dropped.
+        val ps = hand("222p 666p 777p 888p 33p")
+
+        val details = Scoring.computeHandScoreDetails(ps, playerIndex = 0, allowChickenHands = false)
+        assertEquals(320, details.totalScore, "components: ${details.components}")
+        assertEquals(345, details.uncappedTotal, "components: ${details.components}")
+        assertTrue(details.components.size >= 5, "components: ${details.components}")
+    }
+
+    @Test
+    fun listedLimitHandIgnoresContextualIncidentals() {
+        // Final Draw (+10) would stack on an ordinary hand, but a Listed Limit
+        // hand scores only its single 320 pattern.
+        val state = GameState()
+        state.decisionType = DecisionType.ActOnHand
+        state.currentPlayer = 0
+        state.lastDrawnPlayer = 0
+        state.liveWallSize = 0
+        state.players[0] = hand("EEESSSWWWRRRGG")
+
+        val details = Scoring.computeHandScoreDetails(state, winner = 0, includeClaimedDiscard = false)
+        assertEquals(320, details.totalScore, "components: ${details.components}")
+        assertEquals(320, details.uncappedTotal, "components: ${details.components}")
+        assertEquals(
+            listOf(PatternIds.ALL_HONORS),
+            details.components.map { it.id },
+            "9.x incidentals do not attach to a Listed Limit hand",
+        )
+        assertEquals(
+            320,
+            Scoring.computeHandScoreValue(state, winner = 0, includeClaimedDiscard = false),
+        )
+    }
+
+    private fun assertListedLimit(ps: PlayerState, expectedId: String) {
+        val details = Scoring.computeHandScoreDetails(ps, playerIndex = 0, allowChickenHands = false)
+        assertEquals(320, details.totalScore, "components: ${details.components}")
+        assertEquals(
+            320,
+            details.uncappedTotal,
+            "a listed limit hand has no uncapped overflow: ${details.components}",
+        )
+        assertEquals(
+            listOf(expectedId),
+            details.components.map { it.id },
+            "a listed limit hand scores only its single highest pattern",
+        )
+        assertEquals(320, details.components.single().points)
+        assertEquals(
+            320,
+            Scoring.computeHandScoreValue(ps, playerIndex = 0, allowChickenHands = false),
+            "fast path must agree with the detailed scorer",
         )
     }
 

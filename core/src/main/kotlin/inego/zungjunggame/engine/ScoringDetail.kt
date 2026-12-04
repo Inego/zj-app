@@ -8,6 +8,8 @@ internal object ScoringDetail {
 
     class ScoreBuildState {
         var additiveScore: Int = 0
+
+        /** Highest listed-limit pattern (>= 320). When set, only that pattern scores. */
         var maxOverCapScore: Int = 0
         var maxOverCapId: String = ""
         var maxOverCapArgs: List<Any> = emptyList()
@@ -17,7 +19,9 @@ internal object ScoringDetail {
             if (patternScore <= 0) return
             val args = if (formatArgs.isEmpty()) emptyList() else formatArgs.toList()
 
-            if (patternScore > 320) {
+            // A pattern worth 320 or more makes this a Listed Limit hand: only
+            // the single highest-valued pattern scores (official ZJ v3.3).
+            if (patternScore >= 320) {
                 if (patternScore > maxOverCapScore) {
                     maxOverCapScore = patternScore
                     maxOverCapId = id
@@ -268,7 +272,7 @@ internal object ScoringDetail {
             knownWinningShape = true,
             winningTile = winningTile,
         )
-        if (patterned > 320) return patterned
+        if (patterned >= 320) return patterned
 
         var contextualBonus = 0
         if (isFinalDrawContext(state, winner, includeClaimedDiscard)) contextualBonus += 10
@@ -316,7 +320,7 @@ internal object ScoringDetail {
                 if (facts.mixedOneSuit) add += 40
                 if (facts.pureOneSuit) add += 80
                 val term = greaterTerminalsGroupScore(facts)
-                if (term > 320) overCap = max(overCap, term) else add += term
+                if (term >= 320) overCap = max(overCap, term) else add += term
                 val score = if (overCap > 0) overCap else min(add, 320)
                 // Almost all Seven Pairs hands cannot also form 4 sets + pair; check cheaply
                 // (even when `knownWinningShape` is true, since that may hold via Seven Pairs
@@ -529,7 +533,7 @@ internal object ScoringDetail {
 
         if (totalChows >= 2) {
             val idSeq = identicalSequencesGroupScore(chowCounts)
-            if (idSeq > 320) {
+            if (idSeq >= 320) {
                 if (idSeq > overCap) overCap = idSeq
             } else {
                 add += idSeq
@@ -542,7 +546,7 @@ internal object ScoringDetail {
         }
 
         val term = terminalsGroupScorePrimitive(facts, totalChows > 0, setCount, setTypes, setBases, pairTile)
-        if (term > 320) {
+        if (term >= 320) {
             if (term > overCap) overCap = term
         } else {
             add += term

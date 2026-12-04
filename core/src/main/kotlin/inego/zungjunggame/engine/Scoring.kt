@@ -214,7 +214,7 @@ object Scoring {
             claimedDiscard = claimedDiscard,
             winningTile = winningTile,
         )
-        if (patterned.totalScore > 320) return patterned
+        if (patterned.totalScore >= 320) return patterned
 
         val chickenDetails =
             if (patterned.totalScore > 0) {
