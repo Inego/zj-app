@@ -255,11 +255,17 @@ class GameState {
 
     /**
      * Lowest tile type with four concealed copies that is still undeclared and not
-     * [declinedConcealedKong], or -1 if none (or wall empty — no supplement draw).
+     * [declinedConcealedKong], or -1 if none.
+     *
+     * A kong may only follow a draw (including a kong supplement) or East's
+     * opening 14 tiles. After chow/pung the claim replaced the draw, so the
+     * claimer must discard instead. An empty wall also returns -1: there is no
+     * supplement draw to replace the kong tile.
      */
     fun nextPendingConcealedKongTile(actingSeat: Int = currentPlayer): Int {
         if (decisionType != DecisionType.ActOnHand) return -1
         if (liveWallSize <= 0) return -1
+        if (!canDeclareSelfDrawHu(actingSeat)) return -1
         val ps = players[actingSeat]
         for (tile in 0 until NUM_TILE_TYPES) {
             if (ps.concealed[tile] == 4 && !declinedConcealedKong[tile]) return tile
@@ -270,7 +276,10 @@ class GameState {
     /** Enumerate every legal action for [actingSeat] on an ActOnHand turn. */
     fun enumerateHandActions(actingSeat: Int, out: ChoiceList = ChoiceList()): ChoiceList {
         out.clear()
-        if (canDeclareSelfDrawHu(actingSeat)) {
+        // `canDeclareSelfDrawHu` is exactly "this turn follows a draw or is the
+        // opening hand"; a claim leaves it false and forbids kong as well.
+        val turnStartedWithDraw = canDeclareSelfDrawHu(actingSeat)
+        if (turnStartedWithDraw) {
             val huScore = selfDrawHuScoreOrNegativeForPlayer(actingSeat)
             if (huScore >= 0) {
                 out.pushBack(Choice.hu(huScore))
@@ -294,7 +303,8 @@ class GameState {
 
             if (concealedCount == 1 &&
                 ps.pungsKongs[tile] == PlayerState.PK_OPEN_PUNG &&
-                liveWallSize > 0
+                liveWallSize > 0 &&
+                turnStartedWithDraw
             ) {
                 out.pushBack(Choice.promoteKong(tile))
             }

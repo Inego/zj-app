@@ -142,6 +142,53 @@ class ConcealedKongGateTest {
         assertFalse(state.enumerateChoices().asList().any { it.kind == ChoiceKind.ConcealedKong })
     }
 
+    @Test
+    fun noConcealedKongAfterClaimingADiscard() {
+        val state = actOnHandAfterClaim()
+        state.players[1].concealed[Tiles.EAST] = 4
+
+        assertEquals(-1, state.nextPendingConcealedKongTile(1))
+        val choices = state.enumerateChoices().asList()
+        assertFalse(choices.any { it.kind == ChoiceKind.ConcealedKong || it.kind == ChoiceKind.Keep })
+        assertTrue(choices.any { it.kind == ChoiceKind.Discard })
+    }
+
+    @Test
+    fun noPromoteKongAfterClaimingADiscard() {
+        val state = actOnHandAfterClaim()
+        state.players[1].pungsKongs[Tiles.EAST] = PlayerState.PK_OPEN_PUNG
+        state.players[1].concealed[Tiles.EAST] = 1
+
+        val choices = state.enumerateChoices().asList()
+        assertFalse(choices.any { it.kind == ChoiceKind.PromoteKong })
+        assertTrue(choices.any { it.kind == ChoiceKind.Discard && it.tile() == Tiles.EAST })
+    }
+
+    @Test
+    fun drawStillAllowsConcealedKong() {
+        val state = GameState()
+        state.decisionType = DecisionType.ActOnHand
+        state.currentPlayer = 1
+        state.liveWallSize = 40
+        state.lastDiscarder = 0
+        state.lastDrawnPlayer = 1
+        state.players[1].concealed[Tiles.EAST] = 4
+
+        assertEquals(Tiles.EAST, state.nextPendingConcealedKongTile(1))
+        assertTrue(state.enumerateChoices().asList().any { it.kind == ChoiceKind.ConcealedKong })
+    }
+
+    private fun actOnHandAfterClaim(): GameState {
+        val state = GameState()
+        state.decisionType = DecisionType.ActOnHand
+        state.currentPlayer = 1
+        state.liveWallSize = 40
+        // Seat 0 discarded, seat 1 claimed it: no draw behind this turn.
+        state.lastDiscarder = 0
+        state.lastDrawnPlayer = -1
+        return state
+    }
+
     private fun actOnHandWithFours(vararg fourTiles: Int): GameState {
         val state = GameState()
         state.decisionType = DecisionType.ActOnHand
