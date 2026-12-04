@@ -100,6 +100,36 @@ class ExhaustiveDrawTest {
     }
 
     @Test
+    fun riverbedOffersOnlyHuOrPass() {
+        val state = riverbedWindowState()
+        val context = ReactionContext.fromState(state) ?: error("riverbed is a reaction window")
+
+        // The acting seat is next after the seabed player (seat 1). It can win, and
+        // would also be able to chow 7p-8p-9p with a live wall.
+        val witness = state.enumerateChoices().asList()
+        assertTrue(
+            witness.any { it.kind == ChoiceKind.Hu },
+            "the riverbed must still be winnable, got $witness",
+        )
+        assertTrue(
+            witness.none {
+                it.kind == ChoiceKind.Pung ||
+                    it.kind == ChoiceKind.Kong ||
+                    it.kind == ChoiceKind.Chow
+            },
+            "the riverbed must not be claimable, got $witness",
+        )
+
+        // Seat 2 holds three 9p: no pung or kong may be offered either.
+        val pungHolder = state.enumerateReactions(context, 2).asList()
+        assertEquals(
+            listOf(ChoiceKind.Pass),
+            pungHolder.map { it.kind },
+            "three 9p must not be punged or konged on the riverbed",
+        )
+    }
+
+    @Test
     fun unclaimedRiverbedEndsHandAsDraw() {
         val state = seabedTurnState()
         state.applyChoice(Choice.discard(Tiles.DOT_9))
@@ -120,7 +150,9 @@ class ExhaustiveDrawTest {
      * Seat 0 has just drawn the seabed: the wall held a single 9p, which completes
      * four triplets and a pair, and seat 3's discard went unclaimed.
      *
-     * Seat 1 is the witness, waiting on 9p.
+     * Seat 1 is the witness: `111p 222p 111s 7p8p 55p` wins on 9p and would be able
+     * to chow it with a live wall. Seat 2 holds three 9p, so pung and kong would be
+     * legal there too.
      */
     private fun seabedTurnState(): GameState {
         val state = GameState()
@@ -130,7 +162,8 @@ class ExhaustiveDrawTest {
         state.wall[LIVE_WALL_DRAWABLE_SIZE - 1] = Tiles.DOT_9
 
         tripletsAndSingle(state.players[0], Tiles.DOT_9)
-        tripletsAndSingle(state.players[1], Tiles.DOT_9)
+        witnessWaitingOn9p(state.players[1])
+        state.players[2].concealed[Tiles.DOT_9] = 3
         for (player in state.players) player.activeConcealedTileCount = -1
 
         // Everything passes on seat 3's discard, so seat 0 draws the seabed.
@@ -156,5 +189,18 @@ class ExhaustiveDrawTest {
         hand.concealed[Tiles.BAMBOO_1] = 3
         hand.concealed[Tiles.BAMBOO_2] = 3
         hand.concealed[single] = 1
+    }
+
+    /**
+     * `111p 222p 111s 7p8p 55p` — wins on 9p, and would allow a 7p-8p-9p chow on the
+     * riverbed if claims were legal at an empty wall.
+     */
+    private fun witnessWaitingOn9p(hand: PlayerState) {
+        hand.concealed[Tiles.DOT_1] = 3
+        hand.concealed[Tiles.DOT_2] = 3
+        hand.concealed[Tiles.BAMBOO_1] = 3
+        hand.concealed[Tiles.DOT_7] = 1
+        hand.concealed[Tiles.DOT_8] = 1
+        hand.concealed[Tiles.DOT_5] = 2
     }
 }
