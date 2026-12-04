@@ -1,6 +1,7 @@
 package inego.zungjunggame.engine
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -545,6 +546,63 @@ class ScoringTest {
         val details = Scoring.computeHandScoreDetails(state)
         assertEquals(0, details.totalScore, "components: ${details.components}")
         assertTrue(details.components.isEmpty(), "components: ${details.components}")
+    }
+
+    // --- ZJR-012 follow-up: settlement deltas reject out-of-range seats like zj-server ---
+
+    /**
+     * zj-server's `compute_score_deltas` derives the winner from `winner_seat >= 0` and the
+     * discarder from `win_source >= 0`, so an out-of-range seat reaches `compute_deltas`,
+     * which rejects it and returns all-zero deltas. Kotlin used `in 0 until NUM_PLAYERS`
+     * and silently fell back to `currentPlayer` / `lastDiscarder` instead.
+     */
+    @Test
+    fun settlementDeltasRejectAnOutOfRangeWinnerSeat() {
+        val state = discardWinState()
+        state.winnerSeat = 7
+        state.currentPlayer = 1
+        state.decisionType = DecisionType.ReactToDiscard
+
+        assertContentEquals(
+            IntArray(NUM_PLAYERS),
+            state.computeScoreDeltas(),
+            "an out-of-range winner seat has no settlement",
+        )
+        for (seat in 0 until NUM_PLAYERS) {
+            assertEquals(0, state.computeScoreDeltaForSeat(seat), "seat $seat")
+        }
+    }
+
+    @Test
+    fun settlementDeltasRejectAnOutOfRangeWinSource() {
+        // `winSource` out of range means the discarder is not a seat, so the discard-win
+        // liability must not apply: every loser pays the plain hand value.
+        val state = discardWinState()
+        state.handScore = 40 // above the 25-pt non-discarder cap, so the shapes differ
+        state.winSource = 7
+        state.lastDiscarder = 0
+        state.decisionType = DecisionType.ReactToDiscard
+
+        assertContentEquals(
+            intArrayOf(-40, 120, -40, -40),
+            state.computeScoreDeltas(),
+            "an out-of-range win source is not a discard win",
+        )
+        assertEquals(-40, state.computeScoreDeltaForSeat(0))
+    }
+
+    @Test
+    fun settlementDeltasKeepInRangeSeatsUnchanged() {
+        // Control: the same state with in-range seats still settles as a discard win, so
+        // the guards do not disturb the legal path.
+        val state = discardWinState()
+        state.handScore = 40
+        state.lastDiscarder = 0
+        state.decisionType = DecisionType.ReactToDiscard
+
+        assertContentEquals(intArrayOf(-70, 120, -25, -25), state.computeScoreDeltas())
+        assertEquals(-70, state.computeScoreDeltaForSeat(0))
+        assertEquals(120, state.computeScoreDeltaForSeat(1))
     }
 
     private fun hand(spec: String): PlayerState {
