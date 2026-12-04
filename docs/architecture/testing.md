@@ -77,7 +77,7 @@ nothing the code does not already say — it is deleted, not added.
 | Components | `features/**/*Component*Test` | `layout()` purity and hit regions; the action→intent mapping; persistence of player-set state |
 | Effects / dispatch | `app/AppDispatcherTest` | one branch per intent kind reaches the right port |
 | Conformance / arch | `arch/ArchitectureConformanceTest`, `ArchitectureRatchetTest` | the boundaries above |
-| Parity with the rules engine | `ParityFixtureExportTest` | regenerates the client-authored fixtures under `fixtures/rules/`; needs `--rerun-tasks` |
+| Scoring parity with the Rust engine | `HuPatternParityTest` | checks fast totals, detailed breakdowns, and contextual Hu offers against `fixtures/rules/hu_patterns.json` |
 
 **GL-dependent work** (fonts, tiles, real drawing) is not covered by the pure suite; it stays
 behind the desktop build and manual checks and does not gate the pure layers.

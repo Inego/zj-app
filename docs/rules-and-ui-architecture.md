@@ -333,7 +333,7 @@ reference: only the client authors fixtures, and the server mirrors them.
 | Fixture | Author | Contents |
 |---|---|---|
 | `game_traces.json` | client | Full decision scripts and expected outcomes. |
-| `hu_patterns.json` | client | Pattern scoring cases. |
+| `hu_patterns.json` | client | Hand scores and live-table Hu contexts checked by both engines. |
 | `reaction_resolution.json` | client | Claim-window resolution cases. |
 | `state_canon_vectors.json` | **server** | Recorded games with their canonical state bytes and digests. |
 
@@ -349,9 +349,13 @@ Consequences for changes here:
   the wall and the pending-reaction pads excepted. Adding a state field that the server must
   mirror means extending the layout and bumping `canon_version` in the server repo; the
   vectors are regenerated there, never here.
-- **Regenerating the three client-authored fixtures** is `ParityFixtureExportTest`, and it
-  needs `--rerun-tasks`: an UP-TO-DATE `:core:test` leaves them stale, and the server's copy
-  is only checked against the committed files, so stale output passes silently.
+- **Rule fixture updates** start in `fixtures/rules/`. Copy the changed JSON to the Rust
+  fixture directory and run its `fixture_sync` test to check the copies byte for byte.
+  `HuPatternParityTest` reads `hu_patterns.json` as a Gradle test resource and checks both
+  scorers against the recorded results. Each hand includes its winning tile. For cases with
+  `context`, the tests reconstruct the table at the Hu decision. A `player_state.claimed`
+  tile is pending in the reaction window and is added to the hand by the scorer. For a
+  self-draw, `winning_tile` identifies the last draw. Omit both fields for the opening deal.
 - **No Kotlin implementation of the digest exists yet** (a server-side stretch goal),
   so this repo consumes `state_canon_vectors.json` as a mirror only — nothing in `:core:test`
   validates it.

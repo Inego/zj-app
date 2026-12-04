@@ -58,6 +58,10 @@ sourceSets {
 }
 compileKotlin.dependsOn 'generateAppVersion'
 
+tasks.named('processTestResources') {
+  from(rootProject.file('fixtures/rules/hu_patterns.json'))
+}
+
 // Unit tests read assets/ off the filesystem (ReferenceCatalog and i18n fall back to
 // FileReferenceAssetSource when no Gdx app is live). Gradle does not see that, so without
 // these declarations a test can be skipped as UP-TO-DATE after an asset-only change —
