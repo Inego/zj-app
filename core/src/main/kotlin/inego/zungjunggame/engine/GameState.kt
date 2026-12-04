@@ -325,7 +325,7 @@ class GameState {
         val ps = players[seat]
 
         if (discardedTile in 0 until NUM_TILE_TYPES && seat != reactionContext.sourceSeat) {
-            val huScore = discardReactionHuScoreOrNegativeForPlayer(seat, discardedTile)
+            val huScore = discardReactionHuScoreOrNegativeForPlayer(seat, reactionContext)
             if (huScore > 0) {
                 out.pushBack(Choice.hu(huScore))
             }
@@ -525,7 +525,17 @@ class GameState {
      * part of the Hu score cache key: another seat's claim can change this seat's score
      * without touching this seat's [handRevisions] entry.
      */
-    internal fun isOpeningTableUntouched(): Boolean {
+    internal fun isOpeningTableUntouched(): Boolean =
+        isOpeningTableUntouched(liveWallSize, lastDrawWasKongSupplement)
+
+    /**
+     * Table half of [isOpeningTableUntouched], evaluated against a frozen
+     * [ReactionContext]'s wall/supplement fields instead of the live ones.
+     */
+    internal fun isOpeningTableUntouched(
+        liveWallSize: Int,
+        lastDrawWasKongSupplement: Boolean,
+    ): Boolean {
         if (liveWallSize != INITIAL_DECISION_LIVE_WALL_SIZE) return false
         if (lastDrawWasKongSupplement) return false
         for (p in 0 until NUM_PLAYERS) {
@@ -539,7 +549,8 @@ class GameState {
     /** Returns -1 if the current player cannot declare Hu on the current discard. */
     fun discardReactionHuScoreOrNegative(): Int {
         check(currentPlayer in 0 until NUM_PLAYERS)
-        return discardReactionHuScoreOrNegativeForPlayer(currentPlayer, lastDiscarded)
+        val context = ReactionContext.fromState(this) ?: return -1
+        return discardReactionHuScoreOrNegativeForPlayer(currentPlayer, context)
     }
 
     fun isTerminal(): Boolean = handScore > 0 || handEnded
@@ -663,54 +674,62 @@ class GameState {
     }
 
     /**
-     * True when [cache] was filled for the same state inputs [Scoring.computeHandScoreValue]
-     * reads. The key is a superset for the self-draw and discard-reaction caches:
-     * [openingTableUntouched] covers every seat's melds and rivers, so another seat's claim
-     * can invalidate this seat's score without touching this seat's hand revision.
+     * True when [cache] was filled for the same inputs [Scoring.computeHandScoreValue] reads.
+     *
+     * For the self-draw cache [context] is null and every effective value is the live one.
+     * For the discard-reaction cache [context] is the frozen reaction window actually
+     * scored, so its tile/source/kong/wall/supplement replace the live `last_*` fields —
+     * a stale or synthetic context cannot reuse another window's score.
+     * [openingTableUntouched] covers every seat's melds and rivers, so another seat's
+     * claim can invalidate this seat's score without touching this seat's hand revision.
      */
     private fun huScoreCacheMatches(
         cache: HuScoreCacheEntry,
         player: Int,
-        tile: Int,
+        context: ReactionContext?,
         openingTableUntouched: Boolean,
-    ): Boolean =
-        cache.valid &&
+    ): Boolean {
+        val tile = context?.tile ?: -1
+        return cache.valid &&
             cache.handRevision == handRevisions[player] &&
             cache.tile == tile &&
-            cache.liveWallSize == liveWallSize &&
-            cache.lastDiscarded == lastDiscarded &&
-            cache.lastDiscarder == lastDiscarder &&
+            cache.liveWallSize == (context?.liveWallSize ?: liveWallSize) &&
+            cache.lastDiscarded == (context?.tile ?: lastDiscarded) &&
+            cache.lastDiscarder == (context?.sourceSeat ?: lastDiscarder) &&
             cache.lastDrawnPlayer == lastDrawnPlayer &&
             cache.lastDrawnTile == lastDrawnTile &&
             cache.seabedPlayer == seabedPlayer &&
             cache.eastSeat == eastSeat &&
             cache.decisionType == decisionType &&
             cache.allowChickenHands == allowChickenHands &&
-            cache.lastDrawWasKongSupplement == lastDrawWasKongSupplement &&
-            cache.kongRobWindow == kongRobWindow &&
+            cache.lastDrawWasKongSupplement ==
+                (context?.lastDrawWasKongSupplement ?: lastDrawWasKongSupplement) &&
+            cache.kongRobWindow == (context?.kongRobWindow ?: kongRobWindow) &&
             cache.openingTableUntouched == openingTableUntouched
+    }
 
     private fun storeHuScoreCache(
         cache: HuScoreCacheEntry,
         player: Int,
-        tile: Int,
+        context: ReactionContext?,
         openingTableUntouched: Boolean,
         score: Int,
     ) {
         cache.valid = true
         cache.handRevision = handRevisions[player]
-        cache.tile = tile
-        cache.liveWallSize = liveWallSize
-        cache.lastDiscarded = lastDiscarded
-        cache.lastDiscarder = lastDiscarder
+        cache.tile = context?.tile ?: -1
+        cache.liveWallSize = context?.liveWallSize ?: liveWallSize
+        cache.lastDiscarded = context?.tile ?: lastDiscarded
+        cache.lastDiscarder = context?.sourceSeat ?: lastDiscarder
         cache.lastDrawnPlayer = lastDrawnPlayer
         cache.lastDrawnTile = lastDrawnTile
         cache.seabedPlayer = seabedPlayer
         cache.eastSeat = eastSeat
         cache.decisionType = decisionType
         cache.allowChickenHands = allowChickenHands
-        cache.lastDrawWasKongSupplement = lastDrawWasKongSupplement
-        cache.kongRobWindow = kongRobWindow
+        cache.lastDrawWasKongSupplement =
+            context?.lastDrawWasKongSupplement ?: lastDrawWasKongSupplement
+        cache.kongRobWindow = context?.kongRobWindow ?: kongRobWindow
         cache.openingTableUntouched = openingTableUntouched
         cache.score = score
     }
@@ -725,35 +744,45 @@ class GameState {
 
         val openingTableUntouched = isOpeningTableUntouched()
         val cache = selfDrawHuCache[player]
-        if (huScoreCacheMatches(cache, player, -1, openingTableUntouched)) {
+        if (huScoreCacheMatches(cache, player, null, openingTableUntouched)) {
             return cache.score
         }
 
         val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = false)
-        storeHuScoreCache(cache, player, -1, openingTableUntouched, if (score > 0) score else -1)
+        storeHuScoreCache(cache, player, null, openingTableUntouched, if (score > 0) score else -1)
         return cache.score
     }
 
-    internal fun discardReactionHuScoreOrNegativeForPlayer(player: Int, discardedTile: Int): Int {
+    /**
+     * Score a Hu against a frozen [context]. The claimed tile and the reaction
+     * bonuses (9.1.2 riverbed, 9.3 robbing a kong, 9.4.2 blessing of earth) come
+     * from the context, not from the live `last_*` / `kongRobWindow` fields.
+     */
+    internal fun discardReactionHuScoreOrNegativeForPlayer(
+        player: Int,
+        context: ReactionContext,
+    ): Int {
         check(player in 0 until NUM_PLAYERS)
-        if (discardedTile !in 0 until NUM_TILE_TYPES) return -1
+        if (context.tile !in 0 until NUM_TILE_TYPES) return -1
+
+        val openingTableUntouched =
+            isOpeningTableUntouched(context.liveWallSize, context.lastDrawWasKongSupplement)
 
         if (!ENABLE_HU_SCORE_CACHE) {
-            val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = true)
+            val score = Scoring.computeHandScoreValue(this, player, context)
             return if (score > 0) score else -1
         }
 
-        val openingTableUntouched = isOpeningTableUntouched()
         val cache = discardReactionHuCache[player]
-        if (huScoreCacheMatches(cache, player, discardedTile, openingTableUntouched)) {
+        if (huScoreCacheMatches(cache, player, context, openingTableUntouched)) {
             return cache.score
         }
 
-        val score = Scoring.computeHandScoreValue(this, player, includeClaimedDiscard = true)
+        val score = Scoring.computeHandScoreValue(this, player, context)
         storeHuScoreCache(
             cache,
             player,
-            discardedTile,
+            context,
             openingTableUntouched,
             if (score > 0) score else -1,
         )
@@ -1230,10 +1259,11 @@ class GameState {
     /** True if any seat other than [lastDiscarder] can Hu on the pending promote tile. */
     private fun anyOtherPlayerCanRobKong(): Boolean {
         check(kongRobWindow)
-        check(lastDiscarded in 0 until NUM_TILE_TYPES)
+        val context = ReactionContext.fromState(this) ?: return false
+        check(context.tile in 0 until NUM_TILE_TYPES)
         for (player in 0 until NUM_PLAYERS) {
             if (player == lastDiscarder) continue
-            if (discardReactionHuScoreOrNegativeForPlayer(player, lastDiscarded) > 0) {
+            if (discardReactionHuScoreOrNegativeForPlayer(player, context) > 0) {
                 return true
             }
         }

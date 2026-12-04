@@ -176,6 +176,16 @@ object Scoring {
         includeClaimedDiscard: Boolean,
     ): Int = ScoringDetail.computeHandScoreValue(state, winner, includeClaimedDiscard)
 
+    /**
+     * Score a Hu against a frozen discard/kong [context]. The claimed tile and the
+     * reaction bonuses come from the context, not the live `last_*` fields.
+     */
+    internal fun computeHandScoreValue(
+        state: GameState,
+        winner: Int,
+        context: ReactionContext,
+    ): Int = ScoringDetail.computeHandScoreValue(state, winner, context)
+
     fun computeHandScoreDetails(
         state: GameState,
         winner: Int,

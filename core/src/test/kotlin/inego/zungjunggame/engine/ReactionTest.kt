@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReactionTest {
@@ -234,6 +235,123 @@ class ReactionTest {
         assertTrue(deltas[0] < 0)
         assertEquals(0, deltas[0] + deltas[1] + deltas[2] + deltas[3])
     }
+
+    @Test
+    fun enumerateReactionsScoresTheFrozenContextTile() {
+        val state = reactionState()
+        val expected = baseHuScore()
+        assertTrue(expected > 0, "fixture hand must have a pattern score")
+
+        assertEquals(
+            expected,
+            state.enumerateReactions(reactionContext(Tiles.DOT_9), 1).huScoreOrNull(),
+            "a context whose tile is 9p must offer the 9p Hu",
+        )
+
+        state.lastDiscarded = Tiles.DOT_9
+        assertNull(
+            state.enumerateReactions(reactionContext(Tiles.DOT_5), 1).huScoreOrNull(),
+            "a context whose tile is 5p must not offer a Hu",
+        )
+    }
+
+    @Test
+    fun reactionHuCacheIsKeyedByTheFrozenContext() {
+        val state = reactionState()
+        state.lastDiscarded = Tiles.DOT_9
+        state.seabedPlayer = 0
+
+        val base = state.enumerateReactions(reactionContext(Tiles.DOT_9), 1).huScoreOrNull()
+        assertEquals(baseHuScore(), base)
+
+        assertEquals(
+            base!! + 10,
+            state.enumerateReactions(reactionContext(Tiles.DOT_9, kongRobWindow = true), 1)
+                .huScoreOrNull(),
+            "a cached non-rob score must not leak into a rob window",
+        )
+        assertEquals(
+            base + 10,
+            state.enumerateReactions(reactionContext(Tiles.DOT_9, liveWallSize = 0), 1)
+                .huScoreOrNull(),
+            "a cached wall score must not leak into the riverbed",
+        )
+    }
+
+    @Test
+    fun reactionScoringReadsTheContextSourceSeat() {
+        val state = reactionState()
+        state.lastDiscarder = 1
+        state.lastDiscarded = Tiles.DOT_9
+        state.liveWallSize = INITIAL_DECISION_LIVE_WALL_SIZE
+
+        assertEquals(
+            baseHuScore() + 155,
+            state.enumerateReactions(
+                reactionContext(Tiles.DOT_9, liveWallSize = INITIAL_DECISION_LIVE_WALL_SIZE),
+                1,
+            ).huScoreOrNull(),
+            "the dealer discard comes from the context, so 9.4.2 scores",
+        )
+    }
+
+    private fun reactionState(): GameState = GameState().apply {
+        eastSeat = 0
+        currentPlayer = 1
+        decisionType = DecisionType.ReactToDiscard
+        lastDiscarder = 0
+        lastDiscarded = Tiles.DOT_5
+        liveWallSize = 40
+        players[1] = pairWaitHand()
+    }
+
+    /** `123m 456m 789m 123p 9p`: a 13-tile hand waiting only on 9p. */
+    private fun pairWaitHand(): PlayerState {
+        val ps = PlayerState()
+        for (tile in intArrayOf(
+            Tiles.CHAR_1,
+            Tiles.CHAR_2,
+            Tiles.CHAR_3,
+            Tiles.CHAR_4,
+            Tiles.CHAR_5,
+            Tiles.CHAR_6,
+            Tiles.CHAR_7,
+            Tiles.CHAR_8,
+            Tiles.CHAR_9,
+            Tiles.DOT_1,
+            Tiles.DOT_2,
+            Tiles.DOT_3,
+        )) {
+            ps.concealed[tile] = 1
+        }
+        ps.concealed[Tiles.DOT_9] = 1
+        return ps
+    }
+
+    private fun baseHuScore(): Int {
+        val state = GameState().apply {
+            eastSeat = 0
+            players[1] = pairWaitHand()
+            lastDiscarder = 0
+            lastDiscarded = Tiles.DOT_9
+            decisionType = DecisionType.ReactToDiscard
+        }
+        return Scoring.computeHandScoreValue(state, winner = 1, includeClaimedDiscard = true)
+    }
+
+    private fun reactionContext(
+        tile: Int,
+        kongRobWindow: Boolean = false,
+        liveWallSize: Int = 40,
+    ): ReactionContext = ReactionContext(
+        source = ReactionSource.Discard(0, tile),
+        kongRobWindow = kongRobWindow,
+        lastDrawWasKongSupplement = false,
+        liveWallSize = liveWallSize,
+    )
+
+    private fun ChoiceList.huScoreOrNull(): Int? =
+        firstOrNull { it.kind == ChoiceKind.Hu }?.huScore()
 
     private fun setupPromoterState(robberCanHu: Boolean): GameState {
         val state = GameState()

@@ -235,16 +235,37 @@ internal object ScoringDetail {
         state: GameState,
         winner: Int,
         includeClaimedDiscard: Boolean,
+    ): Int = computeHandScoreValue(state, winner, includeClaimedDiscard, reactionContext = null)
+
+    /** Score a Hu against a frozen discard/kong [context]. */
+    internal fun computeHandScoreValue(
+        state: GameState,
+        winner: Int,
+        context: ReactionContext,
+    ): Int = computeHandScoreValue(
+        state = state,
+        winner = winner,
+        includeClaimedDiscard = true,
+        reactionContext = context,
+    )
+
+    private fun computeHandScoreValue(
+        state: GameState,
+        winner: Int,
+        includeClaimedDiscard: Boolean,
+        reactionContext: ReactionContext?,
     ): Int {
         if (winner !in 0 until NUM_PLAYERS) return 0
-        if (includeClaimedDiscard && state.lastDiscarded !in 0 until NUM_TILE_TYPES) return 0
+        val includeClaimed = reactionContext != null || includeClaimedDiscard
+        val claimedTile = reactionContext?.tile ?: state.lastDiscarded
+        if (includeClaimed && claimedTile !in 0 until NUM_TILE_TYPES) return 0
 
         val ps = state.players[winner]
         val s = scoringScratch.get()
         val counts = s.countsCheck
         System.arraycopy(ps.concealed, 0, counts, 0, NUM_TILE_TYPES)
-        if (includeClaimedDiscard) {
-            ++counts[state.lastDiscarded]
+        if (includeClaimed) {
+            ++counts[claimedTile]
         }
         val melds = Deficiency.countOpenMelds(ps)
         if (!Scoring.isWinningShape(counts, melds)) return 0
@@ -252,12 +273,12 @@ internal object ScoringDetail {
         val scoredHand = s.scoredHand
         scoredHand.copyFrom(ps)
         var claimedDiscard = -1
-        if (includeClaimedDiscard) {
-            ++scoredHand.concealed[state.lastDiscarded]
-            claimedDiscard = state.lastDiscarded
+        if (includeClaimed) {
+            ++scoredHand.concealed[claimedTile]
+            claimedDiscard = claimedTile
         }
         val winningTile = when {
-            includeClaimedDiscard -> state.lastDiscarded
+            includeClaimed -> claimedTile
             state.lastDrawnPlayer == winner && state.lastDrawnTile in 0 until NUM_TILE_TYPES ->
                 state.lastDrawnTile
             else -> -1
@@ -275,12 +296,18 @@ internal object ScoringDetail {
         if (patterned >= 320) return patterned
 
         var contextualBonus = 0
-        if (isFinalDrawContext(state, winner, includeClaimedDiscard)) contextualBonus += 10
-        if (isFinalDiscardContext(state, includeClaimedDiscard)) contextualBonus += 10
-        if (isWinOnKongContext(state, includeClaimedDiscard)) contextualBonus += 10
-        if (isRobbingKongContext(state, includeClaimedDiscard)) contextualBonus += 10
-        if (isBlessingOfHeavenContext(state, winner, includeClaimedDiscard)) contextualBonus += 155
-        if (isBlessingOfEarthContext(state, winner, includeClaimedDiscard)) contextualBonus += 155
+        if (reactionContext == null) {
+            if (isFinalDrawContext(state, winner, includeClaimed)) contextualBonus += 10
+            if (isFinalDiscardContext(state, includeClaimed)) contextualBonus += 10
+            if (isWinOnKongContext(state, includeClaimed)) contextualBonus += 10
+            if (isRobbingKongContext(state, includeClaimed)) contextualBonus += 10
+            if (isBlessingOfHeavenContext(state, winner, includeClaimed)) contextualBonus += 155
+            if (isBlessingOfEarthContext(state, winner, includeClaimed)) contextualBonus += 155
+        } else {
+            if (isFinalDiscardContext(state, reactionContext)) contextualBonus += 10
+            if (reactionContext.kongRobWindow) contextualBonus += 10
+            if (isBlessingOfEarthContext(state, winner, reactionContext)) contextualBonus += 155
+        }
 
         val combined = min(patterned + contextualBonus, 320)
         if (combined > 0) return combined
@@ -1187,6 +1214,12 @@ internal object ScoringDetail {
             state.seabedPlayer in 0 until NUM_PLAYERS &&
             state.lastDiscarder == state.seabedPlayer
 
+    private fun isFinalDiscardContext(state: GameState, context: ReactionContext): Boolean =
+        !context.kongRobWindow &&
+            context.liveWallSize == 0 &&
+            state.seabedPlayer in 0 until NUM_PLAYERS &&
+            context.sourceSeat == state.seabedPlayer
+
     private fun isWinOnKongContext(state: GameState, includeClaimedDiscard: Boolean): Boolean =
         !includeClaimedDiscard &&
             state.decisionType == DecisionType.ActOnHand &&
@@ -1225,5 +1258,20 @@ internal object ScoringDetail {
             state.lastDiscarder == dealer &&
             state.lastDiscarded in 0 until NUM_TILE_TYPES &&
             state.isOpeningTableUntouched()
+    }
+
+    private fun isBlessingOfEarthContext(
+        state: GameState,
+        winner: Int,
+        context: ReactionContext,
+    ): Boolean {
+        val dealer = ((state.eastSeat % NUM_PLAYERS) + NUM_PLAYERS) % NUM_PLAYERS
+        return winner != dealer &&
+            !context.kongRobWindow &&
+            context.sourceSeat == dealer &&
+            state.isOpeningTableUntouched(
+                context.liveWallSize,
+                context.lastDrawWasKongSupplement,
+            )
     }
 }
