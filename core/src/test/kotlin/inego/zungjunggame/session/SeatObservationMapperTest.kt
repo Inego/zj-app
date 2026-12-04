@@ -18,6 +18,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SeatObservationMapperTest {
 
@@ -324,6 +325,14 @@ class SeatObservationMapperTest {
     }
 
     private fun snapshotWithoutSeatWind(eastSeat: Int, mySeat: Int): SeatSnapshotWire =
+        snapshotWithSeatWindTile(eastSeat, mySeat, seatWindTile = -1)
+
+    /** A snapshot whose seats all report [seatWindTile], for exercising the wind acceptance test. */
+    private fun snapshotWithSeatWindTile(
+        eastSeat: Int,
+        mySeat: Int,
+        seatWindTile: Int,
+    ): SeatSnapshotWire =
         SeatSnapshotWire(
             handNumber = 1,
             mySeat = mySeat,
@@ -349,8 +358,96 @@ class SeatObservationMapperTest {
                     hasDrawnTile = false,
                     melds = emptyList(),
                     river = emptyList(),
-                    seatWindTile = -1,
+                    seatWindTile = seatWindTile,
                 )
             },
         )
+
+    /**
+     * The server's `seat_wind_tile` is trusted only when it is actually a wind.
+     *
+     * `WireJson` reads the field with `node.getInt("seat_wind_tile", 0)`, so an **omitted**
+     * field arrives as `0` (1-character). The old acceptance test was
+     * `in 0 until NUM_TILE_TYPES`, which took that — and any other suited tile or dragon — as
+     * a genuine seat wind, so the fallback branch never ran for the case it exists to handle.
+     */
+    @Test
+    fun seatWindIsRejectedWhenTheServerSendsANonWindTile() {
+        val nonWinds = listOf(
+            Tiles.CHAR_1, // what WireJson substitutes for an omitted field
+            Tiles.BAMBOO_7,
+            Tiles.RED,
+            Tiles.WHITE,
+            -1,
+            NUM_TILE_TYPES,
+        )
+        for (windTile in nonWinds) {
+            val obs = snapshotWithSeatWindTile(eastSeat = 0, mySeat = 1, seatWindTile = windTile)
+                .toSeatObservation()
+            assertNotNull(obs)
+            assertEquals(
+                SeatWinds.tileForPlayer(1, 0),
+                obs.seatWind,
+                "seat_wind_tile=$windTile must not be trusted as a seat wind",
+            )
+        }
+    }
+
+    /** A genuine wind from the server is still taken verbatim. */
+    @Test
+    fun seatWindIsAcceptedWhenTheServerSendsAWindTile() {
+        for (windTile in Tiles.EAST..Tiles.NORTH) {
+            val obs = snapshotWithSeatWindTile(eastSeat = 2, mySeat = 1, seatWindTile = windTile)
+                .toSeatObservation()
+            assertNotNull(obs)
+            assertEquals(windTile, obs.seatWind, "a real wind must be trusted verbatim")
+        }
+    }
+
+    /**
+     * A forged payload can pair an out-of-range `my_seat` with a matching `seats[]` entry, so
+     * the fallback is reachable with a seat that is not a seat. The derived wind must still be
+     * a wind: the old `-1` sentinel would have been used as an array index by every consumer.
+     */
+    @Test
+    fun seatWindFallbackIsTotalForAForgedOutOfRangeSeat() {
+        for (mySeat in listOf(-2, -1, 4, 7)) {
+            val snapshot = SeatSnapshotWire(
+                handNumber = 1,
+                mySeat = mySeat,
+                eastSeat = 0,
+                liveWallSize = 50,
+                currentPlayer = 0,
+                decisionType = "ActOnHand",
+                lastDiscarder = null,
+                lastDiscarded = null,
+                isPendingDiscard = false,
+                isKongRobWindow = false,
+                handScore = 0,
+                winnerSeat = null,
+                winSource = null,
+                isTerminal = false,
+                scoreDeltas = null,
+                seats = listOf(
+                    SeatSnapshotViewWire(
+                        seat = mySeat,
+                        concealedCount = 13,
+                        concealedTiles = List(13) { 0 },
+                        drawnTile = -1,
+                        hasDrawnTile = false,
+                        melds = emptyList(),
+                        river = emptyList(),
+                        seatWindTile = -1,
+                    ),
+                ),
+            )
+            val obs = snapshot.toSeatObservation()
+            assertNotNull(obs)
+            assertTrue(
+                obs.seatWind in Tiles.EAST..Tiles.NORTH,
+                "mySeat=$mySeat yielded ${obs.seatWind}",
+            )
+            assertEquals(SeatWinds.tileForPlayer(mySeat, 0), obs.seatWind, "mySeat=$mySeat")
+        }
+    }
 }

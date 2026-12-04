@@ -270,14 +270,13 @@ fun TableViewState.toSeatObservation(): SeatObservation? {
         }
     }
 
-    val seatWind = if (ownSeat.seatWindTile in 0 until NUM_TILE_TYPES) {
+    // Trust the server's `seat_wind_tile` only when it is actually a wind. `WireJson` defaults
+    // an omitted field to `0` (1-character), and a wind tile outside East..North is never a
+    // seat wind, so both cases fall through to deriving it from the seat and the dealer.
+    val seatWind = if (ownSeat.seatWindTile in Tiles.EAST..Tiles.NORTH) {
         ownSeat.seatWindTile
     } else {
-        // Normalize the dealer the way SeatWinds.tileForPlayer and the blessing-context
-        // predicates do: Kotlin's `%` keeps the dividend's sign, so an out-of-range
-        // eastSeat would otherwise push the offset negative and below East.
-        val east = ((eastSeat % NUM_PLAYERS) + NUM_PLAYERS) % NUM_PLAYERS
-        Tiles.EAST + ((mySeat - east + NUM_PLAYERS) % NUM_PLAYERS)
+        SeatWinds.tileForPlayer(mySeat, eastSeat)
     }
 
     return SeatObservation(
