@@ -8,6 +8,7 @@ import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.Scoring
+import inego.zungjunggame.engine.isRealSeat
 
 /**
  * Public and private state of a single seat as observed by [TableViewState.mySeat].
@@ -178,8 +179,8 @@ data class TableViewState(
      */
     val activeSeat: Int
         get() = when {
-            winnerSeat in 0 until NUM_PLAYERS -> winnerSeat
-            decisionType == DecisionType.ReactToDiscard && lastDiscarder in 0 until NUM_PLAYERS ->
+            winnerSeat.isRealSeat() -> winnerSeat
+            decisionType == DecisionType.ReactToDiscard && lastDiscarder.isRealSeat() ->
                 lastDiscarder
             else -> currentPlayer
         }
@@ -216,23 +217,8 @@ data class TableViewState(
                 state.lastDiscarder in 0 until NUM_PLAYERS &&
                 state.lastDiscarded in 0 until NUM_TILE_TYPES
 
-            val winnerSeat = if (state.handScore > 0) {
-                if (state.winnerSeat >= 0) state.winnerSeat else state.currentPlayer
-            } else {
-                -1
-            }
-
-            val winSource = if (state.handScore > 0) {
-                if (state.winSource >= 0) {
-                    state.winSource
-                } else if (state.decisionType == DecisionType.ReactToDiscard) {
-                    state.lastDiscarder
-                } else {
-                    -1
-                }
-            } else {
-                -1
-            }
+            val winnerSeat = if (state.handScore > 0) state.terminalWinnerSeat() else -1
+            val winSource = if (state.handScore > 0) state.terminalDiscarderSeat() else -1
 
             val seatViews = ArrayList<SeatView>(NUM_PLAYERS)
             for (seat in 0 until NUM_PLAYERS) {

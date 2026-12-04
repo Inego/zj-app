@@ -12,6 +12,7 @@ import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.engine.PublicHandHistory
+import inego.zungjunggame.engine.isRealSeat
 import kotlin.math.ln1p
 import kotlin.math.roundToInt
 
@@ -189,7 +190,7 @@ internal object V2PolicyFeatures {
                     val tile = if (chow) hand.meldClaimTile[slot] else hand.meldValue[slot]
                     if (tile !in 0 until TILES) continue
                     val source = if (chow) hand.meldFrom[slot] else hand.pungKongCalledFrom[tile]
-                    if (source !in 0 until NUM_PLAYERS) continue
+                    if (!source.isRealSeat()) continue
                     claimedAway[source][tile]++
                     claimed[player][tile]++
                 }

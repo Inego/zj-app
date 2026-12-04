@@ -11,6 +11,7 @@ import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.NUM_CHOW_TYPES
 import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.PlayerState
+import inego.zungjunggame.engine.SeatWinds
 import inego.zungjunggame.engine.Tiles
 import kotlin.math.max
 import kotlin.math.min
@@ -163,7 +164,7 @@ class DefaultEngine(
                 hand = obs.player,
                 remaining = obs.remainingTiles,
                 discarded = obs.lastDiscarded,
-                seatWind = obs.seatWind,
+                seatWind = SeatWinds.tileForPlayer(obs.seat, obs.eastSeat),
                 liveWallSize = obs.liveWallSize,
                 choices = choices,
                 cache = rankCache,
@@ -1180,7 +1181,7 @@ class DefaultEngine(
         ): IntArray {
             val hand = obs.player
             val remaining = obs.remainingTiles
-            val seatWind = obs.seatWind
+            val seatWind = SeatWinds.tileForPlayer(obs.seat, obs.eastSeat)
 
             var hasDiscards = false
             var hasKongs = false

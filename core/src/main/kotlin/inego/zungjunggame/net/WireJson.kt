@@ -365,7 +365,7 @@ object WireJson {
             hasDrawnTile = node.getBoolean("has_drawn_tile", false),
             melds = melds,
             river = river,
-            seatWindTile = node.getInt("seat_wind_tile", 0),
+            seatWindTile = node.getInt("seat_wind_tile"),
         )
     }
 

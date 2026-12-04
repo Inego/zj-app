@@ -591,12 +591,9 @@ object EvCalibrationTool {
 
             // Back-attribute hand outcome to buffered offense snapshots
             val handScore = state.handScore
-            val winnerSeat = if (handScore > 0) {
-                if (state.winnerSeat >= 0) state.winnerSeat else state.currentPlayer
-            } else {
-                -1
-            }
-            val isSelfDraw = winnerSeat >= 0 && state.winSource < 0
+            val winnerSeat = if (handScore > 0) state.terminalWinnerSeat() else -1
+            val discarderSeat = if (handScore > 0) state.terminalDiscarderSeat() else -1
+            val isSelfDraw = winnerSeat >= 0 && (discarderSeat < 0 || discarderSeat == winnerSeat)
             val deltas = state.computeScoreDeltas()
 
             if (winnerSeat >= 0) {

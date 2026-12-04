@@ -4,21 +4,25 @@ import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.PlayerState
-import inego.zungjunggame.engine.SeatWinds
 import inego.zungjunggame.engine.Tiles
 import inego.zungjunggame.net.MeldTileWire
 import inego.zungjunggame.net.MeldWire
 import inego.zungjunggame.net.SeatSnapshotViewWire
 import inego.zungjunggame.net.SeatSnapshotWire
+import inego.zungjunggame.net.ServerMessageWire
+import inego.zungjunggame.net.WireJson
 import inego.zungjunggame.session.online.toSeatObservation
+import inego.zungjunggame.session.online.toTableViewState
 import inego.zungjunggame.session.table.TableViewState
 import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class SeatObservationMapperTest {
 
@@ -198,7 +202,7 @@ class SeatObservationMapperTest {
         val obs = snapshot.toSeatObservation()
         assertNotNull(obs)
         assertEquals(1, obs.seat)
-        assertEquals(Tiles.SOUTH, obs.seatWind)
+        assertEquals(0, obs.eastSeat)
         // Hand contains only own tiles
         for (t in 0..12) {
             assertEquals(1, obs.player.concealed[t])
@@ -302,32 +306,70 @@ class SeatObservationMapperTest {
         assertNull(snapshot.toSeatObservation())
     }
 
-    /**
-     * The fallback seat wind — used when the server sent no `seat_wind_tile` for our seat —
-     * must normalize an out-of-range `eastSeat` exactly like [SeatWinds.tileForPlayer] and
-     * the blessing-context predicates do. Kotlin's `%` keeps the sign of the dividend, so
-     * an unnormalized `mySeat - eastSeat + NUM_PLAYERS` goes negative once `eastSeat`
-     * exceeds `mySeat + NUM_PLAYERS` and yields a tile below East.
-     */
     @Test
-    fun seatWindFallbackNormalizesOutOfRangeEastSeat() {
-        for (eastSeat in listOf(-9, -5, -1, 0, 1, 2, 3, 4, 5, 7, 9)) {
+    fun observationCarriesTheDealerVerbatim() {
+        for (eastSeat in listOf(Int.MIN_VALUE, -9, -1, 0, 1, 2, 3, 4, 9, Int.MAX_VALUE)) {
             for (mySeat in 0 until NUM_PLAYERS) {
-                val obs = snapshotWithoutSeatWind(eastSeat, mySeat).toSeatObservation()
-                assertNotNull(obs)
-                assertEquals(
-                    SeatWinds.tileForPlayer(mySeat, eastSeat),
-                    obs.seatWind,
-                    "eastSeat=$eastSeat mySeat=$mySeat",
+                val obs = assertNotNull(
+                    snapshotWithSeatWindTile(eastSeat, mySeat, Tiles.EAST).toSeatObservation(),
                 )
+                assertEquals(mySeat, obs.seat)
+                assertEquals(eastSeat, obs.eastSeat, "mySeat=$mySeat")
             }
         }
     }
 
-    private fun snapshotWithoutSeatWind(eastSeat: Int, mySeat: Int): SeatSnapshotWire =
-        snapshotWithSeatWindTile(eastSeat, mySeat, seatWindTile = -1)
+    @Test
+    fun observationIgnoresTheWireSeatWindTile() {
+        val snapshot = snapshotWithSeatWindTile(eastSeat = 2, mySeat = 1, seatWindTile = Tiles.NORTH)
+        val expected = assertNotNull(snapshot.toSeatObservation())
+        val windTiles = (Tiles.EAST..Tiles.NORTH).toList()
+        val otherTiles = listOf(Tiles.CHAR_1, Tiles.BAMBOO_7, Tiles.RED, Tiles.WHITE, -1, NUM_TILE_TYPES)
+        for (windTile in windTiles + otherTiles) {
+            val changed = snapshotWithSeatWindTile(eastSeat = 2, mySeat = 1, seatWindTile = windTile)
+            val actual = assertNotNull(changed.toSeatObservation())
+            assertEquals(expected.eastSeat, actual.eastSeat)
+            assertContentEquals(expected.player.concealed, actual.player.concealed)
+            assertContentEquals(expected.remainingTiles, actual.remainingTiles)
+        }
+    }
 
-    /** A snapshot whose seats all report [seatWindTile], for exercising the wind acceptance test. */
+    @Test
+    fun onlineTableDisplaysTheWindFromTheWire() {
+        val message = assertIs<ServerMessageWire.SeatSnapshotMsg>(
+            WireJson.parseServerMessage(wireSnapshot(windField = ", \"seat_wind_tile\": 30")),
+        )
+
+        assertEquals(Tiles.NORTH, message.snapshot.toTableViewState().seats[0].seatWindTile)
+    }
+
+    @Test
+    fun onlineSnapshotRequiresTheServerWindField() {
+        val error = assertFailsWith<IllegalArgumentException> {
+            WireJson.parseServerMessage(wireSnapshot(windField = ""))
+        }
+        assertContains(error.message.orEmpty(), "seat_wind_tile")
+    }
+
+    private fun wireSnapshot(windField: String): String =
+        """
+        {
+          "type": "seat_snapshot",
+          "hand_number": 1,
+          "my_seat": 0,
+          "east_seat": 0,
+          "live_wall_size": 50,
+          "current_player": 0,
+          "decision_type": "ActOnHand",
+          "seats": [
+            {"seat": 0, "concealed_count": 14$windField},
+            {"seat": 1, "concealed_count": 13, "seat_wind_tile": 28},
+            {"seat": 2, "concealed_count": 13, "seat_wind_tile": 29},
+            {"seat": 3, "concealed_count": 13, "seat_wind_tile": 27}
+          ]
+        }
+        """.trimIndent()
+
     private fun snapshotWithSeatWindTile(
         eastSeat: Int,
         mySeat: Int,
@@ -353,7 +395,7 @@ class SeatObservationMapperTest {
                 SeatSnapshotViewWire(
                     seat = seat,
                     concealedCount = 13,
-                    concealedTiles = if (seat == mySeat) List(13) { 0 } else null,
+                    concealedTiles = if (seat == mySeat) List(13) { it } else null,
                     drawnTile = -1,
                     hasDrawnTile = false,
                     melds = emptyList(),
@@ -363,91 +405,4 @@ class SeatObservationMapperTest {
             },
         )
 
-    /**
-     * The server's `seat_wind_tile` is trusted only when it is actually a wind.
-     *
-     * `WireJson` reads the field with `node.getInt("seat_wind_tile", 0)`, so an **omitted**
-     * field arrives as `0` (1-character). The old acceptance test was
-     * `in 0 until NUM_TILE_TYPES`, which took that — and any other suited tile or dragon — as
-     * a genuine seat wind, so the fallback branch never ran for the case it exists to handle.
-     */
-    @Test
-    fun seatWindIsRejectedWhenTheServerSendsANonWindTile() {
-        val nonWinds = listOf(
-            Tiles.CHAR_1, // what WireJson substitutes for an omitted field
-            Tiles.BAMBOO_7,
-            Tiles.RED,
-            Tiles.WHITE,
-            -1,
-            NUM_TILE_TYPES,
-        )
-        for (windTile in nonWinds) {
-            val obs = snapshotWithSeatWindTile(eastSeat = 0, mySeat = 1, seatWindTile = windTile)
-                .toSeatObservation()
-            assertNotNull(obs)
-            assertEquals(
-                SeatWinds.tileForPlayer(1, 0),
-                obs.seatWind,
-                "seat_wind_tile=$windTile must not be trusted as a seat wind",
-            )
-        }
-    }
-
-    /** A genuine wind from the server is still taken verbatim. */
-    @Test
-    fun seatWindIsAcceptedWhenTheServerSendsAWindTile() {
-        for (windTile in Tiles.EAST..Tiles.NORTH) {
-            val obs = snapshotWithSeatWindTile(eastSeat = 2, mySeat = 1, seatWindTile = windTile)
-                .toSeatObservation()
-            assertNotNull(obs)
-            assertEquals(windTile, obs.seatWind, "a real wind must be trusted verbatim")
-        }
-    }
-
-    /**
-     * A forged payload can pair an out-of-range `my_seat` with a matching `seats[]` entry, so
-     * the fallback is reachable with a seat that is not a seat. The derived wind must still be
-     * a wind: the old `-1` sentinel would have been used as an array index by every consumer.
-     */
-    @Test
-    fun seatWindFallbackIsTotalForAForgedOutOfRangeSeat() {
-        for (mySeat in listOf(-2, -1, 4, 7)) {
-            val snapshot = SeatSnapshotWire(
-                handNumber = 1,
-                mySeat = mySeat,
-                eastSeat = 0,
-                liveWallSize = 50,
-                currentPlayer = 0,
-                decisionType = "ActOnHand",
-                lastDiscarder = null,
-                lastDiscarded = null,
-                isPendingDiscard = false,
-                isKongRobWindow = false,
-                handScore = 0,
-                winnerSeat = null,
-                winSource = null,
-                isTerminal = false,
-                scoreDeltas = null,
-                seats = listOf(
-                    SeatSnapshotViewWire(
-                        seat = mySeat,
-                        concealedCount = 13,
-                        concealedTiles = List(13) { 0 },
-                        drawnTile = -1,
-                        hasDrawnTile = false,
-                        melds = emptyList(),
-                        river = emptyList(),
-                        seatWindTile = -1,
-                    ),
-                ),
-            )
-            val obs = snapshot.toSeatObservation()
-            assertNotNull(obs)
-            assertTrue(
-                obs.seatWind in Tiles.EAST..Tiles.NORTH,
-                "mySeat=$mySeat yielded ${obs.seatWind}",
-            )
-            assertEquals(SeatWinds.tileForPlayer(mySeat, 0), obs.seatWind, "mySeat=$mySeat")
-        }
-    }
 }

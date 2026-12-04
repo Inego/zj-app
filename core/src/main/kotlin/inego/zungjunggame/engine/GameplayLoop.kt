@@ -92,11 +92,7 @@ object GameplayLoop {
         }
 
         val handScore = state.handScore
-        val winnerSeat = if (handScore > 0) {
-            if (state.winnerSeat >= 0) state.winnerSeat else state.currentPlayer
-        } else {
-            -1
-        }
+        val winnerSeat = if (handScore > 0) state.terminalWinnerSeat() else -1
         return GameResult(
             scoreDeltas = state.computeScoreDeltas(),
             handScore = handScore,

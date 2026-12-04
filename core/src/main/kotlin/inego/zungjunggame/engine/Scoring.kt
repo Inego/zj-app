@@ -192,7 +192,7 @@ object Scoring {
         winner: Int,
         includeClaimedDiscard: Boolean,
     ): HandScoreDetails {
-        if (winner !in 0 until NUM_PLAYERS) return HandScoreDetails()
+        if (!winner.isRealSeat()) return HandScoreDetails()
         if (includeClaimedDiscard && state.lastDiscarded !in 0 until NUM_TILE_TYPES) {
             return HandScoreDetails()
         }
@@ -269,16 +269,10 @@ object Scoring {
     fun computeHandScoreDetails(state: GameState): HandScoreDetails {
         if (state.handScore <= 0) return HandScoreDetails()
 
-        val winner = if (state.winnerSeat >= 0) state.winnerSeat else state.currentPlayer
-        if (winner !in 0 until NUM_PLAYERS) return HandScoreDetails()
+        val winner = state.terminalWinnerSeat()
+        if (!winner.isRealSeat()) return HandScoreDetails()
 
-        val discarder =
-            when {
-                state.winSource >= 0 -> state.winSource
-                state.decisionType == DecisionType.ReactToDiscard && state.lastDiscarder >= 0 ->
-                    state.lastDiscarder
-                else -> -1
-            }
+        val discarder = state.terminalDiscarderSeat()
         val isSelfDraw = discarder < 0 || discarder == winner
         return computeHandScoreDetails(state, winner, !isSelfDraw)
     }

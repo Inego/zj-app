@@ -10,6 +10,41 @@ import kotlin.test.assertTrue
 class ReactionTest {
 
     @Test
+    fun reactionContextRequiresARealSourceSeat() {
+        val state = GameState()
+        state.decisionType = DecisionType.ReactToDiscard
+        state.lastDiscarded = Tiles.NORTH
+        for (kongRobWindow in listOf(false, true)) {
+            state.kongRobWindow = kongRobWindow
+            for (seat in listOf(-1, NUM_PLAYERS)) {
+                state.lastDiscarder = seat
+                assertNull(ReactionContext.fromState(state), "source seat=$seat, rob=$kongRobWindow")
+            }
+        }
+    }
+
+    @Test
+    fun reactionContextRequiresARealSourceTile() {
+        val state = GameState()
+        state.decisionType = DecisionType.ReactToDiscard
+        state.lastDiscarder = NUM_PLAYERS - 1
+        for (kongRobWindow in listOf(false, true)) {
+            state.kongRobWindow = kongRobWindow
+            for (tile in listOf(-1, NUM_TILE_TYPES)) {
+                state.lastDiscarded = tile
+                assertNull(ReactionContext.fromState(state), "source tile=$tile, rob=$kongRobWindow")
+            }
+            state.lastDiscarded = NUM_TILE_TYPES - 1
+            val expected = if (kongRobWindow) {
+                ReactionSource.PromotedKong(NUM_PLAYERS - 1, NUM_TILE_TYPES - 1)
+            } else {
+                ReactionSource.Discard(NUM_PLAYERS - 1, NUM_TILE_TYPES - 1)
+            }
+            assertEquals(expected, ReactionContext.fromState(state)?.source)
+        }
+    }
+
+    @Test
     fun enumerateReactionsForSeatsWithoutMutatingCurrentPlayer() {
         val state = GameState()
         state.eastSeat = 0

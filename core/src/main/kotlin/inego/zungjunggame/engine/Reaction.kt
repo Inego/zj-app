@@ -27,7 +27,10 @@ data class ReactionContext(
 
     companion object {
         fun fromState(state: GameState): ReactionContext? {
-            if (state.decisionType != DecisionType.ReactToDiscard) return null
+            if (state.decisionType != DecisionType.ReactToDiscard ||
+                !state.lastDiscarder.isRealSeat() ||
+                state.lastDiscarded !in 0 until NUM_TILE_TYPES
+            ) return null
             val source = if (state.kongRobWindow) {
                 ReactionSource.PromotedKong(state.lastDiscarder, state.lastDiscarded)
             } else {

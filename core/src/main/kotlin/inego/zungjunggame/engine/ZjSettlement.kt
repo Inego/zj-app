@@ -33,11 +33,11 @@ object ZjSettlement {
         discarderSeat: Int = -1,
         seat: Int,
     ): Int {
-        if (handValue <= 0 || winnerSeat !in 0 until NUM_PLAYERS) return 0
-        if (seat !in 0 until NUM_PLAYERS) return 0
+        if (handValue <= 0 || !winnerSeat.isRealSeat()) return 0
+        if (!seat.isRealSeat()) return 0
         if (seat == winnerSeat) return 3 * handValue
         val winOnDiscard =
-            discarderSeat in 0 until NUM_PLAYERS && discarderSeat != winnerSeat
+            discarderSeat.isRealSeat() && discarderSeat != winnerSeat
         if (!winOnDiscard || handValue <= NON_DISCARDER_CAP) return -handValue
         val excess = handValue - NON_DISCARDER_CAP
         return if (seat == discarderSeat) {
@@ -60,7 +60,7 @@ object ZjSettlement {
         discarderSeat: Int = -1,
     ): IntArray {
         val deltas = IntArray(NUM_PLAYERS)
-        if (handValue <= 0 || winnerSeat !in 0 until NUM_PLAYERS) return deltas
+        if (handValue <= 0 || !winnerSeat.isRealSeat()) return deltas
         for (player in 0 until NUM_PLAYERS) {
             deltas[player] = computeDeltaForSeat(handValue, winnerSeat, discarderSeat, player)
         }

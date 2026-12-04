@@ -92,22 +92,8 @@ class SessionScoreTable {
     fun recordTerminal(state: GameState): HandScoreRow? {
         if (!state.isTerminal()) return null
         val handValue = state.handScore
-        val winnerSeat = if (handValue > 0) {
-            if (state.winnerSeat >= 0) state.winnerSeat else state.currentPlayer
-        } else {
-            -1
-        }
-        val discarderSeat = if (handValue > 0) {
-            if (state.winSource >= 0) {
-                state.winSource
-            } else if (state.decisionType == DecisionType.ReactToDiscard) {
-                state.lastDiscarder
-            } else {
-                -1
-            }
-        } else {
-            -1
-        }
+        val winnerSeat = if (handValue > 0) state.terminalWinnerSeat() else -1
+        val discarderSeat = if (handValue > 0) state.terminalDiscarderSeat() else -1
         val deltas = state.computeScoreDeltas()
         for (p in 0 until NUM_PLAYERS) {
             totals[p] += deltas[p]

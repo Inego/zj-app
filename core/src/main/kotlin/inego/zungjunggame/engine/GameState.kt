@@ -556,40 +556,43 @@ class GameState {
     fun isTerminal(): Boolean = handScore > 0 || handEnded
 
     /**
+     * Attributed winner of a scored hand: [winnerSeat] when set, else [currentPlayer].
+     * Callers check [handScore] for draws and handle seat bounds where needed.
+     */
+    fun terminalWinnerSeat(): Int = if (winnerSeat >= 0) winnerSeat else currentPlayer
+
+    /**
+     * Attributed discarder of a scored hand: [winSource] when set, else [lastDiscarder]
+     * if the hand ended in a reaction window. Returns -1 when neither source applies.
+     */
+    fun terminalDiscarderSeat(): Int =
+        when {
+            winSource >= 0 -> winSource
+            decisionType == DecisionType.ReactToDiscard && lastDiscarder >= 0 -> lastDiscarder
+            else -> -1
+        }
+
+    /**
      * Zung Jung payment deltas for each seat (only meaningful at terminal).
      * See [ZjSettlement]: winner nets `3 × handScore`, with the >25 discarder
      * liability exception on win-on-discard.
      */
     fun computeScoreDeltas(): IntArray {
         if (handScore <= 0) return IntArray(NUM_PLAYERS)
-        val winner = if (winnerSeat >= 0) winnerSeat else currentPlayer
-        val discarder =
-            when {
-                winSource >= 0 -> winSource
-                decisionType == DecisionType.ReactToDiscard && lastDiscarder >= 0 -> lastDiscarder
-                else -> -1
-            }
         return ZjSettlement.computeDeltas(
             handValue = handScore,
-            winnerSeat = winner,
-            discarderSeat = discarder,
+            winnerSeat = terminalWinnerSeat(),
+            discarderSeat = terminalDiscarderSeat(),
         )
     }
 
     /** Zero-allocation Zung Jung payment delta for a single [seat] (only meaningful at terminal). */
     fun computeScoreDeltaForSeat(seat: Int): Int {
         if (handScore <= 0) return 0
-        val winner = if (winnerSeat >= 0) winnerSeat else currentPlayer
-        val discarder =
-            when {
-                winSource >= 0 -> winSource
-                decisionType == DecisionType.ReactToDiscard && lastDiscarder >= 0 -> lastDiscarder
-                else -> -1
-            }
         return ZjSettlement.computeDeltaForSeat(
             handValue = handScore,
-            winnerSeat = winner,
-            discarderSeat = discarder,
+            winnerSeat = terminalWinnerSeat(),
+            discarderSeat = terminalDiscarderSeat(),
             seat = seat,
         )
     }
@@ -1035,7 +1038,7 @@ class GameState {
                     return
                 }
                 // Everyone passed: the discard stays in the discarder's river.
-                if (lastDiscarded in 0 until NUM_TILE_TYPES && lastDiscarder in 0 until NUM_PLAYERS) {
+                if (lastDiscarded in 0 until NUM_TILE_TYPES && lastDiscarder.isRealSeat()) {
                     discards[lastDiscarder].add(lastDiscarded)
                     if (undo != null) {
                         undo.riverAppendedPlayer = lastDiscarder

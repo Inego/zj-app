@@ -255,7 +255,7 @@ internal object ScoringDetail {
         includeClaimedDiscard: Boolean,
         reactionContext: ReactionContext?,
     ): Int {
-        if (winner !in 0 until NUM_PLAYERS) return 0
+        if (!winner.isRealSeat()) return 0
         val includeClaimed = reactionContext != null || includeClaimedDiscard
         val claimedTile = reactionContext?.tile ?: state.lastDiscarded
         if (includeClaimed && claimedTile !in 0 until NUM_TILE_TYPES) return 0
@@ -1211,13 +1211,13 @@ internal object ScoringDetail {
             !state.kongRobWindow &&
             state.liveWallSize == 0 &&
             state.lastDiscarded in 0 until NUM_TILE_TYPES &&
-            state.seabedPlayer in 0 until NUM_PLAYERS &&
+            state.seabedPlayer >= 0 &&
             state.lastDiscarder == state.seabedPlayer
 
     private fun isFinalDiscardContext(state: GameState, context: ReactionContext): Boolean =
         !context.kongRobWindow &&
             context.liveWallSize == 0 &&
-            state.seabedPlayer in 0 until NUM_PLAYERS &&
+            state.seabedPlayer >= 0 &&
             context.sourceSeat == state.seabedPlayer
 
     /**

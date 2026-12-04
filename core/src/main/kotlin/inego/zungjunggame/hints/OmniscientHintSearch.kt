@@ -1438,20 +1438,11 @@ class OmniscientHintSearch(
         }
     }
 
-    private fun terminalWinnerSeat(state: GameState): Int {
-        if (state.handScore <= 0) return -1
-        return if (state.winnerSeat in 0 until NUM_PLAYERS) state.winnerSeat else state.currentPlayer
-    }
+    private fun terminalWinnerSeat(state: GameState): Int =
+        if (state.handScore <= 0) -1 else state.terminalWinnerSeat()
 
-    private fun terminalWinSourceSeat(state: GameState): Int {
-        if (state.handScore <= 0) return -1
-        return when {
-            state.winSource in 0 until NUM_PLAYERS -> state.winSource
-            state.decisionType == DecisionType.ReactToDiscard &&
-                state.lastDiscarder in 0 until NUM_PLAYERS -> state.lastDiscarder
-            else -> -1
-        }
-    }
+    private fun terminalWinSourceSeat(state: GameState): Int =
+        if (state.handScore <= 0) -1 else state.terminalDiscarderSeat()
 
     /**
      * Terminal outcome for [humanSeat]:
@@ -1566,12 +1557,7 @@ class OmniscientHintSearch(
             }
         }
 
-        val winSourceSeat = when {
-            !claimedWin -> -1
-            state.winSource in 0 until NUM_PLAYERS -> state.winSource
-            state.lastDiscarder in 0 until NUM_PLAYERS -> state.lastDiscarder
-            else -> -1
-        }
+        val winSourceSeat = if (!claimedWin) -1 else state.terminalDiscarderSeat()
 
         return OmniscientWinningHand(
             concealedTiles = concealed,

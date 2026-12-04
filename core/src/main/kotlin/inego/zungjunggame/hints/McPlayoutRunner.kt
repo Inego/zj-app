@@ -53,26 +53,20 @@ class McPlayoutRunner(
             work.applyChoice(choices[index])
         }
 
-        val deltas = work.computeScoreDeltas()
-        val handScore = work.handScore
-        val won = handScore > 0 && work.currentPlayer == humanSeat
-        return McPlayoutResult(
-            scoreDelta = deltas[humanSeat],
-            won = won,
-            handValue = if (won) handScore else 0,
-        )
+        return resultFor(work, humanSeat)
     }
 
-    /**
-     * Result when the root choice already ended the hand (no engine loop).
-     */
+    /** Result when the root choice already ended the hand (no engine loop). */
     fun terminalResult(state: GameState, humanSeat: Int): McPlayoutResult {
         check(state.isTerminal())
-        val deltas = state.computeScoreDeltas()
+        return resultFor(state, humanSeat)
+    }
+
+    private fun resultFor(state: GameState, humanSeat: Int): McPlayoutResult {
         val handScore = state.handScore
-        val won = handScore > 0 && state.currentPlayer == humanSeat
+        val won = handScore > 0 && state.terminalWinnerSeat() == humanSeat
         return McPlayoutResult(
-            scoreDelta = deltas[humanSeat],
+            scoreDelta = state.computeScoreDeltaForSeat(humanSeat),
             won = won,
             handValue = if (won) handScore else 0,
         )

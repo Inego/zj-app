@@ -93,7 +93,6 @@ class SeatLabelDrawer {
          */
         aboveRow: AboveRow? = null,
     ) {
-        if (windTile < 0) return
 
         val windFont = Fonts.label
         val ink = if (active) ACTIVE_INK else windFont.color

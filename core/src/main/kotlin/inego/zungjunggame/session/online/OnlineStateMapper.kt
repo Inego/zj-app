@@ -53,7 +53,10 @@ fun DecisionPrompt.toActionableDecision(): ActionableDecision {
     )
 }
 
-/** Projects a [SeatSnapshotWire] into an authoritative client [TableViewState]. */
+/**
+ * Projects the server's authoritative [SeatSnapshotWire] into a client [TableViewState].
+ * The server supplies the display wind for each seat.
+ */
 fun SeatSnapshotWire.toTableViewState(
     decision: ActionableDecision? = null,
     isWaitingForOthers: Boolean = false,
@@ -270,18 +273,9 @@ fun TableViewState.toSeatObservation(): SeatObservation? {
         }
     }
 
-    // Trust the server's `seat_wind_tile` only when it is actually a wind. `WireJson` defaults
-    // an omitted field to `0` (1-character), and a wind tile outside East..North is never a
-    // seat wind, so both cases fall through to deriving it from the seat and the dealer.
-    val seatWind = if (ownSeat.seatWindTile in Tiles.EAST..Tiles.NORTH) {
-        ownSeat.seatWindTile
-    } else {
-        SeatWinds.tileForPlayer(mySeat, eastSeat)
-    }
-
     return SeatObservation(
         seat = mySeat,
-        seatWind = seatWind,
+        eastSeat = eastSeat,
         liveWallSize = liveWallSize,
         player = ps,
         remainingTiles = remaining,
