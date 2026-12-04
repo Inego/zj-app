@@ -27,7 +27,15 @@ class PlayerState {
     val meldFrom = IntArray(MAX_OPEN_MELDS)
     var meldCount: Int = 0
 
-    /** Cached list of tile types with positive concealed count. */
+    /**
+     * Cached, strictly ascending list of tile types with positive concealed count.
+     *
+     * The order is canonical and independent of mutation history, so every
+     * consumer sees the same sequence as `zj-server`'s
+     * `PlayerState::active_concealed_tiles` (a `0..NUM_TILE_TYPES` scan). Above
+     * all [GameState.enumerateHandActions]: legal choice indices must not depend
+     * on which tiles happened to be drawn or discarded first.
+     */
     val activeConcealedTiles = IntArray(NUM_TILE_TYPES)
     var activeConcealedTileCount: Int = -1
 
@@ -114,14 +122,34 @@ class PlayerState {
         if (activeConcealedTileCount < 0 || oldCount == newCount) return
 
         if (oldCount == 0 && newCount > 0) {
-            activeConcealedTiles[activeConcealedTileCount++] = tile
+            // Insert at the ascending position, never appended: the order is canonical.
+            var index = 0
+            while (index < activeConcealedTileCount && activeConcealedTiles[index] < tile) {
+                ++index
+            }
+            System.arraycopy(
+                activeConcealedTiles,
+                index,
+                activeConcealedTiles,
+                index + 1,
+                activeConcealedTileCount - index,
+            )
+            activeConcealedTiles[index] = tile
+            ++activeConcealedTileCount
             return
         }
 
         if (oldCount > 0 && newCount == 0) {
             for (index in 0 until activeConcealedTileCount) {
                 if (activeConcealedTiles[index] != tile) continue
-                activeConcealedTiles[index] = activeConcealedTiles[activeConcealedTileCount - 1]
+                // Close the gap instead of swapping the tail in: order is canonical.
+                System.arraycopy(
+                    activeConcealedTiles,
+                    index + 1,
+                    activeConcealedTiles,
+                    index,
+                    activeConcealedTileCount - index - 1,
+                )
                 --activeConcealedTileCount
                 return
             }
