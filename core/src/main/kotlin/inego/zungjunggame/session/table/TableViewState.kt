@@ -112,7 +112,8 @@ data class TableViewState(
                 (ownSeatView.seat == eastSeat && ownSeatView.concealedCount == 14 && ownSeatView.river.isEmpty())
             if (!isDrawnTurn) return false
             val ps = ownSeatView.toPlayerState() ?: return false
-            return Scoring.isPatternlessHand(ps, mySeat, eastSeat)
+            val winningTile = if (ownSeatView.hasDrawnTile) ownSeatView.drawnTile else -1
+            return Scoring.isPatternlessHand(ps, mySeat, eastSeat, winningTile)
         }
 
     /**

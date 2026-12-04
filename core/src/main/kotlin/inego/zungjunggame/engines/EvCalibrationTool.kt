@@ -348,6 +348,7 @@ object EvCalibrationTool {
                                         playerIndex = actor,
                                         eastSeat = state.eastSeat,
                                         allowChickenHands = state.allowChickenHands,
+                                        winningTile = y,
                                     )
                                     if (sc > 0) {
                                         outs += avail
@@ -485,6 +486,7 @@ object EvCalibrationTool {
                                             playerIndex = opp,
                                             eastSeat = state.eastSeat,
                                             allowChickenHands = state.allowChickenHands,
+                                            winningTile = t,
                                         )
                                     } else {
                                         -1

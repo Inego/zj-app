@@ -467,30 +467,25 @@ object HuCheck {
     }
 
     /**
-     * Nine Gates completed-hand shape in one suit:
-     * base form 1112345678999 plus exactly one extra tile of the same suit.
-     * [suit] must be 0 (chars), 1 (dots), or 2 (bamboos).
+     * Official ZJ Nine Gates win: the hand must have been a 9-way call, so
+     * removing [winningTile] must leave exactly `1112345678999` in one suit.
+     *
+     * The completed 14-tile shape alone is not enough: the same multiset can be
+     * reached from a one-way wait (e.g. `1111m 345678m 999m` waiting on `2m`).
      */
-    fun isNineGatesSuit(counts: IntArray, suit: Int): Boolean {
+    fun isNineGatesWin(counts: IntArray, suit: Int, winningTile: Int): Boolean {
         if (suit !in 0..2) return false
         val base = suit * 9
-        var extras = 0
+        if (winningTile !in base..base + 8 || counts[winningTile] == 0) return false
+        val winRank = winningTile - base
 
-        val n1 = counts[base]
-        if ((n1 - 3).toUInt() > 1u) return false
-        extras += n1 - 3
-
-        for (rank in 1..7) {
-            val n = counts[base + rank]
-            if ((n - 1).toUInt() > 1u) return false
-            extras += n - 1
+        for (rank in 0..8) {
+            val expected = if (rank == 0 || rank == 8) 3 else 1
+            val actual = counts[base + rank] - if (rank == winRank) 1 else 0
+            if (actual != expected) return false
         }
-
-        val n9 = counts[base + 8]
-        if ((n9 - 3).toUInt() > 1u) return false
-        extras += n9 - 3
-
-        return extras == 1
+        // Every scorer gates this on pureOneSuit; the caller owns that invariant.
+        return true
     }
 
     private fun isSuited(tile: Int): Boolean = tile < 27

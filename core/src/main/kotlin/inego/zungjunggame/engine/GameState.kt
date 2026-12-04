@@ -671,6 +671,7 @@ class GameState {
             cache.lastDiscarded == lastDiscarded &&
             cache.lastDiscarder == lastDiscarder &&
             cache.lastDrawnPlayer == lastDrawnPlayer &&
+            cache.lastDrawnTile == lastDrawnTile &&
             cache.seabedPlayer == seabedPlayer &&
             cache.eastSeat == eastSeat &&
             cache.decisionType == decisionType &&
@@ -693,6 +694,7 @@ class GameState {
         cache.lastDiscarded = lastDiscarded
         cache.lastDiscarder = lastDiscarder
         cache.lastDrawnPlayer = lastDrawnPlayer
+        cache.lastDrawnTile = lastDrawnTile
         cache.seabedPlayer = seabedPlayer
         cache.eastSeat = eastSeat
         cache.decisionType = decisionType

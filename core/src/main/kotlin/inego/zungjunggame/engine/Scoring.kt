@@ -32,6 +32,10 @@ object Scoring {
      * folded into `ps.concealed` by the caller, and `-1` on a self-draw. It only matters to
      * series 4.2, where a pung counts as concealed only when all three of its tiles came from
      * the wall.
+     *
+     * [winningTile] is the tile that completed the hand. It is required for Nine Gates: the
+     * hand must have been a 9-way call before that tile arrived. It defaults to
+     * [claimedDiscard], so discard-win callers need only pass the claim.
      */
     fun computeHandScoreDetails(
         ps: PlayerState,
@@ -39,6 +43,7 @@ object Scoring {
         eastSeat: Int = 0,
         allowChickenHands: Boolean = true,
         claimedDiscard: Int = -1,
+        winningTile: Int = claimedDiscard,
     ): HandScoreDetails {
         // Irregular fast path: Thirteen Terminals.
         if (HuCheck.isThirteenTerminalsHand(ps.concealed)) {
@@ -47,9 +52,10 @@ object Scoring {
 
         val facts = ScoringDetail.analyzeHand(ps)
 
-        // Nine Gates listed-limit fast path.
+        // Nine Gates listed-limit fast path. The winning tile is required: the
+        // hand must have been a 9-way call before that tile arrived.
         if (facts.isConcealed && facts.pureOneSuit &&
-            HuCheck.isNineGatesSuit(ps.concealed, facts.singleSuit)
+            HuCheck.isNineGatesWin(ps.concealed, facts.singleSuit, winningTile)
         ) {
             return ScoringDetail.computeNineGatesDetails()
         }
@@ -87,10 +93,23 @@ object Scoring {
         ps: PlayerState,
         playerIndex: Int,
         eastSeat: Int = 0,
+        winningTile: Int = -1,
     ): Boolean {
-        val patterned = computeHandScoreDetails(ps, playerIndex, eastSeat, allowChickenHands = false)
+        val patterned = computeHandScoreDetails(
+            ps,
+            playerIndex,
+            eastSeat,
+            allowChickenHands = false,
+            winningTile = winningTile,
+        )
         if (patterned.totalScore > 0) return false
-        val chicken = computeHandScoreDetails(ps, playerIndex, eastSeat, allowChickenHands = true)
+        val chicken = computeHandScoreDetails(
+            ps,
+            playerIndex,
+            eastSeat,
+            allowChickenHands = true,
+            winningTile = winningTile,
+        )
         return chicken.components.any { it.id == PatternIds.CHICKEN_HAND }
     }
 
@@ -116,11 +135,13 @@ object Scoring {
         eastSeat: Int = 0,
         allowChickenHands: Boolean = true,
         claimedDiscard: Int = -1,
+        winningTile: Int = claimedDiscard,
     ): Int = ScoringDetail.computeHandScoreValue(
         ps = ps,
         seatWindTile = SeatWinds.tileForPlayer(playerIndex, eastSeat),
         allowChickenHands = allowChickenHands,
         claimedDiscard = claimedDiscard,
+        winningTile = winningTile,
     )
 
     /**
@@ -134,6 +155,7 @@ object Scoring {
         allowChickenHands: Boolean = true,
         claimedDiscard: Int = -1,
         knownNoMelds: Boolean = false,
+        winningTile: Int = claimedDiscard,
     ): Int = ScoringDetail.computeHandScoreValue(
         ps = ps,
         seatWindTile = SeatWinds.tileForPlayer(playerIndex, eastSeat),
@@ -141,6 +163,7 @@ object Scoring {
         claimedDiscard = claimedDiscard,
         knownWinningShape = true,
         knownNoMelds = knownNoMelds,
+        winningTile = winningTile,
     )
 
     /**
@@ -173,6 +196,12 @@ object Scoring {
             ++scoredHand.concealed[state.lastDiscarded]
             claimedDiscard = state.lastDiscarded
         }
+        val winningTile = when {
+            includeClaimedDiscard -> state.lastDiscarded
+            state.lastDrawnPlayer == winner && state.lastDrawnTile in 0 until NUM_TILE_TYPES ->
+                state.lastDrawnTile
+            else -> -1
+        }
 
         // Score patterns with chicken off first so a 9.x incidental (win on kong,
         // rob, final draw/discard, blessing) is not blocked by the 5-pt minimum,
@@ -183,6 +212,7 @@ object Scoring {
             state.eastSeat,
             allowChickenHands = false,
             claimedDiscard = claimedDiscard,
+            winningTile = winningTile,
         )
         if (patterned.totalScore > 320) return patterned
 
@@ -196,6 +226,7 @@ object Scoring {
                     state.eastSeat,
                     allowChickenHands = true,
                     claimedDiscard = claimedDiscard,
+                    winningTile = winningTile,
                 )
             }
         val winningShape = patterned.totalScore > 0 || (chickenDetails?.totalScore ?: 0) > 0

@@ -248,6 +248,12 @@ internal object ScoringDetail {
             ++scoredHand.concealed[state.lastDiscarded]
             claimedDiscard = state.lastDiscarded
         }
+        val winningTile = when {
+            includeClaimedDiscard -> state.lastDiscarded
+            state.lastDrawnPlayer == winner && state.lastDrawnTile in 0 until NUM_TILE_TYPES ->
+                state.lastDrawnTile
+            else -> -1
+        }
 
         val seatWindTile = SeatWinds.tileForPlayer(winner, state.eastSeat)
         val patterned = computeHandScoreValue(
@@ -256,6 +262,7 @@ internal object ScoringDetail {
             allowChickenHands = false,
             claimedDiscard = claimedDiscard,
             knownWinningShape = true,
+            winningTile = winningTile,
         )
         if (patterned > 320) return patterned
 
@@ -280,6 +287,7 @@ internal object ScoringDetail {
         claimedDiscard: Int,
         knownWinningShape: Boolean = false,
         knownNoMelds: Boolean = false,
+        winningTile: Int = claimedDiscard,
     ): Int {
         val s = scoringScratch.get()
         val facts = s.facts
@@ -290,7 +298,7 @@ internal object ScoringDetail {
         }
 
         if (facts.isConcealed && facts.pureOneSuit &&
-            HuCheck.isNineGatesSuit(ps.concealed, facts.singleSuit)
+            HuCheck.isNineGatesWin(ps.concealed, facts.singleSuit, winningTile)
         ) {
             return 480
         }

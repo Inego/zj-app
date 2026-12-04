@@ -181,6 +181,7 @@ object DiscardWaits {
                         seatWind,
                         meldSig,
                         allowChickenHands,
+                        winningTile = y,
                     )
                     if (score > 0) {
                         if (waits == null) waits = ArrayList()
@@ -201,10 +202,12 @@ object DiscardWaits {
         seatWind: Int,
         meldSig: Long,
         allowChickenHands: Boolean,
+        winningTile: Int,
     ): Int {
         val key = DeficiencyFast.hashConcealed(ps.concealed) xor
             meldSig xor
             (seatWind.toLong() shl 40) xor
+            (winningTile.toLong() shl 48) xor
             (if (allowChickenHands) CHICKEN_SALT else 0L)
         scoreCache[key]?.let { return it }
         val score = Scoring.computeHandScoreDetails(
@@ -212,6 +215,7 @@ object DiscardWaits {
             playerIndex,
             eastSeat,
             allowChickenHands,
+            winningTile = winningTile,
         ).totalScore
         scoreCache[key] = score
         return score

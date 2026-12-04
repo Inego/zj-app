@@ -55,6 +55,84 @@ class ScoringTest {
         assertTrue(details.totalScore >= 30)
     }
 
+    @Test
+    fun nineGatesScoresOnEachOfTheNineWaits() {
+        for (extra in 0..8) {
+            val ps = hand("1112345678999m")
+            val winningTile = Tiles.CHAR_1 + extra
+            ++ps.concealed[winningTile]
+            val details = Scoring.computeHandScoreDetails(ps, 0, winningTile = winningTile)
+            assertEquals(480, details.totalScore, "winning tile $winningTile")
+            assertTrue(details.components.any { it.id == PatternIds.NINE_GATES })
+        }
+    }
+
+    @Test
+    fun nineGatesNeedsTheNineWayWaitNotJustTheShape() {
+        // `1111m 2345678999m` is the Nine Gates shape. It is the listed limit only
+        // when the winning tile was the extra copy (1m); winning on 2m means the
+        // pre-win hand was the one-way wait 1111m 345678m 999m.
+        val ps = hand("1111m 2345678999m")
+
+        val nineGates = Scoring.computeHandScoreDetails(ps, 0, winningTile = Tiles.CHAR_1)
+        assertEquals(480, nineGates.totalScore)
+        assertEquals(PatternIds.NINE_GATES, nineGates.components.single().id)
+
+        val oneWay = Scoring.computeHandScoreDetails(ps, 0, winningTile = Tiles.CHAR_2)
+        assertTrue(oneWay.components.none { it.id == PatternIds.NINE_GATES })
+        assertEquals(125, oneWay.totalScore)
+    }
+
+    @Test
+    fun statePassesTheSelfDrawnTileToNineGates() {
+        val state = GameState()
+        state.eastSeat = 0
+        state.liveWallSize = 70
+        state.handScore = 480
+        state.players[0] = hand("1111m 2345678999m")
+        state.lastDrawnPlayer = 0
+        state.lastDrawnTile = Tiles.CHAR_1
+
+        assertEquals(480, Scoring.computeHandScoreDetails(state).totalScore)
+        assertEquals(
+            480,
+            Scoring.computeHandScoreValue(state, winner = 0, includeClaimedDiscard = false),
+        )
+
+        state.lastDrawnTile = Tiles.CHAR_2
+        val details = Scoring.computeHandScoreDetails(state)
+        assertTrue(details.components.none { it.id == PatternIds.NINE_GATES })
+        assertEquals(125, details.totalScore)
+        assertEquals(
+            125,
+            Scoring.computeHandScoreValue(state, winner = 0, includeClaimedDiscard = false),
+        )
+    }
+
+    @Test
+    fun statePassesTheClaimedDiscardToNineGates() {
+        val state = GameState()
+        state.eastSeat = 0
+        state.liveWallSize = 70
+        state.players[0] = hand("1112345678999m")
+        state.decisionType = DecisionType.ReactToDiscard
+        state.lastDiscarder = 3
+        state.lastDiscarded = Tiles.CHAR_1
+
+        assertEquals(
+            480,
+            Scoring.computeHandScoreDetails(state, winner = 0, includeClaimedDiscard = true)
+                .totalScore,
+        )
+
+        state.players[0] = hand("1111m 345678m 999m")
+        state.lastDiscarded = Tiles.CHAR_2
+        val details =
+            Scoring.computeHandScoreDetails(state, winner = 0, includeClaimedDiscard = true)
+        assertTrue(details.components.none { it.id == PatternIds.NINE_GATES })
+        assertEquals(125, details.totalScore)
+    }
+
     // --- Series 4.2: a pung completed by the claimed discard is exposed ---------
 
     /** A discard-reaction state whose winning tile is [claimed]. */

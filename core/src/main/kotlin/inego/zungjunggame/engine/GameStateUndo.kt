@@ -36,6 +36,7 @@ class HuScoreCacheEntry {
     var lastDiscarded: Int = -1
     var lastDiscarder: Int = -1
     var lastDrawnPlayer: Int = -1
+    var lastDrawnTile: Int = -1
     var seabedPlayer: Int = -1
     var eastSeat: Int = -1
     var decisionType: DecisionType = DecisionType.ActOnHand

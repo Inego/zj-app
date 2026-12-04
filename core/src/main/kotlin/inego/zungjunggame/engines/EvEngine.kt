@@ -774,6 +774,7 @@ class EvEngine(
                 eastSeat = eastSeat,
                 allowChickenHands = allowChickenHands,
                 knownNoMelds = isClosed,
+                winningTile = y,
             )
             --counts[y]
             if (score > 0) {
