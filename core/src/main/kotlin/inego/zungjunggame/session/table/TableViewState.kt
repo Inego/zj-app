@@ -83,22 +83,21 @@ data class TableViewState(
         get() = isHumanDiscardTurn || isHumanClaimTurn || isHumanActOnHandPanel
 
     /**
-     * True when the human player has a drawn tile from the wall that can be discarded.
-     * Must not work in East's first discard, when a Hu option (self-draw win) is available,
-     * or when discards are gated by a concealed-kong decision.
+     * True when the parked draw is a legal discard and no Hu is offered.
+     * The opening deal has no parked draw, and a concealed-kong gate offers no discard.
      */
     val canDiscardDrawnTile: Boolean
         get() {
             if (!isHumanDiscardTurn) return false
             val ownSeatView = seats.getOrNull(mySeat) ?: return false
-            if (!ownSeatView.hasDrawnTile || ownSeatView.drawnTile < 0) return false
-            if (mySeat == eastSeat && ownSeatView.river.isEmpty()) return false
-            var hasDiscard = false
-            for ((kind) in myChoices) {
-                if (kind == ChoiceKind.Hu) return false
-                if (kind == ChoiceKind.Discard) hasDiscard = true
+            val drawnTile = ownSeatView.drawnTile
+            if (!ownSeatView.hasDrawnTile || drawnTile < 0) return false
+            var canDiscard = false
+            for (choice in myChoices) {
+                if (choice.kind == ChoiceKind.Hu) return false
+                if (choice.kind == ChoiceKind.Discard && choice.tile() == drawnTile) canDiscard = true
             }
-            return hasDiscard
+            return canDiscard
         }
 
     /**
@@ -109,11 +108,18 @@ data class TableViewState(
         get() {
             if (!isHumanDiscardTurn) return false
             val ownSeatView = seats.getOrNull(mySeat) ?: return false
-            val isDrawnTurn = (ownSeatView.hasDrawnTile && ownSeatView.drawnTile >= 0) ||
-                (ownSeatView.seat == eastSeat && ownSeatView.concealedCount == 14 && ownSeatView.river.isEmpty())
-            if (!isDrawnTurn) return false
+            val hasParkedDraw = ownSeatView.hasDrawnTile && ownSeatView.drawnTile >= 0
+            val isOpeningDeal = mySeat == eastSeat && lastDiscarder < 0 && ownSeatView.concealedCount == 14
+            if (!hasParkedDraw && !isOpeningDeal) return false
+
+            // The legal Hu carries the engine's full score, including draw bonuses.
+            for (choice in myChoices) {
+                if (choice.kind == ChoiceKind.Hu) return choice.huScore() == Scoring.CHICKEN_HAND_SCORE
+            }
+
+            // A complete chicken hand has no Hu offer when the game disallows it.
             val ps = ownSeatView.toPlayerState() ?: return false
-            val winningTile = if (ownSeatView.hasDrawnTile) ownSeatView.drawnTile else -1
+            val winningTile = if (hasParkedDraw) ownSeatView.drawnTile else -1
             return Scoring.isPatternlessHand(ps, mySeat, eastSeat, winningTile)
         }
 

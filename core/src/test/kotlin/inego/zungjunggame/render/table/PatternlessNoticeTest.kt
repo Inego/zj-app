@@ -3,12 +3,14 @@ package inego.zungjunggame.render.table
 import com.badlogic.gdx.files.FileHandle
 import inego.zungjunggame.engine.*
 import inego.zungjunggame.i18n.L10n
+import inego.zungjunggame.net.ChoiceWire
 import inego.zungjunggame.net.MeldTileWire
 import inego.zungjunggame.net.MeldWire
 import inego.zungjunggame.net.SeatSnapshotViewWire
 import inego.zungjunggame.net.SeatSnapshotWire
+import inego.zungjunggame.net.ServerMessageWire
 import inego.zungjunggame.render.reference.ReferenceAssetSources
-import inego.zungjunggame.session.hosts.ActionableDecision
+import inego.zungjunggame.session.online.toActionableDecision
 import inego.zungjunggame.session.online.toTableViewState
 import inego.zungjunggame.session.table.MeldGroup
 import inego.zungjunggame.session.table.MeldTile
@@ -223,15 +225,41 @@ class PatternlessNoticeTest {
 
     @Test
     fun onlineProjectionCorrectlyDetectsChickenHand() {
-        val wire = SeatSnapshotWire(
+        val wire = onlineChickenHandSnapshot()
+        val onlineView = wire.toTableViewState(decision = onlineDrawDecision())
+        assertTrue(onlineView.canDiscardDrawnTile)
+        assertTrue(PatternlessNotice.isApplicable(onlineView, allowChickenHands = false))
+        assertFalse(PatternlessNotice.isApplicable(onlineView, allowChickenHands = true))
+    }
+
+    @Test
+    fun onlineNoticeUsesTheScoredHuFromTheDecisionPrompt() {
+        val seabed = onlineChickenHandSnapshot().copy(liveWallSize = 0)
+        val onlineView = seabed.toTableViewState(decision = onlineDrawDecision(ChoiceWire("Hu", 10)))
+
+        assertEquals(10, onlineView.myChoices.single { it.kind == ChoiceKind.Hu }.huScore())
+        assertFalse(onlineView.canDiscardDrawnTile)
+        assertFalse(PatternlessNotice.isApplicable(onlineView, allowChickenHands = false))
+    }
+
+    private fun onlineDrawDecision(vararg extraChoices: ChoiceWire) =
+        ServerMessageWire.DecisionPrompt(
+            decisionId = 1,
+            decisionType = "ActOnHand",
+            choices = listOf(ChoiceWire("Discard", Tiles.GREEN)) + extraChoices,
+            deadlineMs = null,
+        ).toActionableDecision()
+
+    private fun onlineChickenHandSnapshot() =
+        SeatSnapshotWire(
             handNumber = 1,
             mySeat = 0,
             eastSeat = 0,
             liveWallSize = 50,
             currentPlayer = 0,
             decisionType = "ActOnHand",
-            lastDiscarder = -1,
-            lastDiscarded = -1,
+            lastDiscarder = 3,
+            lastDiscarded = Tiles.WHITE,
             isPendingDiscard = false,
             isKongRobWindow = false,
             handScore = 0,
@@ -262,7 +290,7 @@ class PatternlessNoticeTest {
                             ),
                         ),
                         river = emptyList(),
-                        seatWindTile = s,
+                        seatWindTile = Tiles.EAST + s,
                     )
                 } else {
                     SeatSnapshotViewWire(
@@ -273,25 +301,11 @@ class PatternlessNoticeTest {
                         hasDrawnTile = false,
                         melds = emptyList(),
                         river = emptyList(),
-                        seatWindTile = s,
+                        seatWindTile = Tiles.EAST + s,
                     )
                 }
             },
         )
-
-        val decision = ActionableDecision(
-            decisionId = "1",
-            isDiscard = true,
-            isClaim = false,
-            isActOnHandPanel = false,
-            choices = ChoiceList().apply {
-                pushBack(Choice(ChoiceKind.Discard, Tiles.GREEN))
-            },
-        )
-        val onlineView = wire.toTableViewState(decision = decision)
-        assertTrue(PatternlessNotice.isApplicable(onlineView, allowChickenHands = false))
-        assertFalse(PatternlessNotice.isApplicable(onlineView, allowChickenHands = true))
-    }
 
     @Test
     fun scoringIsPatternlessHandFunctionDirectVerification() {

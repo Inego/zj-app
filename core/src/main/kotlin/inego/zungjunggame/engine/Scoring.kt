@@ -25,6 +25,8 @@ data class HandScoreDetails(
  * Ported from zj-self-play `engine/scoring.*`.
  */
 object Scoring {
+    internal const val CHICKEN_HAND_SCORE = 1
+
     /**
      * Scores one hand.
      *

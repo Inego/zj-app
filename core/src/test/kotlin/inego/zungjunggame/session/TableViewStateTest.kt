@@ -6,6 +6,7 @@ import inego.zungjunggame.engine.ChoiceList
 import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.NUM_TILE_TYPES
+import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.engine.Tiles
 import inego.zungjunggame.session.board.BoardController
 import inego.zungjunggame.session.hosts.ConnectionStatus
@@ -21,11 +22,13 @@ import kotlin.test.assertTrue
 
 class TableViewStateTest {
 
-    private fun canonicalWall(rng: Random): IntArray {
+    private fun canonicalWall(rng: Random, fixedDraws: Map<Int, Int> = emptyMap()): IntArray {
         val list = ArrayList<Int>(136)
         for (t in 0 until NUM_TILE_TYPES) repeat(4) { list.add(t) }
+        for (tile in fixedDraws.values) check(list.remove(tile))
         list.shuffle(rng)
-        return list.toIntArray()
+        val randomDraws = list.iterator()
+        return IntArray(136) { fixedDraws[it] ?: randomDraws.next() }
     }
 
     @Test
@@ -226,6 +229,104 @@ class TableViewStateTest {
         assertTrue(eastTurn2View.seats[0].river.isNotEmpty(), "East's river has the first discard")
         assertTrue(eastTurn2View.seats[0].hasDrawnTile, "East has a tile just taken from the wall")
         assertTrue(eastTurn2View.canDiscardDrawnTile, "East's second discard is allowed to discard drawn tile")
+    }
+
+    @Test
+    fun eastCanDiscardItsDrawAfterItsOpeningDiscardWasClaimed() {
+        val wall = canonicalWall(Random(123), mapOf(0 to Tiles.EAST, 13 to Tiles.EAST, 14 to Tiles.EAST))
+        val state = GameState.fromWallOrder(wall)
+        state.applyChoice(Choice.discard(Tiles.EAST))
+        val pung = Choice.pung(Tiles.EAST)
+        assertTrue(pung in state.enumerateChoices())
+        state.applyChoice(pung)
+        while (state.decisionType == DecisionType.ReactToDiscard) state.applyChoice(Choice.pass())
+
+        repeat(3) {
+            val discard = state.enumerateChoices().first { it.kind == ChoiceKind.Discard }
+            state.applyChoice(discard)
+            while (state.decisionType == DecisionType.ReactToDiscard) state.applyChoice(Choice.pass())
+        }
+
+        assertEquals(0, state.currentPlayer)
+        val view = TableViewState.fromGameState(state, humanSeat = 0)
+        assertTrue(view.seats[0].river.isEmpty())
+        assertTrue(view.seats[0].hasDrawnTile)
+        assertTrue(Choice.discard(view.seats[0].drawnTile) in view.myChoices)
+        assertTrue(view.canDiscardDrawnTile)
+    }
+
+    @Test
+    fun eastCanDiscardTheSupplementDrawnAfterAnOpeningKong() {
+        val wall = canonicalWall(Random(123), (0..3).associateWith { Tiles.EAST })
+        val state = GameState.fromWallOrder(wall)
+        val kong = Choice.concealedKong(Tiles.EAST)
+
+        assertTrue(kong in state.enumerateChoices())
+        assertFalse(TableViewState.fromGameState(state, humanSeat = 0).canDiscardDrawnTile)
+        state.applyChoice(kong)
+
+        val view = TableViewState.fromGameState(state, humanSeat = 0)
+        assertTrue(view.seats[0].river.isEmpty())
+        assertEquals(wall[53], view.seats[0].drawnTile)
+        assertTrue(Choice.discard(wall[53]) in view.myChoices)
+        assertTrue(view.canDiscardDrawnTile)
+    }
+
+    @Test
+    fun shortcutRequiresADiscardChoiceForTheParkedTile() {
+        val state = GameState().apply {
+            currentPlayer = 1
+            lastDrawnPlayer = 1
+            lastDrawnTile = Tiles.GREEN
+            players[1].concealed[Tiles.GREEN] = 1
+            players[1].concealed[Tiles.RED] = 1
+        }
+        val choices = ChoiceList().apply { pushBack(Choice.discard(Tiles.RED)) }
+        val view = TableViewState.fromGameState(state, humanSeat = 1, choices = choices)
+
+        assertTrue(view.seats[1].hasDrawnTile)
+        assertFalse(view.canDiscardDrawnTile)
+    }
+
+    @Test
+    fun otherwisePatternlessSeabedWinDoesNotShowAsPatternless() {
+        val ordinaryDraw = openChickenHandAfterDraw(liveTiles = 20)
+        val ordinaryView = TableViewState.fromGameState(ordinaryDraw, humanSeat = 1)
+        assertTrue(ordinaryView.isHumanDrawnPatternlessHand)
+        assertFalse(ordinaryView.myChoices.any { it.kind == ChoiceKind.Hu })
+
+        val seabed = openChickenHandAfterDraw(liveTiles = 0)
+        val seabedView = TableViewState.fromGameState(seabed, humanSeat = 1)
+        assertEquals(10, seabedView.myChoices.single { it.kind == ChoiceKind.Hu }.huScore())
+        assertFalse(seabedView.isHumanDrawnPatternlessHand)
+    }
+
+    @Test
+    fun onePointHuIsStillPatternlessWhenChickenHandsAreAllowed() {
+        val state = openChickenHandAfterDraw(liveTiles = 20).apply { allowChickenHands = true }
+        val view = TableViewState.fromGameState(state, humanSeat = 1)
+
+        assertEquals(1, view.myChoices.single { it.kind == ChoiceKind.Hu }.huScore())
+        assertTrue(view.isHumanDrawnPatternlessHand)
+    }
+
+    private fun openChickenHandAfterDraw(liveTiles: Int) = GameState().apply {
+        currentPlayer = 1
+        lastDiscarder = 0
+        liveWallSize = liveTiles
+        lastDrawnPlayer = 1
+        lastDrawnTile = Tiles.GREEN
+        if (liveTiles == 0) seabedPlayer = 1
+        val hand = players[1]
+        hand.recordMeldExposure(PlayerState.MELD_SET, Tiles.CHAR_1, setState = PlayerState.PK_OPEN_PUNG)
+        val concealed = listOf(
+            Tiles.DOT_4, Tiles.DOT_5, Tiles.DOT_6,
+            Tiles.BAMBOO_2, Tiles.BAMBOO_3, Tiles.BAMBOO_4,
+            Tiles.BAMBOO_7, Tiles.BAMBOO_8, Tiles.BAMBOO_9,
+            Tiles.GREEN, Tiles.GREEN,
+        )
+        for (tile in concealed) hand.concealed[tile]++
+        hand.activeConcealedTileCount = -1
     }
 
     @Test

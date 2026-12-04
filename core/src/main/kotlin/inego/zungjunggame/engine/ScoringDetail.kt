@@ -311,7 +311,7 @@ internal object ScoringDetail {
 
         val combined = min(patterned + contextualBonus, 320)
         if (combined > 0) return combined
-        return if (state.allowChickenHands) 1 else 0
+        return if (state.allowChickenHands) Scoring.CHICKEN_HAND_SCORE else 0
     }
 
     /** Zero-allocation exact score matching `Scoring.computeHandScoreDetails(ps, ...).totalScore`. */
@@ -397,7 +397,7 @@ internal object ScoringDetail {
             bestSoFar = if (sevenPairsScore > 0) sevenPairsScore else -1,
         )
         if (best < 0) return 0
-        if (best == 0) return if (allowChickenHands) 1 else 0
+        if (best == 0) return if (allowChickenHands) Scoring.CHICKEN_HAND_SCORE else 0
         return best
     }
 
@@ -810,9 +810,9 @@ internal object ScoringDetail {
             // Pure chicken: complete shape with no scoring patterns.
             if (!allowChickenHands) return HandScoreDetails()
             return HandScoreDetails(
-                totalScore = 1,
-                uncappedTotal = 1,
-                components = mutableListOf(HandScoreComponent(PatternIds.CHICKEN_HAND, 1)),
+                totalScore = Scoring.CHICKEN_HAND_SCORE,
+                uncappedTotal = Scoring.CHICKEN_HAND_SCORE,
+                components = mutableListOf(HandScoreComponent(PatternIds.CHICKEN_HAND, Scoring.CHICKEN_HAND_SCORE)),
             )
         }
 
