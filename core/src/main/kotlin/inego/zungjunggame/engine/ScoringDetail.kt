@@ -299,7 +299,7 @@ internal object ScoringDetail {
         if (reactionContext == null) {
             if (isFinalDrawContext(state, winner, includeClaimed)) contextualBonus += 10
             if (isFinalDiscardContext(state, includeClaimed)) contextualBonus += 10
-            if (isWinOnKongContext(state, includeClaimed)) contextualBonus += 10
+            if (isWinOnKongContext(state, winner, includeClaimed)) contextualBonus += 10
             if (isRobbingKongContext(state, includeClaimed)) contextualBonus += 10
             if (isBlessingOfHeavenContext(state, winner, includeClaimed)) contextualBonus += 155
             if (isBlessingOfEarthContext(state, winner, includeClaimed)) contextualBonus += 155
@@ -847,7 +847,7 @@ internal object ScoringDetail {
         if (isFinalDiscardContext(state, includeClaimedDiscard)) {
             score.applyPattern(PatternIds.FINAL_DISCARD, 10)
         }
-        if (isWinOnKongContext(state, includeClaimedDiscard)) {
+        if (isWinOnKongContext(state, winner, includeClaimedDiscard)) {
             score.applyPattern(PatternIds.WIN_ON_KONG, 10)
         }
         if (isRobbingKongContext(state, includeClaimedDiscard)) {
@@ -1220,10 +1220,23 @@ internal object ScoringDetail {
             state.seabedPlayer in 0 until NUM_PLAYERS &&
             context.sourceSeat == state.seabedPlayer
 
-    private fun isWinOnKongContext(state: GameState, includeClaimedDiscard: Boolean): Boolean =
+    /**
+     * Win on a **kong supplement** (9.2): the replacement tile drawn after a kong.
+     *
+     * Like [isFinalDrawContext] this requires [winner] to be the seat that actually drew
+     * the tile — every kong-supplement path goes through `drawWallTileToPlayer`, which
+     * sets `lastDrawnPlayer` to the drawer. Without that guard, scoring any seat during
+     * another seat's supplement turn added `Win on Kong (+10)`.
+     */
+    private fun isWinOnKongContext(
+        state: GameState,
+        winner: Int,
+        includeClaimedDiscard: Boolean,
+    ): Boolean =
         !includeClaimedDiscard &&
             state.decisionType == DecisionType.ActOnHand &&
-            state.lastDrawWasKongSupplement
+            state.lastDrawWasKongSupplement &&
+            state.lastDrawnPlayer == winner
 
     private fun isRobbingKongContext(state: GameState, includeClaimedDiscard: Boolean): Boolean =
         includeClaimedDiscard &&

@@ -152,6 +152,81 @@ class KongIncidentalTest {
         assertEquals(PlayerState.PK_CONCEALED_KONG, state.players[0].pungsKongs[Tiles.EAST])
     }
 
+    /**
+     * ZJR-011: Win on Kong (9.2) belongs to the seat that drew the supplement.
+     * `isWinOnKongContext` keyed only on `decisionType` and `lastDrawWasKongSupplement`,
+     * so scoring any seat during another seat's supplement turn added `+10`.
+     */
+    @Test
+    fun winOnKongDoesNotApplyToASeatThatDidNotDrawTheSupplement() {
+        val state = kongSupplementTurn()
+        val details = Scoring.computeHandScoreDetails(state, winner = 1, includeClaimedDiscard = false)
+
+        assertTrue(
+            details.totalScore > 0,
+            "seat 1's hand must be a scoring winning shape: ${details.components}",
+        )
+        assertTrue(
+            details.components.none { it.id == PatternIds.WIN_ON_KONG },
+            "Win on Kong belongs to the seat that drew the supplement: ${details.components}",
+        )
+
+        // The whole +10 is spurious: an otherwise identical turn without a kong
+        // supplement scores exactly the same for seat 1.
+        val control = kongSupplementTurn()
+        control.lastDrawWasKongSupplement = false
+        assertEquals(
+            Scoring.computeHandScoreDetails(control, winner = 1, includeClaimedDiscard = false).totalScore,
+            details.totalScore,
+        )
+
+        assertEquals(
+            details.totalScore,
+            Scoring.computeHandScoreValue(state, winner = 1, includeClaimedDiscard = false),
+            "the fast path must agree with the detailed scorer",
+        )
+    }
+
+    @Test
+    fun winOnKongStillAppliesToTheSeatThatDrewTheSupplement() {
+        val state = kongSupplementTurn()
+        val details = Scoring.computeHandScoreDetails(state, winner = 0, includeClaimedDiscard = false)
+
+        assertTrue(
+            details.components.any { it.id == PatternIds.WIN_ON_KONG && it.points == 10 },
+            "the supplement drawer keeps Win on Kong: ${details.components}",
+        )
+        assertEquals(
+            details.totalScore,
+            Scoring.computeHandScoreValue(state, winner = 0, includeClaimedDiscard = false),
+            "the fast path must agree with the detailed scorer",
+        )
+    }
+
+    /**
+     * Seat 0 has just drawn a kong supplement and is deciding on its own hand; seats 0
+     * and 1 both hold 123m 456m 789m 222p 55p. `liveWallSize` is mid-wall, so no
+     * 9.1 / 9.4 incidental is in play.
+     */
+    private fun kongSupplementTurn(): GameState {
+        val state = GameState()
+        state.eastSeat = 0
+        state.currentPlayer = 0
+        state.decisionType = DecisionType.ActOnHand
+        state.liveWallSize = 20
+        state.lastDrawnPlayer = 0
+        state.lastDrawnTile = Tiles.DOT_5
+        state.lastDrawWasKongSupplement = true
+        for (seat in 0..1) {
+            val hand = state.players[seat]
+            for (tile in Tiles.CHAR_1..Tiles.CHAR_9) hand.concealed[tile] = 1
+            hand.concealed[Tiles.DOT_2] = 3
+            hand.concealed[Tiles.DOT_5] = 2
+            hand.activeConcealedTileCount = -1
+        }
+        return state
+    }
+
     @Test
     fun claimedDiscardKongIsNotRobbed() {
         val state = GameState()
