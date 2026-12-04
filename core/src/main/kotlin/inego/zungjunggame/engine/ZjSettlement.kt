@@ -24,7 +24,8 @@ object ZjSettlement {
      * @param winnerSeat absolute seat of the winner, or `-1` on a draw
      * @param discarderSeat seat that discarded the winning tile, or `-1` if
      *   self-draw / exhaustive draw
-     * @param seat absolute seat whose signed payment delta to return
+     * @param seat absolute seat whose signed payment delta to return; an
+     *   out-of-range seat has no payment and yields `0`
      */
     fun computeDeltaForSeat(
         handValue: Int,
@@ -33,6 +34,7 @@ object ZjSettlement {
         seat: Int,
     ): Int {
         if (handValue <= 0 || winnerSeat !in 0 until NUM_PLAYERS) return 0
+        if (seat !in 0 until NUM_PLAYERS) return 0
         if (seat == winnerSeat) return 3 * handValue
         val winOnDiscard =
             discarderSeat in 0 until NUM_PLAYERS && discarderSeat != winnerSeat

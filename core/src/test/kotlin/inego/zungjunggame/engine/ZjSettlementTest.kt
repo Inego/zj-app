@@ -32,6 +32,44 @@ class ZjSettlementTest {
     }
 
     @Test
+    fun outOfRangeSeatYieldsZeroDelta() {
+        val outOfRange = listOf(-1, NUM_PLAYERS, NUM_PLAYERS + 1, Int.MAX_VALUE, Int.MIN_VALUE)
+        for (seat in outOfRange) {
+            // Win on discard over the cap: an unguarded seat is silently billed as a loser.
+            assertEquals(
+                0,
+                ZjSettlement.computeDeltaForSeat(handValue = 40, winnerSeat = 2, discarderSeat = 0, seat = seat),
+                "win-on-discard, seat=$seat",
+            )
+            // Self-draw: an unguarded seat is silently billed as a loser.
+            assertEquals(
+                0,
+                ZjSettlement.computeDeltaForSeat(handValue = 40, winnerSeat = 0, discarderSeat = -1, seat = seat),
+                "self-draw, seat=$seat",
+            )
+            // Under the cap: same.
+            assertEquals(
+                0,
+                ZjSettlement.computeDeltaForSeat(handValue = 25, winnerSeat = 1, discarderSeat = 0, seat = seat),
+                "under-cap, seat=$seat",
+            )
+        }
+        // In-range seats keep their existing deltas.
+        assertEquals(
+            listOf(-70, -25, 120, -25),
+            (0 until NUM_PLAYERS).map {
+                ZjSettlement.computeDeltaForSeat(handValue = 40, winnerSeat = 2, discarderSeat = 0, seat = it)
+            },
+        )
+        assertEquals(
+            listOf(120, -40, -40, -40),
+            (0 until NUM_PLAYERS).map {
+                ZjSettlement.computeDeltaForSeat(handValue = 40, winnerSeat = 0, discarderSeat = -1, seat = it)
+            },
+        )
+    }
+
+    @Test
     fun exhaustiveDrawIsZero() {
         val d = ZjSettlement.computeDeltas(handValue = 0, winnerSeat = -1, discarderSeat = -1)
         assertEquals(listOf(0, 0, 0, 0), d.toList())

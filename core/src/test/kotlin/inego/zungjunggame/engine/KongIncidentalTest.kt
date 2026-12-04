@@ -227,6 +227,119 @@ class KongIncidentalTest {
         return state
     }
 
+    /**
+     * ZJR-012 item 9: a Pung / Chow claim must clear [GameState.lastDrawWasKongSupplement].
+     * A legal `Discard` / `PromoteKong` already cleared it before the window opened, but a
+     * synthetic or hydrated state can reach `applyResolution` with the flag still set and
+     * then award a bogus `Win on Kong (+10)`.
+     */
+    @Test
+    fun pungClaimClearsAStaleKongSupplementFlag() {
+        val state = staleSupplementWindow()
+        state.players[1].concealed[Tiles.DOT_5] = 2
+
+        state.applyResolution(ReactionResolution.Winning(1, Choice.pung(Tiles.DOT_5)))
+
+        assertEquals(DecisionType.ActOnHand, state.decisionType)
+        assertFalse(
+            state.lastDrawWasKongSupplement,
+            "a Pung claim replaces the draw, so no kong supplement can be pending",
+        )
+    }
+
+    @Test
+    fun chowClaimClearsAStaleKongSupplementFlag() {
+        val state = staleSupplementWindow()
+        state.players[1].concealed[Tiles.DOT_3] = 1
+        state.players[1].concealed[Tiles.DOT_4] = 1
+
+        state.applyResolution(ReactionResolution.Winning(1, Choice.chow(Tiles.DOT_3)))
+
+        assertEquals(DecisionType.ActOnHand, state.decisionType)
+        assertFalse(
+            state.lastDrawWasKongSupplement,
+            "a Chow claim replaces the draw, so no kong supplement can be pending",
+        )
+    }
+
+    @Test
+    fun kongClaimStillSetsTheSupplementFlag() {
+        val state = staleSupplementWindow()
+        state.players[1].concealed[Tiles.DOT_5] = 3
+        state.wall[LIVE_WALL_DRAWABLE_SIZE - 40] = Tiles.CHAR_1
+
+        state.applyResolution(ReactionResolution.Winning(1, Choice.kong(Tiles.DOT_5)))
+
+        assertTrue(
+            state.lastDrawWasKongSupplement,
+            "an exposed kong draws a supplement, which is exactly what the flag means",
+        )
+    }
+
+    @Test
+    fun huClaimLeavesTheSupplementFlagUntouched() {
+        val state = staleSupplementWindow()
+
+        state.applyResolution(ReactionResolution.Winning(1, Choice.hu(10)))
+
+        assertTrue(state.isTerminal())
+        assertTrue(
+            state.lastDrawWasKongSupplement,
+            "the Hu branch returns before any flag write and must stay that way",
+        )
+    }
+
+    /**
+     * The reason the flag matters: with the claimer's own seat still named as the last
+     * drawer (a synthetic state no legal transition produces), a surviving flag awards
+     * `Win on Kong (9.2, +10)` on a turn that began with a claim.
+     */
+    @Test
+    fun aStaleSupplementFlagCannotAwardWinOnKongAfterAClaim() {
+        val state = staleSupplementWindow()
+        state.lastDrawnPlayer = 1
+        state.lastDrawnTile = Tiles.DOT_5
+        // 111p 222p 333p 55s in hand plus two 5p to claim with: all triplets once the
+        // open pung of 5p lands.
+        val hand = state.players[1]
+        for (tile in listOf(Tiles.DOT_1, Tiles.DOT_2, Tiles.DOT_3)) hand.concealed[tile] = 3
+        hand.concealed[Tiles.BAMBOO_5] = 2
+        hand.concealed[Tiles.DOT_5] = 2
+        hand.ensureActiveConcealedTiles()
+
+        state.applyResolution(ReactionResolution.Winning(1, Choice.pung(Tiles.DOT_5)))
+
+        val details = Scoring.computeHandScoreDetails(state, winner = 1, includeClaimedDiscard = false)
+        assertTrue(
+            details.totalScore > 0,
+            "seat 1 must hold a scoring winning shape: ${details.components}",
+        )
+        assertTrue(
+            details.components.any { it.id != PatternIds.WIN_ON_KONG },
+            "the hand must score on its own, not only through the bogus bonus: ${details.components}",
+        )
+        assertTrue(
+            details.components.none { it.id == PatternIds.WIN_ON_KONG },
+            "a claim is not a kong supplement: ${details.components}",
+        )
+    }
+
+    /**
+     * A `ReactToDiscard` window where seat 0 has just discarded 5p, carrying a stale
+     * kong-supplement flag that no legal transition could have produced.
+     */
+    private fun staleSupplementWindow(): GameState {
+        val state = GameState()
+        state.eastSeat = 0
+        state.decisionType = DecisionType.ReactToDiscard
+        state.currentPlayer = 1
+        state.lastDiscarder = 0
+        state.lastDiscarded = Tiles.DOT_5
+        state.liveWallSize = 40
+        state.lastDrawWasKongSupplement = true
+        return state
+    }
+
     @Test
     fun claimedDiscardKongIsNotRobbed() {
         val state = GameState()

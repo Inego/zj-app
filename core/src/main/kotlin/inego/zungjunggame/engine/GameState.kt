@@ -1219,6 +1219,12 @@ class GameState {
                 if (bestChoice.kind == ChoiceKind.Kong) {
                     drawWallTileToPlayer(currentPlayer, undo)
                     lastDrawWasKongSupplement = true
+                } else {
+                    // Pung / Chow: the claim replaces the draw, so no kong supplement is
+                    // pending. A legal `Discard` / `PromoteKong` already cleared the flag
+                    // before the window opened; clearing it here too keeps a synthetic or
+                    // hydrated state from awarding a bogus `Win on Kong` (9.2).
+                    lastDrawWasKongSupplement = false
                 }
 
                 decisionType = DecisionType.ActOnHand

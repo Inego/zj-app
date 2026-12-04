@@ -6,6 +6,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HuCheckTest {
+    private val TERMINALS_AND_HONORS =
+        intArrayOf(0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33)
+
     @Test
     fun canDecomposeThreePungsAndPair() {
         // 111222333m 99s
@@ -85,6 +88,37 @@ class HuCheckTest {
         // 13 tiles: three quads and a single (a quad counts as two pairs).
         val quadsAndSingle = hand(0 to 4, 8 to 4, 9 to 4, 27 to 1)
         assertTrue(HuCheck.winningWaitMask(quadsAndSingle, remaining, 4, true) and (1L shl 27) != 0L)
+    }
+
+    /**
+     * ZJR-012: [HuCheck.isThirteenTerminalsHand] used to validate only the 13
+     * terminal/honor indices, so a hand that also carried a stray non-terminal
+     * tile was still accepted. Rust's `is_thirteen_terminals_hand` rejects any
+     * non-terminal tile with a non-zero count.
+     */
+    @Test
+    fun thirteenTerminalsRejectsEveryStrayNonTerminalTile() {
+        for (stray in 0 until NUM_TILE_TYPES) {
+            if (stray in TERMINALS_AND_HONORS) continue
+            val counts = IntArray(NUM_TILE_TYPES)
+            for (t in TERMINALS_AND_HONORS) counts[t] = 1
+            counts[0] = 2 // the single pair
+            counts[stray] = 1
+
+            assertFalse(
+                HuCheck.isThirteenTerminalsHand(counts),
+                "stray non-terminal tile $stray must not be accepted",
+            )
+        }
+    }
+
+    @Test
+    fun thirteenTerminalsAcceptsTheThirteenTypesPlusOnePair() {
+        val counts = IntArray(NUM_TILE_TYPES)
+        for (t in TERMINALS_AND_HONORS) counts[t] = 1
+        counts[0] = 2 // the single pair
+
+        assertTrue(HuCheck.isThirteenTerminalsHand(counts))
     }
 
     private fun hand(vararg tiles: Pair<Int, Int>): IntArray {

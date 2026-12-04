@@ -443,7 +443,7 @@ object HuCheck {
 
     /**
      * Thirteen Terminals: each of the 13 terminal/honor types has count 1 or 2,
-     * and exactly one pair.
+     * exactly one pair, and no non-terminal tile at all.
      */
     fun isThirteenTerminalsHand(counts: IntArray): Boolean {
         var excessPairs = 0
@@ -469,7 +469,18 @@ object HuCheck {
         if (!check(32)) return false // GREEN
         if (!check(33)) return false // WHITE
 
-        return excessPairs == 1
+        if (excessPairs != 1) return false
+
+        // Ensure no non-terminal tiles: the 13 indices above are already
+        // validated, so only the suited ranks 2..8 of each suit are left.
+        for (suit in 0 until 3) {
+            val base = suit * 9
+            for (rank in 1..7) {
+                if (counts[base + rank] > 0) return false
+            }
+        }
+
+        return true
     }
 
     /**

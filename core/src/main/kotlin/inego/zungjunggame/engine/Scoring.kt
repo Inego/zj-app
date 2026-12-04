@@ -45,12 +45,13 @@ object Scoring {
         claimedDiscard: Int = -1,
         winningTile: Int = claimedDiscard,
     ): HandScoreDetails {
-        // Irregular fast path: Thirteen Terminals.
-        if (HuCheck.isThirteenTerminalsHand(ps.concealed)) {
+        val facts = ScoringDetail.analyzeHand(ps)
+
+        // Irregular fast path: Thirteen Terminals. It is a fully concealed 14-tile hand, so
+        // it can never coexist with a declared meld; the fast scorer gates it the same way.
+        if (facts.totalMeldedSets == 0 && HuCheck.isThirteenTerminalsHand(ps.concealed)) {
             return ScoringDetail.computeThirteenTerminalsDetails()
         }
-
-        val facts = ScoringDetail.analyzeHand(ps)
 
         // Nine Gates listed-limit fast path. The winning tile is required: the
         // hand must have been a 9-way call before that tile arrived.
@@ -257,15 +258,28 @@ object Scoring {
         return HandScoreDetails()
     }
 
+    /**
+     * Pattern breakdown for the finished winning hand; empty on exhaustive draw.
+     *
+     * Mirrors zj-server's `GameState::settlement_score_details`: the discarder comes from
+     * [GameState.winSource] first and only then from [GameState.decisionType] /
+     * [GameState.lastDiscarder], and a discarder that is the winner themselves counts as a
+     * self-draw.
+     */
     fun computeHandScoreDetails(state: GameState): HandScoreDetails {
         if (state.handScore <= 0) return HandScoreDetails()
 
-        val winner = if (state.winnerSeat in 0 until NUM_PLAYERS) state.winnerSeat else state.currentPlayer
+        val winner = if (state.winnerSeat >= 0) state.winnerSeat else state.currentPlayer
         if (winner !in 0 until NUM_PLAYERS) return HandScoreDetails()
 
-        val includeClaimedDiscard =
-            state.decisionType == DecisionType.ReactToDiscard &&
-                state.lastDiscarded in 0 until NUM_TILE_TYPES
-        return computeHandScoreDetails(state, winner, includeClaimedDiscard)
+        val discarder =
+            when {
+                state.winSource >= 0 -> state.winSource
+                state.decisionType == DecisionType.ReactToDiscard && state.lastDiscarder >= 0 ->
+                    state.lastDiscarder
+                else -> -1
+            }
+        val isSelfDraw = discarder < 0 || discarder == winner
+        return computeHandScoreDetails(state, winner, !isSelfDraw)
     }
 }

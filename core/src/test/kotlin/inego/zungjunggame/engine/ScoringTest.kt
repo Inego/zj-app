@@ -320,6 +320,233 @@ class ScoringTest {
         assertEquals(10, details.totalScore, "components: ${details.components}")
     }
 
+    // --- ZJR-012 item 3: fast and detailed scorers agree on malformed melded hands ---
+
+    /** Thirteen Terminals: every terminal/honor once, plus a second `1m` for the pair. */
+    private fun thirteenTerminalsHand(): PlayerState {
+        val ps = PlayerState()
+        val tiles = intArrayOf(
+            Tiles.CHAR_1, Tiles.CHAR_1,
+            Tiles.CHAR_9, Tiles.DOT_1, Tiles.DOT_9,
+            Tiles.BAMBOO_1, Tiles.BAMBOO_9,
+            Tiles.EAST, Tiles.SOUTH, Tiles.WEST, Tiles.NORTH,
+            Tiles.RED, Tiles.GREEN, Tiles.WHITE,
+        )
+        for (t in tiles) ++ps.concealed[t]
+        return ps
+    }
+
+    /** Both scorers must reject the malformed hand identically. */
+    private fun assertNotAnIrregularHand(ps: PlayerState, what: String) {
+        for (allowChickenHands in listOf(false, true)) {
+            val details =
+                Scoring.computeHandScoreDetails(ps, 0, allowChickenHands = allowChickenHands)
+            val fast = Scoring.computeHandScoreValue(ps, 0, allowChickenHands = allowChickenHands)
+
+            assertEquals(
+                fast,
+                details.totalScore,
+                "$what: the detailed and fast scorers disagree " +
+                    "(allowChickenHands = $allowChickenHands): ${details.components}",
+            )
+            assertEquals(
+                0,
+                details.totalScore,
+                "$what: a malformed hand scores nothing " +
+                    "(allowChickenHands = $allowChickenHands): ${details.components}",
+            )
+            assertTrue(details.components.isEmpty(), "$what: no pattern is emitted")
+        }
+    }
+
+    @Test
+    fun meldedThirteenTerminalsIsRejectedByBothScorers() {
+        for ((meld, label) in listOf(
+            PlayerState.PK_OPEN_PUNG to "open pung",
+            PlayerState.PK_CONCEALED_KONG to "concealed kong",
+        )) {
+            val ps = thirteenTerminalsHand()
+            ps.pungsKongs[Tiles.CHAR_2] = meld
+            assertNotAnIrregularHand(ps, "Thirteen Terminals plus an $label")
+        }
+    }
+
+    @Test
+    fun meldedThirteenTerminalsWithAnOpenChowIsRejectedByBothScorers() {
+        val ps = thirteenTerminalsHand()
+        ps.openChows[0] = 1
+        assertNotAnIrregularHand(ps, "Thirteen Terminals plus an open chow")
+    }
+
+    @Test
+    fun meldedSevenPairsIsRejectedByBothScorers() {
+        for ((meld, label) in listOf(
+            PlayerState.PK_OPEN_PUNG to "open pung",
+            PlayerState.PK_CONCEALED_KONG to "concealed kong",
+        )) {
+            val ps = hand("11m 22m 33m 44p 55p 66s 77s")
+            ps.pungsKongs[Tiles.CHAR_9] = meld
+            assertNotAnIrregularHand(ps, "Seven Pairs plus an $label")
+        }
+    }
+
+    @Test
+    fun legalIrregularHandsStillScore() {
+        for (allowChickenHands in listOf(false, true)) {
+            val thirteen = thirteenTerminalsHand()
+            val thirteenDetails =
+                Scoring.computeHandScoreDetails(thirteen, 0, allowChickenHands = allowChickenHands)
+            assertEquals(160, thirteenDetails.totalScore, "components: ${thirteenDetails.components}")
+            assertEquals(
+                160,
+                Scoring.computeHandScoreValue(thirteen, 0, allowChickenHands = allowChickenHands),
+                "the fast path must agree with the detailed scorer",
+            )
+
+            val sevenPairs = hand("11m 22m 33m 44p 55p 66s 77s")
+            val sevenPairsDetails =
+                Scoring.computeHandScoreDetails(sevenPairs, 0, allowChickenHands = allowChickenHands)
+            assertTrue(
+                sevenPairsDetails.totalScore > 0,
+                "components: ${sevenPairsDetails.components}",
+            )
+            assertEquals(
+                Scoring.computeHandScoreValue(sevenPairs, 0, allowChickenHands = allowChickenHands),
+                sevenPairsDetails.totalScore,
+                "the fast path must agree with the detailed scorer",
+            )
+        }
+    }
+
+    // --- ZJR-012 item 7: the settlement breakdown derives the discarder like zj-server ---
+
+    /**
+     * A finished hand that won on seat 0's `1p`: seat 1 holds `234m 11p 55s 678s 999s`
+     * and the claimed `1p` completes `111p`, so the hand is worth Concealed Hand (5).
+     * [GameState.winSource] is the authoritative discarder; [GameState.decisionType] is
+     * left to each test.
+     */
+    private fun discardWinState(): GameState {
+        val state = GameState()
+        state.liveWallSize = 20 // not the final discard: keeps 9.x incidentals out
+        state.handScore = 5
+        state.winnerSeat = 1
+        state.winSource = 0
+        state.lastDiscarder = 0
+        state.lastDiscarded = Tiles.DOT_1
+        state.players[1] = hand("234m 11p 55s 678s 999s")
+        return state
+    }
+
+    /** A finished self-drawn hand: seat 1 already holds all 14 tiles. */
+    private fun selfDrawState(): GameState {
+        val state = GameState()
+        state.liveWallSize = 20
+        state.handScore = 10
+        state.winnerSeat = 1
+        state.currentPlayer = 1
+        state.winSource = -1
+        state.lastDiscarder = 0
+        state.lastDiscarded = Tiles.DOT_1
+        state.players[1] = hand("234m 111p 55s 678s 999s")
+        return state
+    }
+
+    @Test
+    fun settlementBreakdownFoldsInTheClaimedDiscardFromWinSource() {
+        // `winSource` outranks `decisionType`: a discard win stays a discard win even
+        // after the decision type has already moved on to ActOnHand.
+        val state = discardWinState()
+        state.decisionType = DecisionType.ActOnHand
+
+        val details = Scoring.computeHandScoreDetails(state)
+        assertEquals(5, details.totalScore, "components: ${details.components}")
+        assertTrue(
+            details.components.any { it.id == PatternIds.CONCEALED_HAND },
+            "components: ${details.components}",
+        )
+    }
+
+    @Test
+    fun settlementBreakdownFoldsInTheClaimedDiscardWhileReacting() {
+        val state = discardWinState()
+        state.decisionType = DecisionType.ReactToDiscard
+
+        val details = Scoring.computeHandScoreDetails(state)
+        assertEquals(5, details.totalScore, "components: ${details.components}")
+        assertTrue(
+            details.components.any { it.id == PatternIds.CONCEALED_HAND },
+            "components: ${details.components}",
+        )
+    }
+
+    @Test
+    fun settlementBreakdownTreatsTheWinnersOwnDiscardAsASelfDraw() {
+        // `lastDiscarder == winnerSeat` with no `winSource` is a self-draw recorded while
+        // the decision type still said ReactToDiscard: the claimed discard must not be
+        // folded into the 14-tile hand a second time.
+        val state = selfDrawState()
+        state.decisionType = DecisionType.ReactToDiscard
+        state.lastDiscarder = 1
+
+        val selfDraw =
+            Scoring.computeHandScoreDetails(state, winner = 1, includeClaimedDiscard = false)
+        val details = Scoring.computeHandScoreDetails(state)
+
+        assertTrue(selfDraw.totalScore > 0, "the 14-tile hand is a winning shape")
+        assertEquals(selfDraw.totalScore, details.totalScore, "components: ${details.components}")
+        assertEquals(selfDraw.components.map { it.id }, details.components.map { it.id })
+    }
+
+    @Test
+    fun settlementBreakdownKeepsAPlainSelfDrawASelfDraw() {
+        val state = selfDrawState()
+        state.decisionType = DecisionType.ActOnHand
+
+        val selfDraw =
+            Scoring.computeHandScoreDetails(state, winner = 1, includeClaimedDiscard = false)
+        val details = Scoring.computeHandScoreDetails(state)
+
+        assertTrue(selfDraw.totalScore > 0, "the 14-tile hand is a winning shape")
+        assertEquals(selfDraw.totalScore, details.totalScore, "components: ${details.components}")
+        assertEquals(selfDraw.components.map { it.id }, details.components.map { it.id })
+    }
+
+    @Test
+    fun settlementBreakdownDerivesTheWinnerFromTheCurrentPlayerWhenUnset() {
+        val state = discardWinState()
+        state.winnerSeat = -1
+        state.currentPlayer = 1
+        state.decisionType = DecisionType.ReactToDiscard
+
+        assertEquals(5, Scoring.computeHandScoreDetails(state).totalScore)
+    }
+
+    @Test
+    fun settlementBreakdownRejectsAnOutOfRangeWinnerSeat() {
+        // zj-server takes any non-negative `winner_seat` verbatim and lets the scorer
+        // reject it, instead of falling back to the current player.
+        val state = discardWinState()
+        state.winnerSeat = 7
+        state.currentPlayer = 1
+        state.decisionType = DecisionType.ReactToDiscard
+
+        val details = Scoring.computeHandScoreDetails(state)
+        assertEquals(0, details.totalScore, "components: ${details.components}")
+        assertTrue(details.components.isEmpty(), "components: ${details.components}")
+    }
+
+    @Test
+    fun settlementBreakdownIsEmptyOnAnExhaustiveDraw() {
+        val state = discardWinState()
+        state.handScore = 0
+        state.decisionType = DecisionType.ReactToDiscard
+
+        val details = Scoring.computeHandScoreDetails(state)
+        assertEquals(0, details.totalScore, "components: ${details.components}")
+        assertTrue(details.components.isEmpty(), "components: ${details.components}")
+    }
+
     private fun hand(spec: String): PlayerState {
         val ps = PlayerState()
         val token = StringBuilder()

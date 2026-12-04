@@ -273,7 +273,11 @@ fun TableViewState.toSeatObservation(): SeatObservation? {
     val seatWind = if (ownSeat.seatWindTile in 0 until NUM_TILE_TYPES) {
         ownSeat.seatWindTile
     } else {
-        Tiles.EAST + ((mySeat - eastSeat + NUM_PLAYERS) % NUM_PLAYERS)
+        // Normalize the dealer the way SeatWinds.tileForPlayer and the blessing-context
+        // predicates do: Kotlin's `%` keeps the dividend's sign, so an out-of-range
+        // eastSeat would otherwise push the offset negative and below East.
+        val east = ((eastSeat % NUM_PLAYERS) + NUM_PLAYERS) % NUM_PLAYERS
+        Tiles.EAST + ((mySeat - east + NUM_PLAYERS) % NUM_PLAYERS)
     }
 
     return SeatObservation(

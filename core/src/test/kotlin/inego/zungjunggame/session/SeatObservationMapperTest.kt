@@ -1,8 +1,10 @@
 package inego.zungjunggame.session
 
 import inego.zungjunggame.engine.GameState
+import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.PlayerState
+import inego.zungjunggame.engine.SeatWinds
 import inego.zungjunggame.engine.Tiles
 import inego.zungjunggame.net.MeldTileWire
 import inego.zungjunggame.net.MeldWire
@@ -298,4 +300,57 @@ class SeatObservationMapperTest {
         )
         assertNull(snapshot.toSeatObservation())
     }
+
+    /**
+     * The fallback seat wind — used when the server sent no `seat_wind_tile` for our seat —
+     * must normalize an out-of-range `eastSeat` exactly like [SeatWinds.tileForPlayer] and
+     * the blessing-context predicates do. Kotlin's `%` keeps the sign of the dividend, so
+     * an unnormalized `mySeat - eastSeat + NUM_PLAYERS` goes negative once `eastSeat`
+     * exceeds `mySeat + NUM_PLAYERS` and yields a tile below East.
+     */
+    @Test
+    fun seatWindFallbackNormalizesOutOfRangeEastSeat() {
+        for (eastSeat in listOf(-9, -5, -1, 0, 1, 2, 3, 4, 5, 7, 9)) {
+            for (mySeat in 0 until NUM_PLAYERS) {
+                val obs = snapshotWithoutSeatWind(eastSeat, mySeat).toSeatObservation()
+                assertNotNull(obs)
+                assertEquals(
+                    SeatWinds.tileForPlayer(mySeat, eastSeat),
+                    obs.seatWind,
+                    "eastSeat=$eastSeat mySeat=$mySeat",
+                )
+            }
+        }
+    }
+
+    private fun snapshotWithoutSeatWind(eastSeat: Int, mySeat: Int): SeatSnapshotWire =
+        SeatSnapshotWire(
+            handNumber = 1,
+            mySeat = mySeat,
+            eastSeat = eastSeat,
+            liveWallSize = 50,
+            currentPlayer = mySeat,
+            decisionType = "ActOnHand",
+            lastDiscarder = null,
+            lastDiscarded = null,
+            isPendingDiscard = false,
+            isKongRobWindow = false,
+            handScore = 0,
+            winnerSeat = null,
+            winSource = null,
+            isTerminal = false,
+            scoreDeltas = null,
+            seats = (0 until NUM_PLAYERS).map { seat ->
+                SeatSnapshotViewWire(
+                    seat = seat,
+                    concealedCount = 13,
+                    concealedTiles = if (seat == mySeat) List(13) { 0 } else null,
+                    drawnTile = -1,
+                    hasDrawnTile = false,
+                    melds = emptyList(),
+                    river = emptyList(),
+                    seatWindTile = -1,
+                )
+            },
+        )
 }
