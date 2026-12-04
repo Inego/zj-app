@@ -67,6 +67,8 @@ internal object ScoringDetail {
         var pureOneSuit: Boolean = false
         var allHonors: Boolean = true
         var onlyTerminalsOrHonors: Boolean = true
+
+        /** A terminal (1/9) occurs anywhere, including inside an open 123/789 chow. */
         var hasTerminals: Boolean = false
         var openDragonSets: Int = 0
         var openWindSets: Int = 0
@@ -191,7 +193,9 @@ internal object ScoringDetail {
 
                 val suitPos = chowIndex % 7
                 if (suitPos == 0 || suitPos == 6) {
+                    // 123/789: the terminal lives in `openChows`, not in `concealed`.
                     facts.noTerminals = false
+                    facts.hasTerminals = true
                 } else {
                     facts.openMeldsAllTerminalOrHonor = false
                 }
@@ -574,6 +578,10 @@ internal object ScoringDetail {
         }
 
         if (!facts.openMeldsAllTerminalOrHonor || !Tiles.isTerminalOrHonor(pairTile)) return 0
+
+        // 8.1.1/8.1.2 need a terminal. `hasTerminals` includes terminals inside
+        // open 123/789 chows, whose tiles are not in `concealed`.
+        if (!facts.hasTerminals) return 0
 
         for (i in 0 until setCount) {
             val base = setBases[i]
@@ -1115,7 +1123,13 @@ internal object ScoringDetail {
             if (ps.openChows[chowIndex] > 0) {
                 val suit = chowIndex / 7
                 val rank = chowIndex % 7
-                if (!elementPass(HuCheck.SetType.Chow, suit * 9 + rank)) allElementsPass = false
+                if (elementPass(HuCheck.SetType.Chow, suit * 9 + rank)) {
+                    // A passing chow is 123/789, so it contains a terminal even
+                    // though those tiles are not in `concealed`.
+                    hasTerminals = true
+                } else {
+                    allElementsPass = false
+                }
             }
         }
         for ((type, baseTile) in sets) {
@@ -1123,7 +1137,9 @@ internal object ScoringDetail {
         }
         if (!Tiles.isTerminalOrHonor(pairTile)) allElementsPass = false
 
-        if (allElementsPass) return if (hasHonors) 40 else 50
+        // 8.1.1/8.1.2 require a terminal. An all-honors hand has none and is
+        // already covered by All Honors (3.4).
+        if (allElementsPass && hasTerminals) return if (hasHonors) 40 else 50
         return 0
     }
 

@@ -133,6 +133,38 @@ class ScoringTest {
         assertEquals(125, details.totalScore)
     }
 
+    @Test
+    fun regularAllHonorsDoesNotScoreMixedLesserTerminals() {
+        // EEE SSS WWW RRR GG: regular All Honors with no terminal tiles.
+        val ps = hand("EEESSSWWWRRRGG")
+        val details = Scoring.computeHandScoreDetails(ps, playerIndex = 0, allowChickenHands = false)
+
+        val ids = details.components.map { it.id }
+        assertTrue(
+            PatternIds.MIXED_LESSER_TERMINALS !in ids,
+            "All Honors has no terminal, so 8.1.1 must not score: $ids",
+        )
+        assertEquals(320, details.totalScore, "components: $ids")
+        assertEquals(620, details.uncappedTotal, "components: $ids")
+    }
+
+    @Test
+    fun openTerminalChowWithHonorsStillScoresMixedLesserTerminals() {
+        // 123m (open) + EEE SSS WWW + RR: the chow is the only terminal element.
+        val ps = PlayerState()
+        ps.openChows[0] = 1
+        ps.pungsKongs[Tiles.EAST] = PlayerState.PK_OPEN_PUNG
+        ps.pungsKongs[Tiles.SOUTH] = PlayerState.PK_OPEN_PUNG
+        ps.pungsKongs[Tiles.WEST] = PlayerState.PK_OPEN_PUNG
+        ps.concealed[Tiles.RED] = 2
+
+        val details = Scoring.computeHandScoreDetails(ps, playerIndex = 0, allowChickenHands = false)
+        assertTrue(
+            details.components.any { it.id == PatternIds.MIXED_LESSER_TERMINALS },
+            "a terminal chow plus honors is still Mixed Lesser Terminals: ${details.components}",
+        )
+    }
+
     // --- Series 4.2: a pung completed by the claimed discard is exposed ---------
 
     /** A discard-reaction state whose winning tile is [claimed]. */
