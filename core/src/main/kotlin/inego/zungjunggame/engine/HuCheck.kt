@@ -132,6 +132,9 @@ object HuCheck {
      * Equivalent to testing `remaining[y] > 0 && (canDecompose(counts + y, setsNeeded) ||
      * (isClosed && (isSevenPairsHand(counts + y) || isThirteenTerminalsHand(counts + y))))`
      * for all `0..33`, but decomposes unmodified groups once instead of per candidate tile.
+     *
+     * Seven Pairs additionally requires [setsNeeded] `== 4`: it is a fully concealed hand
+     * with no melds at all, so `isClosed` with fewer sets still needed can never reach it.
      */
     fun winningWaitMask(
         counts: IntArray,
@@ -244,7 +247,10 @@ object HuCheck {
 
         if (isClosed) {
             // Seven Pairs: 13 tiles with exactly 1 odd-count tile type (counts[t] == 1 or 3).
-            if (sp7Odd == 1 && remaining[sp7OddTile] > 0) {
+            // It needs the whole hand concealed with no melds at all, which is exactly
+            // `setsNeeded == 4`. `isClosed` alone does not say that: a caller that treats
+            // a concealed kong as closed passes fewer sets with `isClosed`.
+            if (setsNeeded == 4 && sp7Odd == 1 && remaining[sp7OddTile] > 0) {
                 mask = mask or (1L shl sp7OddTile)
             }
             // Thirteen Terminals: quick gate (all 13 tiles must be terminals/honors).
