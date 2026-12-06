@@ -47,6 +47,8 @@ data class TablePlayerWire(
     val seat: Int,
     val name: String,
     val isBot: Boolean,
+    /** Match-start rating (rounded Elo), or null before ratings are resolved / on older servers. */
+    val rating: Int? = null,
 ) {
     fun publicProfile(): PublicPlayerProfile = PublicPlayerProfile(name)
 }
@@ -79,6 +81,8 @@ data class SeatSnapshotViewWire(
     val melds: List<MeldWire>,
     val river: List<Int>,
     val seatWindTile: Int,
+    /** Match-start rating (rounded Elo), or null when omitted. */
+    val rating: Int? = null,
 )
 
 /**

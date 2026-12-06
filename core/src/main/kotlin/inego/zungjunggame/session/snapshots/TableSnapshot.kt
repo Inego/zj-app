@@ -28,6 +28,8 @@ data class TableSnapshot(
     val playerNames: List<String> = emptyList(),
     /** Online bot flags aligned with [playerNames]; empty for local hosts. */
     val isBot: List<Boolean> = emptyList(),
+    /** Online seat ratings (rounded Elo) aligned with [playerNames]; empty for local hosts. */
+    val playerRatings: List<Int?> = emptyList(),
     /** Active online settlement, or null while no hand-end card is showing. */
     val settlement: SettlementSnapshot? = null,
     /**

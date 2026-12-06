@@ -125,6 +125,7 @@ fun boardTableInputs(
         TableHintState.Empty
     }
     return scores.copy(
+        seatRatings = session.table?.playerRatings.orEmpty(),
         interact = interact,
         highlightLiveWall = chrome.highlightLiveWall,
         overlayLeaderActive = chrome.overlayLeaderActive,

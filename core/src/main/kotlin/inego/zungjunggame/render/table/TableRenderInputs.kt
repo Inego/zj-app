@@ -53,6 +53,8 @@ enum class TableApplyKind {
 data class TableRenderInputs(
     val humanSeat: Int = 0,
     val seatScores: IntArray = IntArray(NUM_PLAYERS),
+    /** Optional per-seat ratings (rounded Elo) shown in the seat label block; empty when unrated. */
+    val seatRatings: List<Int?> = emptyList(),
     val hintsEnabled: Boolean = true,
     val discardOrigin: DiscardOrigin? = null,
     val interact: TableInteract = TableInteract.Play,

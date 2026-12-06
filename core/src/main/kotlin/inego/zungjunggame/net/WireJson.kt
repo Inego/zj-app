@@ -2,6 +2,7 @@ package inego.zungjunggame.net
 
 import com.badlogic.gdx.utils.JsonReader
 import com.badlogic.gdx.utils.JsonValue
+import kotlin.math.roundToInt
 
 /** JSON parsing and serialization for the multiplayer wire protocol. */
 object WireJson {
@@ -22,6 +23,7 @@ object WireJson {
                                 seat = child.getInt("seat"),
                                 name = child.getString("name", ""),
                                 isBot = child.getBoolean("is_bot", false),
+                                rating = optionalRoundedInt(child, "rating"),
                             )
                         )
                         child = child.next
@@ -354,6 +356,7 @@ object WireJson {
 
         val name = if (node.has("name") && !node.get("name").isNull) node.getString("name") else ""
         val isBot = node.has("is_bot") && !node.get("is_bot").isNull && node.getBoolean("is_bot")
+        val rating = optionalRoundedInt(node, "rating")
 
         return SeatSnapshotViewWire(
             seat = node.getInt("seat"),
@@ -366,6 +369,7 @@ object WireJson {
             melds = melds,
             river = river,
             seatWindTile = node.getInt("seat_wind_tile"),
+            rating = rating,
         )
     }
 
@@ -436,6 +440,12 @@ object WireJson {
     private fun optionalString(root: JsonValue, name: String): String? {
         val value = root.get(name) ?: return null
         return if (value.isNull) null else value.asString()
+    }
+
+    /** Optional numeric field rounded to an Int, else null when absent or null. */
+    private fun optionalRoundedInt(root: JsonValue, name: String): Int? {
+        val value = root.get(name) ?: return null
+        return if (value.isNull) null else value.asDouble().roundToInt()
     }
 
     private fun parseScoreComponents(value: JsonValue?): List<ScoreComponentWire> {

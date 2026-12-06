@@ -459,6 +459,7 @@ internal class TableRenderer(
                 } else {
                     null
                 },
+                seatRating = inputs.seatRatings.getOrNull(seat),
             )
         }
     }

@@ -8,6 +8,7 @@ import com.badlogic.gdx.math.Matrix4
 import inego.zungjunggame.engine.Tiles
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.tiles.TileLabels
+import inego.zungjunggame.render.ui.AppPalette
 import inego.zungjunggame.render.ui.TextFit
 import kotlin.math.max
 import kotlin.math.min
@@ -92,18 +93,27 @@ class SeatLabelDrawer {
          * gutters.
          */
         aboveRow: AboveRow? = null,
+        /** Optional rounded Elo rating painted in small muted gold text under the player name. */
+        seatRating: Int? = null,
     ) {
 
         val windFont = Fonts.label
+        // Full-alpha button face scaled down (`Fonts.small` bakes 60% alpha into
+        // its atlas, which muddies muted gold over the green felt).
+        val ratingFont = Fonts.button
         val ink = if (active) ACTIVE_INK else windFont.color
+        val ratingInk = if (active) RATING_ACTIVE_INK else RATING_RESTING_INK
         val playerName = PlayerLabels.nameForAbsoluteSeat(seat, humanSeat)
         val score = seatScores.getOrElse(seat) { 0 }
         val measured = measureRuns(
             windFont = windFont,
+            ratingFont = ratingFont,
             ink = ink,
+            ratingInk = ratingInk,
             windTile = windTile,
             windName = PlayerLabels.windName(windTile),
             playerName = playerName,
+            rating = seatRating,
             score = score,
             isBot = PlayerLabels.isBot(seat),
         )
@@ -113,8 +123,10 @@ class SeatLabelDrawer {
             drawAboveRow(
                 batch = batch,
                 windFont = windFont,
+                ratingFont = ratingFont,
                 windTile = windTile,
                 seat = seat,
+                rating = seatRating,
                 score = score,
                 measured = measured,
                 bScale = bScale,
@@ -146,15 +158,18 @@ class SeatLabelDrawer {
             val paintedScale = bScale * fitScale
             val unscaledSpan = if (paintedScale > 0f) span / paintedScale else span
             if (measured.totalW > unscaledSpan && measured.name.isNotEmpty()) {
-                val budget = (unscaledSpan - (measured.totalW - measured.nameW)).coerceAtLeast(0f)
+                val budget = (unscaledSpan - (measured.totalW - measured.nameSlotW)).coerceAtLeast(0f)
                 val fitted = TextFit.ellipsize(windFont, measured.name, budget)
                 if (fitted != measured.name) {
                     measureRuns(
                         windFont = windFont,
+                        ratingFont = ratingFont,
                         ink = ink,
+                        ratingInk = ratingInk,
                         windTile = windTile,
                         windName = PlayerLabels.windName(windTile),
                         playerName = fitted,
+                        rating = seatRating,
                         score = score,
                         isBot = PlayerLabels.isBot(seat),
                     )
@@ -216,8 +231,10 @@ class SeatLabelDrawer {
     private fun drawAboveRow(
         batch: SpriteBatch,
         windFont: BitmapFont,
+        ratingFont: BitmapFont,
         windTile: Int,
         seat: Int,
+        rating: Int?,
         score: Int,
         measured: LabelRuns,
         bScale: Float,
@@ -232,15 +249,18 @@ class SeatLabelDrawer {
         }
         var runs = measured
         if (runs.totalW * scale > available && runs.name.isNotEmpty()) {
-            val budget = available / scale - (runs.totalW - runs.nameW)
+            val budget = available / scale - (runs.totalW - runs.nameSlotW)
             val fitted = TextFit.ellipsize(windFont, runs.name, budget.coerceAtLeast(0f))
             if (fitted != runs.name) {
                 runs = measureRuns(
                     windFont = windFont,
+                    ratingFont = ratingFont,
                     ink = runs.ink,
+                    ratingInk = runs.ratingInk,
                     windTile = windTile,
                     windName = PlayerLabels.windName(windTile),
                     playerName = fitted,
+                    rating = rating,
                     score = score,
                     isBot = PlayerLabels.isBot(seat),
                 )
@@ -248,13 +268,14 @@ class SeatLabelDrawer {
         }
         // Float the resting-size box a little above the row's felt-facing edge
         // and centre the trimmed ink in it: the label belongs to the row, but its
-        // ink must keep clear of the tiles below it.
+        // ink must keep clear of the tiles below it (including a stacked rating).
         val bandH = boxHeight(Fonts.label) * bScale
+        val halfBox = max(bandH * 0.5f, runs.boxH * scale * 0.5f)
         drawCenteredRotatedLabel(
             batch = batch,
             runs = runs,
             cx = above.rightX - runs.totalW * scale * 0.5f,
-            cy = above.rowEdgeY + bandH * (0.5f + ABOVE_ROW_LIFT),
+            cy = above.rowEdgeY + halfBox + bandH * ABOVE_ROW_LIFT,
             rotationDeg = 0f,
             scale = scale,
         )
@@ -262,14 +283,18 @@ class SeatLabelDrawer {
 
     /**
      * Measures one seat label: the large Han wind glyph (when a CJK face is
-     * loaded), then the optional tile-tag symbol, then name · score.
+     * loaded), then the optional tile-tag symbol, then name · score, with the
+     * optional rating stacked cleanly beneath the player name.
      */
     private fun measureRuns(
         windFont: BitmapFont,
+        ratingFont: BitmapFont,
         ink: Color,
+        ratingInk: Color,
         windTile: Int,
         windName: String,
         playerName: String,
+        rating: Int?,
         score: Int,
         isBot: Boolean,
     ): LabelRuns {
@@ -298,6 +323,16 @@ class SeatLabelDrawer {
         glyphLayout.setText(windFont, "$prefix$playerName$suffix")
         val nameH = glyphLayout.height
 
+        val ratingText = rating?.toString().orEmpty()
+        val (ratingW, ratingH) = if (ratingText.isEmpty()) {
+            0f to 0f
+        } else {
+            Fonts.withFaceScale(ratingFont, RATING_FONT_SCALE) {
+                Fonts.textWidth(ratingFont, ratingText) to Fonts.textHeight(ratingFont, ratingText)
+            }
+        }
+        val ratingRowGap = if (ratingText.isEmpty()) 0f else Fonts.px(RATING_ROW_GAP_PX)
+
         val hanFont = Fonts.display
         val hanScale =
             hanScaleFor(nameH, if (han.isEmpty()) 0f else Fonts.textHeight(hanFont, han))
@@ -312,6 +347,8 @@ class SeatLabelDrawer {
         return LabelRuns(
             font = windFont,
             ink = ink,
+            ratingFont = ratingFont,
+            ratingInk = ratingInk,
             hanFont = hanFont,
             han = han,
             hanScale = hanScale,
@@ -323,18 +360,26 @@ class SeatLabelDrawer {
             name = playerName,
             nameW = Fonts.textWidth(windFont, playerName),
             isBot = isBot,
+            rating = ratingText,
+            ratingRowGap = ratingRowGap,
+            ratingW = ratingW,
+            ratingH = ratingH,
             suffix = suffix,
             suffixW = Fonts.textWidth(windFont, suffix),
             nameH = nameH,
         )
     }
 
-    /** One seat label, measured in draw order: han glyph, then wind · name · score. */
+    /** One seat label, measured in draw order: han glyph, then wind · name · score with optional rating under name. */
     private class LabelRuns(
         /** Face for the wind / player / score runs. */
         val font: BitmapFont,
         /** Ink for every run; the active seat's is [ACTIVE_INK]. */
         val ink: Color,
+        /** Full-alpha face downscaled by [RATING_FONT_SCALE] for the optional rating under the player name. */
+        val ratingFont: BitmapFont,
+        /** Muted gold accent tint for [ratingFont]. */
+        val ratingInk: Color,
         /** Large Han face — never upscaled; [hanScale] shrinks it to [hanH]. */
         val hanFont: BitmapFont,
         /** Han wind character, "" when the glyph is skipped. */
@@ -350,16 +395,39 @@ class SeatLabelDrawer {
         val name: String,
         val nameW: Float,
         val isBot: Boolean,
+        /** Optional rounded Elo rating rendered under [name], "" when absent. */
+        val rating: String,
+        /** Vertical air between [name]'s baseline and the top of [rating]. */
+        val ratingRowGap: Float,
+        val ratingW: Float,
+        val ratingH: Float,
         /** " · <signed score>". */
         val suffix: String,
         val suffixW: Float,
         /** Line height of the wind / name / score runs. */
         val nameH: Float,
     ) {
-        val totalW: Float get() = hanW + hanGap + prefixW + nameW + suffixW
+        /** Column width reserved for the player name and the rating stacked under it. */
+        val nameSlotW: Float get() = max(nameW, ratingW)
 
-        /** Box to centre on the seat: the Han glyph overhangs the smaller text row. */
-        val boxH: Float get() = max(nameH, hanH)
+        val totalW: Float get() = hanW + hanGap + prefixW + nameSlotW + suffixW
+
+        /** Top edge relative to the main wind/name/score row's centre. */
+        private val boxTop: Float get() = max(nameH, hanH) * 0.5f
+
+        /** Bottom edge relative to the main wind/name/score row's centre. */
+        private val boxBottom: Float
+            get() = if (rating.isEmpty()) {
+                -max(nameH, hanH) * 0.5f
+            } else {
+                min(-hanH * 0.5f, -nameH * 0.5f - ratingRowGap - ratingH)
+            }
+
+        /** Total vertical extent centred on the seat (Han overhang and stacked rating included). */
+        val boxH: Float get() = boxTop - boxBottom
+
+        /** Local Y of the main row's vertical centre so the whole label box stays centred at y = 0. */
+        val mainRowCenterY: Float get() = -(boxTop + boxBottom) * 0.5f
     }
 
     /**
@@ -389,7 +457,8 @@ class SeatLabelDrawer {
         )
         batch.transformMatrix = textTransform
         var curX = -runs.totalW * 0.5f
-        val textY = runs.nameH * 0.5f
+        val mainCenterY = runs.mainRowCenterY
+        val textY = mainCenterY + runs.nameH * 0.5f
         if (runs.han.isNotEmpty()) {
             // The large glyph is centered on the text row, not baseline-aligned.
             Fonts.withFaceScale(runs.hanFont, runs.hanScale) {
@@ -398,7 +467,7 @@ class SeatLabelDrawer {
                     primary = runs.hanFont,
                     text = runs.han,
                     x = curX,
-                    y = runs.hanH * 0.5f,
+                    y = mainCenterY + runs.hanH * 0.5f,
                     color = runs.ink,
                 )
             }
@@ -409,7 +478,13 @@ class SeatLabelDrawer {
         val nameColor =
             if (runs.isBot) PlayerLabels.botNameTint(runs.ink, botNameTint) else runs.ink
         Fonts.drawText(batch, runs.font, runs.name, curX, textY, nameColor)
-        curX += runs.nameW
+        if (runs.rating.isNotEmpty()) {
+            val ratingY = mainCenterY - runs.nameH * 0.5f - runs.ratingRowGap
+            Fonts.withFaceScale(runs.ratingFont, RATING_FONT_SCALE) {
+                Fonts.drawText(batch, runs.ratingFont, runs.rating, curX, ratingY, runs.ratingInk)
+            }
+        }
+        curX += runs.nameSlotW
         Fonts.drawText(batch, runs.font, runs.suffix, curX, textY, runs.ink)
         batch.transformMatrix = textTransformPrev
     }
@@ -417,6 +492,12 @@ class SeatLabelDrawer {
     companion object {
         /** Ink for the seat whose turn it is: white on the felt; the size never changes. */
         private val ACTIVE_INK: Color = Color.WHITE
+
+        /** Warm gold ink for the rating sub-line on the active seat (distinct from white name). */
+        private val RATING_ACTIVE_INK: Color = AppPalette.strengthInk
+
+        /** Softer warm gold ink for the rating sub-line on resting seats (distinct from cool seatInk). */
+        private val RATING_RESTING_INK: Color = AppPalette.tint(AppPalette.accent, 0.65f)
 
         /**
          * Size of a label that sits above its row, as a fraction of the resting
@@ -522,6 +603,12 @@ class SeatLabelDrawer {
 
         /** Design px of air between the Han glyph and the wind name. */
         private const val HAN_GAP_PX = 8f
+
+        /** Design px of vertical air between the player name's baseline and the rating sub-line. */
+        private const val RATING_ROW_GAP_PX = 4f
+
+        /** Scale applied to [Fonts.button] (18dp) for the compact rating sub-line (~12dp). */
+        private const val RATING_FONT_SCALE = 0.68f
 
         /** The Han glyph targets this multiple of the text-row height, before [HAN_SIZE_FACTOR]. */
         internal const val HAN_NAME_RATIO = 1.7f

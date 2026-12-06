@@ -106,6 +106,7 @@ class OnlinePlayHost(
         get() = TableSnapshot.from(this).copy(
             playerNames = playerNames.toList(),
             isBot = isBot.toList(),
+            playerRatings = playerRatings.toList(),
             connectionFailure = connectionFailure,
             reconnectRequired = reconnectRequired,
             shadowRankedBreakdown = shadowRankedBreakdown,
@@ -398,6 +399,7 @@ class OnlinePlayHost(
 
     val playerNames = Array(NUM_PLAYERS) { "" }
     val isBot = BooleanArray(NUM_PLAYERS) { false }
+    val playerRatings = arrayOfNulls<Int>(NUM_PLAYERS)
     val scores = SessionScoreTable()
 
     private var left = false
@@ -676,10 +678,11 @@ class OnlinePlayHost(
                 shutdownRemainingMs = null
                 shutdownMessage = null
                 shutdownEndedMatch = false
-                for ((seat, name, isBot1) in msg.players) {
-                    if (seat in 0 until NUM_PLAYERS) {
-                        playerNames[seat] = name
-                        isBot[seat] = isBot1
+                for (player in msg.players) {
+                    if (player.seat in 0 until NUM_PLAYERS) {
+                        playerNames[player.seat] = player.name
+                        isBot[player.seat] = player.isBot
+                        if (player.rating != null) playerRatings[player.seat] = player.rating
                     }
                 }
                 scores.restore(msg.scoreRows.map { it.toSessionRow() })
@@ -702,10 +705,11 @@ class OnlinePlayHost(
                 lastSnapshot = msg.snapshot
                 currentHandNumber = msg.snapshot.handNumber
                 if (isFinalHandOfMatch(msg.snapshot)) endMatch(MatchPhase.Finished)
-                for ((seat, name, isBot1) in msg.snapshot.seats) {
-                    if (seat in 0 until NUM_PLAYERS) {
-                        if (name.isNotEmpty()) playerNames[seat] = name
-                        isBot[seat] = isBot1
+                for (s in msg.snapshot.seats) {
+                    if (s.seat in 0 until NUM_PLAYERS) {
+                        if (s.name.isNotEmpty()) playerNames[s.seat] = s.name
+                        isBot[s.seat] = s.isBot
+                        if (s.rating != null) playerRatings[s.seat] = s.rating
                     }
                 }
                 if (first) {
