@@ -99,11 +99,6 @@ object EngineBattle {
             factory = { DefaultEngine(DefaultEngineConfig.intermediate()) },
         ),
         EngineSpec(
-            id = "hero2",
-            aliases = setOf("hero", "balanced"),
-            factory = { HeroEngine() },
-        ),
-        EngineSpec(
             id = "greedy-meld",
             aliases = setOf("beginner"),
             factory = { GreedyMeldEngine() },

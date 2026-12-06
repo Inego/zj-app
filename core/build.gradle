@@ -55,13 +55,6 @@ sourceSets {
     compileClasspath += main.output + configurations.compileClasspath
     runtimeClasspath += output + compileClasspath
   }
-  // Host-only JVM evaluation client (`ZjmjBattle`): talks to zjmj.app over
-  // WebSocket using `java.net.http`, and never enters core.jar, Android DEX,
-  // or TeaVM Wasm.
-  zjmj {
-    compileClasspath += main.output + configurations.compileClasspath
-    runtimeClasspath += output + compileClasspath
-  }
 }
 compileKotlin.dependsOn 'generateAppVersion'
 
@@ -211,15 +204,6 @@ tasks.register('engineBattle', JavaExec) {
   dependsOn classes
   classpath = sourceSets.main.runtimeClasspath
   mainClass = 'inego.zungjunggame.engines.EngineBattle'
-}
-
-// Host-only: plays zjmj.app's server-side bots headlessly with DefaultEngine.
-tasks.register('zjmjBattle', JavaExec) {
-  group = 'verification'
-  description = 'Play zjmj.app bots headlessly. Usage: :core:zjmjBattle --args="<dummy|chicken|trivial|standard|medley> [handCap]"'
-  dependsOn 'zjmjClasses'
-  classpath = sourceSets.zjmj.runtimeClasspath
-  mainClass = 'inego.zungjunggame.zjmj.ZjmjBattleKt'
 }
 
 tasks.register('evCalibrate', JavaExec) {
