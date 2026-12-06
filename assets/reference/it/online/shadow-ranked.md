@@ -3,9 +3,9 @@
 **Classificata all'ombra** è il nome di un formato classificato speciale, una combinazione di quattro cose:
 
 1. **Il formato duplicato** — ogni partita di Classificata all'ombra che giochi è un **duplicato** specifico che altri giocatori hanno giocato prima di te (e/o giocheranno dopo): le mani iniziali, il muro e il posto sono garantiti esattamente identici, riducendo al minimo il fattore fortuna. Il tuo risultato non è il punteggio che ottieni rispetto agli altri tre giocatori con cui giochi, ma come il tuo totale si confronta con i totali di tutti gli altri giocatori che hanno giocato lo stesso duplicato con le stesse tessere e nello stesso posto.
-2. **Una partita contro tre bot** — in ogni partita di Classificata all'ombra giochi contro tre bot (gli stessi che vengono usati nelle partite classificate Live come riempitivi). Questo elimina la necessità che altri giocatori siano online.
+2. **Una partita contro tre bot** — in ogni partita di Classificata all'ombra giochi contro tre bot scelti in base al tuo punteggio (gli stessi bot a livelli usati come riempitivi nelle partite classificate Live). Questo elimina la necessità che altri giocatori siano online.
 3. **Confronto asincrono** — i giocatori non devono essere online nello stesso momento, e ogni risultato viene confrontato con gli altri, aggiornando il punteggio di entrambi i giocatori.
-4. **Un insieme dinamico di duplicati** — il server riutilizza un duplicato aperto quando ce n'è uno disponibile e ne crea uno nuovo solo quando non ce n'è nessuno. Ciascuno viene aperto ad altri giocatori e ritirato quando contiene **10 giocatori umani** o dopo **30 giorni**.
+4. **Un insieme dinamico di duplicati** — il server riutilizza un duplicato aperto vicino al tuo punteggio quando ce n'è uno disponibile e ne crea uno nuovo quando non ce n'è nessuno. Ciascuno viene aperto ad altri giocatori e ritirato quando contiene **10 giocatori umani** o dopo **30 giorni**.
 
 ## Perché esiste
 
@@ -15,7 +15,7 @@ Le partite classificate Live richiedono che più persone siano online nello stes
 
 1. Apri **Online → Classificata all'ombra** e accedi.
 2. Scegli la durata — **1 giro** (4 mani) o **2 giri** (8 mani) — e se sono consentite le **mani senza figure**. Vedi [Mano senza figure](scoring-chicken-hand).
-3. Premi **Avvia una partita**. Il server ti assegna un duplicato di quel tipo che non hai ancora giocato, e ne crea uno nuovo solo quando non ce n'è nessuno. Preferisce i duplicati che altri giocatori hanno già finito — così hai dei punteggi con cui confrontarti — ma puoi anche essere il primo giocatore umano in uno. Non sei mai senza confronto, però: un bot ha già giocato nel tuo posto, quindi anche come primo giocatore umano vieni confrontato subito con il suo totale.
+3. Premi **Avvia una partita**. Il server ti assegna un duplicato aperto di quel tipo vicino al tuo punteggio che non hai ancora giocato, o ne crea uno nuovo se non ce n'è nessuno disponibile. Preferisce tavoli con punteggio più vicino e duplicati che altri giocatori hanno già finito, anche se puoi comunque essere il primo giocatore umano in uno. Non sei mai senza confronto: da uno a tre bot di riferimento giocano anche nel tuo posto, quindi anche come primo giocatore umano vieni confrontato subito con i loro totali.
 
 Il duplicato non lo scegli e non puoi saperne nulla in anticipo. Ogni duplicato ha un identificatore come [hl]7K3H-M9PQ[/], mostrato dopo che hai finito.
 
@@ -27,25 +27,25 @@ Un duplicato è fissato in anticipo: lo stesso muro di tessere, la stessa mano i
 
 Quando finisci, il tuo **totale della partita** viene confrontato con:
 
-- **Il bot.** Quando un duplicato viene creato, un bot gioca nel tuo posto per primo. Il suo totale è il punteggio da battere. Questo bot ha un punteggio di **1200** e il suo punteggio non cambia mai. Non puoi vedere il suo punteggio finché non finisci.
+- **I bot di riferimento.** Per ogni duplicato, **da 1 a 3 bot** di diversi livelli vicini alla forza del tavolo giocano nel tuo posto. Ogni bot ha un punteggio fisso che non cambia mai, e non puoi vedere i loro punteggi finché non finisci.
 - **Ogni giocatore che ha finito questo duplicato prima di te.**
 - **Ogni giocatore che lo finisce dopo di te.** I loro risultati arrivano più tardi e modificano di nuovo il tuo punteggio.
 
-Ogni confronto è una vittoria, una sconfitta o (in caso di totale esattamente uguale) un pareggio. Un duplicato può contenere fino a **10 giocatori umani**, quindi può darti fino a **nove** altri con cui confrontarti, più il bot.
+Ogni confronto è una vittoria, una sconfitta o (in caso di totale esattamente uguale) un pareggio. Un duplicato può contenere fino a **10 giocatori umani**, quindi può darti fino a **nove** altri con cui confrontarti, più i bot di riferimento.
 
 ## Punteggio
 
 Ogni confronto cambia il tuo punteggio come farebbe contro un solo avversario in una partita Live della stessa durata. Battere un giocatore più forte ti fa guadagnare di più; perdere contro uno più debole ti costa di più. In ogni confronto il punteggio di entrambi i giocatori viene aggiornato, usando il punteggio di ciascun giocatore al momento in cui ha giocato.
 
-Ad esempio, con un punteggio di 1200, battere il bot da 1200 in un duplicato da 1 giro dà circa **+2.67**. In un duplicato da 2 giri la stessa vittoria dà circa **+5.33**. Un duplicato con più giocatori comporta più confronti, e ciascuno conta per intero.
+Ad esempio, battere un avversario di pari punteggio (umano o bot) in un duplicato da 1 giro dà circa **+2.67**. In un duplicato da 2 giri la stessa vittoria dà circa **+5.33**. Ogni bot di riferimento e ogni altro giocatore umano nel duplicato conta come un confronto separato.
 
 Classificata all'ombra usa lo stesso punteggio delle partite classificate Live.
 
 ## Dopo che hai finito
 
-La tabella dei risultati mostra il bot e ogni giocatore precedente: il loro punteggio partita, il loro punteggio e quanto ogni confronto ha cambiato il tuo.
+La tabella dei risultati mostra i bot di riferimento e ogni giocatore precedente: il loro punteggio partita, il loro punteggio e quanto ogni confronto ha cambiato il tuo. Premi **Confronto** per esaminare i punteggi mano per mano di ciascun giocatore nello stesso duplicato.
 
-**Le mie partite** nella scheda Classificata all'ombra mostra ogni duplicato che hai giocato: quanti giocatori ha finora e la variazione totale del tuo punteggio che ne deriva. Un duplicato completato mostra anche i punteggi — quelli del bot e di ogni giocatore che l'ha finito finora, compresi quelli che hanno giocato dopo di te.
+**Le mie partite** nella scheda Classificata all'ombra mostra ogni duplicato che hai giocato: quanti giocatori ha finora e la variazione totale del tuo punteggio che ne deriva. Un duplicato completato mostra anche i punteggi dei bot di riferimento e di ogni giocatore che l'ha finito finora, compresi quelli che hanno giocato dopo di te — aprilo per vedere il confronto mano per mano.
 
 Quando qualcuno gioca uno dei tuoi duplicati più tardi, il risultato viene conservato e raccolto nel tuo prossimo **riepilogo**: una sintesi di ogni risultato successivo, con ogni punteggio e la variazione del tuo punteggio. Scegli con quale frequenza è previsto un riepilogo in **Impostazioni**, da **ogni ora** a **una volta al giorno** (l'impostazione predefinita).
 

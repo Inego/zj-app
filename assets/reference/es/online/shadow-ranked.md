@@ -12,16 +12,16 @@ especial, una combinación de cuatro cosas:
    totales de todos los demás jugadores que jugaron el mismo reto con las
    mismas fichas y en el mismo asiento.
 2. **Una partida contra tres bots** — en cada partida de Clasificación en la
-   sombra juegas contra tres bots (los mismos que se usan en las partidas
-   clasificatorias en vivo como relleno). Así no hace falta que otros
-   jugadores estén en línea.
+   sombra juegas contra tres bots elegidos según tu clasificación (los mismos
+   bots por niveles que se usan como relleno en las partidas clasificatorias en
+   vivo). Así no hace falta que otros jugadores estén en línea.
 3. **Comparación asíncrona** — los jugadores no tienen que estar en línea al
    mismo tiempo, y cada resultado se compara con los demás, lo que mueve la
    clasificación de ambos jugadores.
-4. **Un grupo dinámico de retos** — el servidor reutiliza un reto abierto
-   cuando hay uno disponible y solo crea uno nuevo cuando no hay ninguno.
-   Cada uno se abre a otros jugadores y se retira cuando reúne **10 jugadores
-   humanos** o tras **30 días**.
+4. **Un grupo dinámico de retos** — el servidor reutiliza un reto abierto cerca
+   de tu clasificación cuando hay uno disponible y crea uno nuevo cuando no hay
+   ninguno. Cada uno se abre a otros jugadores y se retira cuando reúne **10
+   jugadores humanos** o tras **30 días**.
 
 ## Por qué existe
 
@@ -41,13 +41,13 @@ esperar a otros jugadores.
 2. Elige la duración — **1 ronda** (4 manos) o **2 rondas** (8 manos) — y si
    se permiten las **manos sin figura**. Consulta
    [Mano sin figura](scoring-chicken-hand).
-3. Pulsa **Empezar una partida**. El servidor te da un reto de ese tipo que
-   aún no hayas jugado y solo crea uno nuevo cuando no hay ninguno. Prefiere
-   retos que otros jugadores ya hayan terminado —así tienes puntuaciones con
-   las que compararte—, pero también puedes ser el primer jugador humano de
-   uno. Aun así, nunca te quedas sin comparación: un bot ya ha jugado en tu
-   asiento, así que, incluso como primer jugador humano, tu total se compara
-   con el suyo de inmediato.
+3. Pulsa **Empezar una partida**. El servidor te da un reto abierto de ese tipo
+   cerca de tu clasificación que aún no hayas jugado, o crea uno nuevo si no hay
+   ninguno disponible. Prefiere mesas con clasificación más cercana y retos que
+   otros jugadores ya hayan terminado, aunque también puedes ser el primer
+   jugador humano de uno. Nunca te quedas sin comparación: de uno a tres bots de
+   referencia también juegan en tu asiento, así que, incluso como primer jugador
+   humano, tu total se compara con los suyos de inmediato.
 
 No eliges el reto y no puedes ver nada sobre él de antemano. Cada reto tiene
 un id como [hl]7K3H-M9PQ[/], que se muestra cuando terminas.
@@ -69,18 +69,18 @@ el total provienen solo de cómo se jugó la partida.
 
 Cuando terminas, tu **total de la partida** se compara con:
 
-- **El bot.** Cuando se crea un reto, un bot juega primero en tu asiento. Su
-  total es la puntuación que hay que superar. Este bot tiene una
-  clasificación de **1200** y su clasificación nunca cambia. No puedes ver su
-  puntuación hasta que terminas.
+- **Los bots de referencia.** Para cada reto, **de 1 a 3 bots** de distintos
+  niveles de habilidad cercanos a la fuerza de la mesa juegan en tu asiento.
+  Cada bot tiene una clasificación fija que nunca cambia, y no puedes ver sus
+  puntuaciones hasta que terminas.
 - **Todos los jugadores que terminaron este reto antes que tú.**
 - **Todos los jugadores que lo terminen después que tú.** Sus resultados
   llegan más tarde y vuelven a mover tu clasificación.
 
 Cada comparación es una victoria, una derrota o (si el total es exactamente
 igual) un empate. Un reto admite hasta **10 jugadores humanos**, así que
-puede darte hasta **nueve** jugadores más con los que compararte, además del
-bot.
+puede darte hasta **nueve** jugadores más con los que compararte, además de los
+bots de referencia.
 
 ## Clasificación
 
@@ -90,24 +90,27 @@ fuerte te da más; perder contra uno más débil te cuesta más. En cada
 comparación se actualiza la clasificación de ambos jugadores, usando la
 clasificación de cada uno en el momento en que jugó.
 
-Por ejemplo, con 1200, ganar al bot de 1200 en un reto de 1 ronda da
-aproximadamente **+2.67**. En un reto de 2 rondas, esa misma victoria da
-aproximadamente **+5.33**. Un reto con varios jugadores significa varias
-comparaciones, y cada una cuenta por completo.
+Por ejemplo, ganar a un rival con la misma clasificación (humano o bot) en un
+reto de 1 ronda da aproximadamente **+2.67**. En un reto de 2 rondas, esa misma
+victoria da aproximadamente **+5.33**. Cada bot de referencia y cada otro humano
+en el reto cuenta como su propia comparación.
 
 La Clasificación en la sombra usa la misma clasificación que las partidas
 clasificatorias en vivo.
 
 ## Después de terminar
 
-La tabla de resultados muestra al bot y a todos los jugadores anteriores: su
-puntuación, su clasificación y cuánto cambió cada comparación la tuya.
+La tabla de resultados muestra a los bots de referencia y a todos los jugadores
+anteriores: su puntuación, su clasificación y cuánto cambió cada comparación la
+tuya. Pulsa **Comparación** para ver las puntuaciones de cada jugador mano a
+mano en el mismo reto.
 
 **Mis intentos**, en la pestaña de Clasificación en la sombra, muestra cada
 reto que has jugado: cuántos jugadores tiene hasta ahora y tu cambio total de
-clasificación con él. Un reto completado también muestra las puntuaciones: la
-del bot y la de todos los jugadores que lo han terminado hasta ahora,
-incluidos los que jugaron después que tú.
+clasificación con él. Un reto completado también muestra las puntuaciones de los
+bots de referencia y de todos los jugadores que lo han terminado hasta ahora,
+incluidos los que jugaron después que tú; ábrelo para ver la comparación mano a
+mano.
 
 Cuando alguien juega uno de tus retos más tarde, el resultado se guarda y se
 reúne en tu siguiente **resumen**: un compendio de todos los resultados

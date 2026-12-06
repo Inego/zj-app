@@ -79,10 +79,21 @@ object ShadowRankedFormat {
         return if (tier != null) "$tier $botWord" else botWord
     }
 
+    /** Shortened localized label for a server bot tier id (e.g. `"intermediate"` -> `"Interm. b."`). */
+    fun botLabelShort(botLevel: String?): String = when (botLevel?.trim()?.lowercase()) {
+        "novice" -> L10n.get("shadowRanked.bot_short.novice")
+        "beginner" -> L10n.get("shadowRanked.bot_short.beginner")
+        "intermediate" -> L10n.get("shadowRanked.bot_short.intermediate")
+        "standard" -> L10n.get("shadowRanked.bot_short.standard")
+        "strong" -> L10n.get("shadowRanked.bot_short.strong")
+        "neural" -> L10n.get("shadowRanked.bot_short.neural")
+        else -> L10n.get("shadowRanked.score_bot")
+    }
+
     fun scoreName(row: ChallengeScoreRow): String {
         val name = row.name
         return when {
-            row.isBot -> botLabel(row.botLevel)
+            row.isBot -> botLabelShort(row.botLevel)
             row.isYou -> L10n.get("shadowRanked.score_you")
             name.isNullOrEmpty() -> L10n.get("shadowRanked.name_unspecified")
             else -> name
@@ -101,8 +112,9 @@ object ShadowRankedFormat {
         isYou: Boolean,
         name: String?,
         botLevel: String? = null,
+        short: Boolean = false,
     ): String = when {
-        isBot -> botLabel(botLevel)
+        isBot -> if (short) botLabelShort(botLevel) else botLabel(botLevel)
         isYou -> L10n.get("shadowRanked.score_you")
         name.isNullOrEmpty() -> L10n.get("shadowRanked.name_unspecified")
         else -> name

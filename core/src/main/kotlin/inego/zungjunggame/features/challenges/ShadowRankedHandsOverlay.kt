@@ -605,6 +605,7 @@ class ShadowRankedHandsOverlay : Disposable, GestureSurface<ModalVerdict> {
             attempt.isYou,
             attempt.name,
             attempt.botLevel,
+            short = true,
         )
         return listOf(
             seat0,

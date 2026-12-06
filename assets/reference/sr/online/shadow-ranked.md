@@ -3,9 +3,9 @@
 **Senka rangirana** je naziv posebnog rangiranog formata, kombinacije četiri stvari:
 
 1. **Format duplikata** — svaka igra u Senci rangiranoj je konkretan **duplikat** koji su drugi igrači odigrali pre vas (i/ili će odigrati posle): početne ruke, zid i mesto su garantovano potpuno isti, što faktor sreće svodi na minimum. Vaš rezultat nije rezultat koji dobijate u odnosu na druga tri igrača sa kojima igrate, već to kako se vaš ukupan rezultat poredi sa ukupnim rezultatima svih drugih igrača koji su odigrali isti duplikat sa istim pločicama i na istom mestu.
-2. **Igra protiv tri bota** — u svakoj igri Senke rangirane igrate protiv tri bota (istih onih koji se koriste u rangiranim igrama uživo kao zamena za nedostajuće igrače). To otklanja potrebu da drugi igrači budu na mreži.
+2. **Igra protiv tri bota** — u svakoj igri Senke rangirane igrate protiv tri bota odabrana prema vašem rejtingu (istih botova različitih nivoa koji se koriste u rangiranim igrama uživo kao zamena za nedostajuće igrače). To otklanja potrebu da drugi igrači budu na mreži.
 3. **Asinhrono poređenje** — igrači ne moraju biti na mreži u isto vreme, a svaki rezultat se poredi sa ostalima, pomerajući rejting oba igrača.
-4. **Dinamički pul duplikata** — server ponovo koristi otvoreni duplikat kada je neki dostupan, a novi stvara samo kada ga nema. Svaki se otvara drugim igračima i zatvara kada skupi **10 pravih igrača** ili nakon **30 dana**.
+4. **Dinamički pul duplikata** — server ponovo koristi otvoreni duplikat blizu vašeg rejtinga kada je dostupan, a novi stvara kada ga nema. Svaki se otvara drugim igračima i zatvara kada skupi **10 pravih igrača** ili nakon **30 dana**.
 
 ## Zašto postoji
 
@@ -15,7 +15,7 @@ Rangirane igre uživo zahtevaju da nekoliko ljudi bude na mreži u istom trenutk
 
 1. Otvorite **Igraj na mreži → Senka rangirana** i prijavite se.
 2. Izaberite dužinu — **1 krug** (4 ruke) ili **2 kruga** (8 ruku) — i da li su dozvoljene **ruke bez kombinacije**. Pogledajte [Ruka bez kombinacije](scoring-chicken-hand).
-3. Pritisnite **Započni igru**. Server vam daje duplikat tog tipa koji još niste igrali, a novi stvara samo kada ga nema. Prednost daje duplikatima koje su drugi igrači već završili — da imate s čim da se poredite — ali možete biti i prvi pravi igrač u nekom. Ipak, nikada niste bez poređenja: bot je već odigrao na vašem mestu, pa se i kao prvi pravi igrač odmah poredite sa njegovim ukupnim rezultatom.
+3. Pritisnite **Započni igru**. Server vam daje otvoreni duplikat tog tipa blizu vašeg rejtinga koji još niste igrali, ili stvara novi ako nijedan nije dostupan. Prednost daje stolovima sa bližim rejtingom i duplikatima koje su drugi igrači već završili, mada možete biti i prvi pravi igrač u nekom. Nikada niste bez poređenja: jedan do tri referentna bota takođe igraju na vašem mestu, pa se i kao prvi pravi igrač odmah poredite sa njihovim ukupnim rezultatima.
 
 Duplikat ne birate i ne možete unapred videti ništa o njemu. Svaki duplikat ima identifikator poput [hl]7K3H-M9PQ[/], koji se prikazuje nakon što završite.
 
@@ -27,25 +27,25 @@ Duplikat je unapred fiksiran: isti zid pločica, ista početna ruka u svakoj ruc
 
 Kada završite, vaš **ukupan rezultat igre** poredi se sa:
 
-- **Botom.** Kada se duplikat stvori, bot prvi igra na vašem mestu. Njegov ukupan rezultat je rezultat koji treba nadmašiti. Rejting bota je **1200** i nikada se ne menja. Njegov rezultat ne možete videti dok ne završite.
+- **Referentnim botovima.** Za svaki duplikat na vašem mestu igra **1 do 3 bota** različitih nivoa veštine blizu jačine stola. Svaki bot ima fiksni rejting koji se nikada ne menja, a njihove rezultate ne možete videti dok ne završite.
 - **Svakim igračem koji je završio ovaj duplikat pre vas.**
 - **Svakim igračem koji ga završi posle vas.** Njihovi rezultati stižu kasnije i ponovo pomeraju vaš rejting.
 
-Svako poređenje je pobeda, poraz ili (pri potpuno jednakom ukupnom rezultatu) nerešeno. Duplikat prima do **10 pravih igrača**, pa vam može dati čak **devet** drugih za poređenje, plus bota.
+Svako poređenje je pobeda, poraz ili (pri potpuno jednakom ukupnom rezultatu) nerešeno. Duplikat prima do **10 pravih igrača**, pa vam može dati čak **devet** drugih za poređenje, plus referentne botove.
 
 ## Rejting
 
 Svako poređenje menja vaš rejting onako kako bi ga promenilo protiv jednog protivnika u igri uživo iste dužine. Pobeda nad jačim igračem donosi vam više; poraz od slabijeg košta vas više. U svakom poređenju ažuriraju se rejtinzi oba igrača, prema rejtingu svakog od njih u trenutku kada je igrao.
 
-Na primer, sa rejtingom 1200, pobeda nad botom rejtinga 1200 u duplikatu od 1 kruga daje oko **+2.67**. U duplikatu od 2 kruga ta ista pobeda daje oko **+5.33**. Duplikat sa više igrača znači više poređenja, a svako se računa u punom iznosu.
+Na primer, pobeda nad protivnikom istog rejtinga (čovekom ili botom) u duplikatu od 1 kruga daje oko **+2.67**. U duplikatu od 2 kruga ta ista pobeda daje oko **+5.33**. Svaki referentni bot i svaki drugi pravi igrač u duplikatu računa se kao zasebno poređenje.
 
 Senka rangirana koristi isti rejting kao rangirane igre uživo.
 
 ## Nakon što završite
 
-Tabela rezultata prikazuje bota i svakog ranijeg igrača: njihov rezultat, njihov rejting i koliko je svako poređenje promenilo vaš.
+Tabela rezultata prikazuje referentne botove i svakog ranijeg igrača: njihov rezultat, njihov rejting i koliko je svako poređenje promenilo vaš. Pritisnite **Poređenje** da pregledate rezultate svakog igrača ruku po ruku na istom duplikatu.
 
-**Moji pokušaji** na kartici Senka rangirana prikazuju svaki duplikat koji ste odigrali: koliko igrača za sada ima i vašu ukupnu promenu rejtinga iz njega. Završen duplikat prikazuje i rezultate — bota i svakog igrača koji ga je do sada završio, uključujući one koji su odigrali posle vas.
+**Moji pokušaji** na kartici Senka rangirana prikazuju svaki duplikat koji ste odigrali: koliko igrača za sada ima i vašu ukupnu promenu rejtinga iz njega. Završen duplikat prikazuje i rezultate referentnih botova i svakog igrača koji ga je do sada završio, uključujući one koji su odigrali posle vas — otvorite ga da vidite poređenje ruku po ruku.
 
 Kada neko kasnije odigra jedan od vaših duplikata, rezultat se čuva i skuplja u vaš sledeći **sažetak**: pregled svih kasnijih rezultata, sa svakim rezultatom i promenom vašeg rejtinga. Koliko često dospeva sažetak birate u **Podešavanjima**, od **svakog sata** do **jednom dnevno** (podrazumevano).
 
