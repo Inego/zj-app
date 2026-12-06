@@ -35,6 +35,7 @@ object StartingLevelFeature {
 /** Maps each level row to its [Intent.StartingLevelPick]. */
 object StartingLevelActions : RouteActions {
     const val NOVICE = "startingLevel.novice"
+    const val BEGINNER = "startingLevel.beginner"
     const val AMATEUR = "startingLevel.amateur"
     const val STRONG = "startingLevel.strong"
 
@@ -44,6 +45,7 @@ object StartingLevelActions : RouteActions {
      */
     fun actionFor(verdict: StartingLevelOverlay.PointerResult): ComponentAction? = when (verdict) {
         StartingLevelOverlay.PointerResult.Novice -> ComponentAction(NOVICE)
+        StartingLevelOverlay.PointerResult.Beginner -> ComponentAction(BEGINNER)
         StartingLevelOverlay.PointerResult.Amateur -> ComponentAction(AMATEUR)
         StartingLevelOverlay.PointerResult.Strong -> ComponentAction(STRONG)
         StartingLevelOverlay.PointerResult.None -> null
@@ -51,6 +53,7 @@ object StartingLevelActions : RouteActions {
 
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
         NOVICE -> Intent.StartingLevelPick("novice")
+        BEGINNER -> Intent.StartingLevelPick("beginner")
         AMATEUR -> Intent.StartingLevelPick("amateur")
         STRONG -> Intent.StartingLevelPick("strong")
         else -> null

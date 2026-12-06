@@ -19,8 +19,9 @@ class StartingLevelFeatureTest {
 
     private val route = Route.Modal(RouteIds.STARTING_LEVEL)
 
-    private val panel = Rect(40f, 40f, 320f, 360f)
-    private val novice = Rect(60f, 260f, 280f, 46f)
+    private val panel = Rect(40f, 40f, 320f, 420f)
+    private val novice = Rect(60f, 320f, 280f, 46f)
+    private val beginner = Rect(60f, 260f, 280f, 46f)
     private val amateur = Rect(60f, 200f, 280f, 46f)
     private val strong = Rect(60f, 140f, 280f, 46f)
 
@@ -28,7 +29,7 @@ class StartingLevelFeatureTest {
         StartingLevelComponent(
             route = route,
             overlay = overlay,
-            measure = { _, _ -> StartingLevelGeometry(panel, novice, amateur, strong) },
+            measure = { _, _ -> StartingLevelGeometry(panel, novice, beginner, amateur, strong) },
         )
 
     private fun recordingFrame(): Pair<Frame, MutableList<ComponentAction>> {
@@ -49,11 +50,12 @@ class StartingLevelFeatureTest {
     fun seededPressReleasePicksEachLevel() {
         for ((rect, action) in listOf(
             novice to ComponentAction(StartingLevelActions.NOVICE),
+            beginner to ComponentAction(StartingLevelActions.BEGINNER),
             amateur to ComponentAction(StartingLevelActions.AMATEUR),
             strong to ComponentAction(StartingLevelActions.STRONG),
         )) {
             val overlay = StartingLevelOverlay().apply {
-                seedLayoutForTest(panel, novice, amateur, strong)
+                seedLayoutForTest(panel, novice, beginner, amateur, strong)
             }
             val component = component(overlay)
             val (frame, emitted) = recordingFrame()
@@ -68,7 +70,7 @@ class StartingLevelFeatureTest {
     @Test
     fun busyCardClaimsThePressButPicksNothing() {
         val overlay = StartingLevelOverlay().apply {
-            seedLayoutForTest(panel, novice, amateur, strong, busy = true)
+            seedLayoutForTest(panel, novice, beginner, amateur, strong, busy = true)
         }
         val component = component(overlay)
         val (frame, emitted) = recordingFrame()
@@ -86,6 +88,10 @@ class StartingLevelFeatureTest {
             ComponentAction(StartingLevelActions.NOVICE),
         )
         assertEquals(
+            StartingLevelActions.actionFor(StartingLevelOverlay.PointerResult.Beginner),
+            ComponentAction(StartingLevelActions.BEGINNER),
+        )
+        assertEquals(
             StartingLevelActions.actionFor(StartingLevelOverlay.PointerResult.Amateur),
             ComponentAction(StartingLevelActions.AMATEUR),
         )
@@ -98,6 +104,10 @@ class StartingLevelFeatureTest {
         assertEquals(
             Intent.StartingLevelPick("novice"),
             StartingLevelActions.toIntent(route, ComponentAction(StartingLevelActions.NOVICE)),
+        )
+        assertEquals(
+            Intent.StartingLevelPick("beginner"),
+            StartingLevelActions.toIntent(route, ComponentAction(StartingLevelActions.BEGINNER)),
         )
         assertEquals(
             Intent.StartingLevelPick("amateur"),

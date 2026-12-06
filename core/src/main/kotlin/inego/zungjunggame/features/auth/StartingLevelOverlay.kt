@@ -23,13 +23,14 @@ import inego.zungjunggame.render.ui.AppPalette
 data class StartingLevelGeometry(
     val panel: Rect?,
     val novice: Rect?,
+    val beginner: Rect?,
     val amateur: Rect?,
     val strong: Rect?,
 )
 
 /**
  * Starting rating selection before the player's first ranked game:
- * Novice (800), Amateur (1200), Strong (1500).
+ * Novice (700), Beginner (800), Amateur (1000), Strong (1200).
  *
  * **Ownership.** This overlay owns its own press → drag → release state machine
  * and reports the level a release resolved ([PointerResult]);
@@ -51,7 +52,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
     private var panelBottom = 0f
     private var panelW = 0f
     private var panelH = 0f
-    private val hits = ArrayList<Hit>(3)
+    private val hits = ArrayList<Hit>(4)
 
     /** The level row the in-flight press began on, or null when it began elsewhere. */
     private var pressTarget: HitKind? = null
@@ -60,12 +61,13 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
 
     enum class PointerResult {
         Novice,
+        Beginner,
         Amateur,
         Strong,
         None,
     }
 
-    private enum class HitKind { Novice, Amateur, Strong }
+    private enum class HitKind { Novice, Beginner, Amateur, Strong }
 
     private data class Hit(
         val kind: HitKind,
@@ -113,6 +115,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
         return StartingLevelGeometry(
             panel = panel,
             novice = rectFor(HitKind.Novice),
+            beginner = rectFor(HitKind.Beginner),
             amateur = rectFor(HitKind.Amateur),
             strong = rectFor(HitKind.Strong),
         )
@@ -148,6 +151,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
         return when {
             startedOn == null || moved -> PointerResult.None
             startedOn == HitKind.Novice -> PointerResult.Novice
+            startedOn == HitKind.Beginner -> PointerResult.Beginner
             startedOn == HitKind.Amateur -> PointerResult.Amateur
             startedOn == HitKind.Strong -> PointerResult.Strong
             else -> PointerResult.None
@@ -180,6 +184,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
         val title = L10n.get("starting_level.title")
         val body = L10n.get("starting_level.body")
         val noviceLabel = L10n.get("starting_level.novice")
+        val beginnerLabel = L10n.get("starting_level.beginner")
         val amateurLabel = L10n.get("starting_level.amateur")
         val strongLabel = L10n.get("starting_level.strong")
         val settingLabel = L10n.get("starting_level.setting")
@@ -200,7 +205,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
         glyphLayout.setText(bodyFont, body, Color.WHITE, maxPanelW - padX * 2f, Align.center, true)
         contentW = max(contentW, glyphLayout.width)
 
-        for (label in listOf(noviceLabel, amateurLabel, strongLabel, errorText, settingLabel)) {
+        for (label in listOf(noviceLabel, beginnerLabel, amateurLabel, strongLabel, errorText, settingLabel)) {
             if (label.isEmpty()) continue
             glyphLayout.setText(buttonFont, label)
             contentW = max(contentW, glyphLayout.width)
@@ -224,7 +229,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
             0f
         }
 
-        panelH = padY * 2f + titleH + titleGap + bodyH + bodyGap + (btnH * 3f) + (btnGap * 2f) + statusH
+        panelH = padY * 2f + titleH + titleGap + bodyH + bodyGap + (btnH * 4f) + (btnGap * 3f) + statusH
 
         val avail = OverlayViewport.available(screenW, screenH)
         val clamped = OverlayViewport.clampSize(panelW, panelH, avail)
@@ -267,6 +272,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
         var btnTop = bodyTop - bodyH - bodyGap
         val buttons = listOf(
             Triple(HitKind.Novice, noviceLabel, AppPalette.successFillStrong),
+            Triple(HitKind.Beginner, beginnerLabel, AppPalette.tint(AppPalette.successFillStrong, 0.85f)),
             Triple(HitKind.Amateur, amateurLabel, AppPalette.infoFillStrong),
             Triple(HitKind.Strong, strongLabel, AppPalette.tint(AppPalette.warning, 0.95f)),
         )
@@ -327,6 +333,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
     internal fun seedLayoutForTest(
         panel: Rect,
         novice: Rect,
+        beginner: Rect,
         amateur: Rect,
         strong: Rect,
         busy: Boolean = false,
@@ -338,6 +345,7 @@ class StartingLevelOverlay : Disposable, GestureSurface<StartingLevelOverlay.Poi
         panelH = panel.height
         hits.clear()
         hits.add(Hit(HitKind.Novice, novice.left, novice.bottom, novice.width, novice.height))
+        hits.add(Hit(HitKind.Beginner, beginner.left, beginner.bottom, beginner.width, beginner.height))
         hits.add(Hit(HitKind.Amateur, amateur.left, amateur.bottom, amateur.width, amateur.height))
         hits.add(Hit(HitKind.Strong, strong.left, strong.bottom, strong.width, strong.height))
         clearGesture()

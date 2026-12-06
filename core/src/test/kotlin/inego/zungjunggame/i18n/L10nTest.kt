@@ -174,7 +174,7 @@ class L10nTest {
     fun startingLevelKeysResolveInEveryLocale() {
         val keys = listOf(
             "starting_level.title", "starting_level.body", "starting_level.novice",
-            "starting_level.amateur", "starting_level.strong", "starting_level.setting",
+            "starting_level.beginner", "starting_level.amateur", "starting_level.strong", "starting_level.setting",
             "starting_level.error_generic",
         )
         L10n.bootstrap(Locale.US, requireUiBase())
