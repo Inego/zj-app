@@ -18,6 +18,7 @@ data class PlayerRatingUpdateWire(
  */
 data class ChallengeComparisonWire(
     val opponentName: String?,
+    val botLevel: String? = null,
     val playerScore: Int,
     val opponentScore: Int,
     val opponentRating: Double,

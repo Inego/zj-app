@@ -491,7 +491,14 @@ internal class ScoreBreakdownPainter(
                 yTop -= pattern.dividerH + settle.gap
 
                 val highlightPadY = Fonts.px(2f)
-                for ((name, before, delta, after, isHuman, isBot) in settlement) {
+                for (line in settlement) {
+                    val name = line.name
+                    val before = line.before
+                    val delta = line.delta
+                    val after = line.after
+                    val isHuman = line.isHuman
+                    val isBot = line.isBot
+                    val seatRating = line.rating
                     val baseline = yTop
                     val rowBottom = baseline - settle.rowH + Fonts.px(2f)
                     val rowTop = baseline + highlightPadY
@@ -523,9 +530,30 @@ internal class ScoreBreakdownPainter(
                         // column nor left out of a right-aligned one.
                         Fonts.withFaceScale(settleFont, bodyScale) {
                             var x = contentLeft
+                            val parentCapH = settleFont.capHeight
                             settleFont.color.set(fade(nameColor, expandedAlpha))
                             Fonts.drawText(batch, settleFont, name, x, baseline, settleFont.color)
-                            x += settle.nameW + settle.colGap
+                            x += settle.nameW
+                            if (settle.ratingW > 0f) {
+                                x += settle.ratingGap
+                                if (seatRating != null) {
+                                    Fonts.withFaceScale(settleFont, ScoreBreakdownLayout.SEAT_RATING_SCALE) {
+                                        val ratingBaseline = baseline - (parentCapH - settleFont.capHeight)
+                                        settleFont.color.set(AppPalette.tint(AppPalette.accent, 0.72f * expandedAlpha))
+                                        settleFont.draw(
+                                            batch,
+                                            seatRating.toString(),
+                                            x,
+                                            ratingBaseline,
+                                            settle.ratingW,
+                                            Align.right,
+                                            false,
+                                        )
+                                    }
+                                }
+                                x += settle.ratingW
+                            }
+                            x += settle.flexGap + settle.colGap
 
                             settleFont.color.set(fade(AppPalette.inkMuted, expandedAlpha))
                             settleFont.draw(
@@ -581,7 +609,7 @@ internal class ScoreBreakdownPainter(
                         startYTop = yTop,
                         viewTop = viewTop,
                         viewBottom = viewBottom,
-                        nameW = settle.nameW,
+                        nameW = settle.nameW + settle.ratingGap + settle.ratingW + settle.flexGap,
                         beforeW = settle.beforeW,
                         deltaW = settle.deltaW,
                         afterW = settle.afterW,

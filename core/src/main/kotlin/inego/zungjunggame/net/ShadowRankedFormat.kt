@@ -64,10 +64,25 @@ object ShadowRankedFormat {
     fun scoreLine(scores: List<ChallengeScoreRow>): String =
         scores.joinToString(" · ") { row -> "${scoreName(row)} ${signedScore(row.score)}" }
 
+    /** Localized label for a server bot tier id (e.g. `"beginner"` -> `"Beginner Bot"`). */
+    fun botLabel(botLevel: String?): String {
+        val tier = when (botLevel?.trim()?.lowercase()) {
+            "novice" -> L10n.get("setup.bots.novice")
+            "beginner" -> L10n.get("setup.bots.beginner")
+            "intermediate" -> L10n.get("setup.bots.intermediate")
+            "standard" -> L10n.get("setup.bots.standard")
+            "strong" -> L10n.get("setup.strong")
+            "neural" -> L10n.get("setup.bots.neural")
+            else -> null
+        }
+        val botWord = L10n.get("shadowRanked.score_bot")
+        return if (tier != null) "$tier $botWord" else botWord
+    }
+
     fun scoreName(row: ChallengeScoreRow): String {
         val name = row.name
         return when {
-            row.isBot -> L10n.get("shadowRanked.score_bot")
+            row.isBot -> botLabel(row.botLevel)
             row.isYou -> L10n.get("shadowRanked.score_you")
             name.isNullOrEmpty() -> L10n.get("shadowRanked.name_unspecified")
             else -> name
@@ -81,8 +96,13 @@ object ShadowRankedFormat {
      * A deleted account's name is the empty string, which the server treats as
      * "not specified"; `null` and `""` both render the localized fallback.
      */
-    fun attemptName(isBot: Boolean, isYou: Boolean, name: String?): String = when {
-        isBot -> L10n.get("shadowRanked.score_bot")
+    fun attemptName(
+        isBot: Boolean,
+        isYou: Boolean,
+        name: String?,
+        botLevel: String? = null,
+    ): String = when {
+        isBot -> botLabel(botLevel)
         isYou -> L10n.get("shadowRanked.score_you")
         name.isNullOrEmpty() -> L10n.get("shadowRanked.name_unspecified")
         else -> name

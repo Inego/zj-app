@@ -219,6 +219,9 @@ internal data class ScoreBreakdownLayout(
         val rowH: Float,
         val rowGap: Float,
         val nameW: Float,
+        val ratingGap: Float = 0f,
+        val ratingW: Float = 0f,
+        val flexGap: Float = 0f,
         val beforeW: Float,
         val deltaW: Float,
         val afterW: Float,
@@ -258,6 +261,8 @@ internal data class ScoreBreakdownLayout(
         private const val BODY_FADE_END = 0.45f
         /** Eased fold progress at which the compact bar starts fading in. */
         private const val COMPACT_FADE_START = 0.55f
+        /** Face scale for the dedicated seat-rating column beside settlement names. */
+        internal const val SEAT_RATING_SCALE = 0.85f
 
         fun measure(input: ScoreBreakdownMeasureInput, glyph: GlyphLayout): ScoreBreakdownLayout {
             val titleFont = Fonts.labelActive
@@ -330,16 +335,23 @@ internal data class ScoreBreakdownLayout(
             val dividerH = max(1f, Fonts.px(1.5f))
 
             var seatNameW = 0f
+            var seatRatingW = 0f
             var beforeW = 0f
             var deltaW = 0f
             var afterW = 0f
-            for ((name, before, delta, after) in input.settlement) {
-                seatNameW = max(seatNameW, Fonts.textWidth(settleFont, name))
-                glyph.setText(settleFont, before.toString())
+            for (line in input.settlement) {
+                seatNameW = max(seatNameW, Fonts.textWidth(settleFont, line.name))
+                if (line.rating != null) {
+                    val rw = Fonts.withFaceScale(settleFont, SEAT_RATING_SCALE) {
+                        Fonts.textWidth(settleFont, line.rating.toString())
+                    }
+                    seatRatingW = max(seatRatingW, rw)
+                }
+                glyph.setText(settleFont, line.before.toString())
                 beforeW = max(beforeW, glyph.width)
-                glyph.setText(settleFont, ScoreBreakdownText.formatSignedDelta(delta))
+                glyph.setText(settleFont, ScoreBreakdownText.formatSignedDelta(line.delta))
                 deltaW = max(deltaW, glyph.width)
-                glyph.setText(settleFont, after.toString())
+                glyph.setText(settleFont, line.after.toString())
                 afterW = max(afterW, glyph.width)
             }
             for (line in input.ratingLines) {
@@ -359,7 +371,9 @@ internal data class ScoreBreakdownLayout(
             glyph.setText(settleFont, "+0000")
             deltaW = max(deltaW, glyph.width)
             val settleColGap = Fonts.px(16f)
-            val settleContentW = seatNameW + beforeW + deltaW + afterW + settleColGap * 3f
+            val seatRatingGap = if (seatRatingW > 0f) Fonts.px(12f) else 0f
+            val settleContentW =
+                seatNameW + seatRatingGap + seatRatingW + beforeW + deltaW + afterW + settleColGap * 3f
 
             var ratingContentW = 0f
             val ratingSectionGap = Fonts.px(18f)
@@ -735,8 +749,10 @@ internal data class ScoreBreakdownLayout(
             // so the last number cannot stop short of the edge the rest of the card
             // is aligned to. A scrolling body hands the columns the bar's strip.
             val gutter = if (fit.maxScrollY > 0.5f) VerticalScrollbar.gutterWidth() else 0f
-            val sNameW = seatNameW * settleScale +
-                (innerW - gutter - settleContentW * settleScale).coerceAtLeast(0f)
+            val sNameW = seatNameW * settleScale
+            val sRatingGap = seatRatingGap * settleScale
+            val sRatingW = seatRatingW * settleScale
+            val sFlexGap = (innerW - gutter - settleContentW * settleScale).coerceAtLeast(0f)
             val sBeforeW = beforeW * settleScale
             val sDeltaW = deltaW * settleScale
             val sAfterW = afterW * settleScale
@@ -853,6 +869,9 @@ internal data class ScoreBreakdownLayout(
                     rowH = plan.settleRowH,
                     rowGap = plan.settleRowGap,
                     nameW = sNameW,
+                    ratingGap = sRatingGap,
+                    ratingW = sRatingW,
+                    flexGap = sFlexGap,
                     beforeW = sBeforeW,
                     deltaW = sDeltaW,
                     afterW = sAfterW,

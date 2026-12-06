@@ -23,6 +23,8 @@ data class ChallengeScoreRow(
     val score: Int,
     val isBot: Boolean,
     val isYou: Boolean,
+    val botLevel: String? = null,
+    val rating: Double? = null,
 )
 
 /**
@@ -68,6 +70,7 @@ data class ChallengeHands(
     val publicId: String,
     val rounds: String,
     val attempts: List<AttemptHands>,
+    val tableBotRatings: List<Int>? = null,
 )
 
 /** One finished attempt's Who row and its per-hand settlement table. */
@@ -83,5 +86,7 @@ data class AttemptHands(
     val score: Int,
     /** Null when the server could not read this attempt's corpus. */
     val hands: List<HandScoreRowWire>?,
+    /** Stable bot tier id (`"novice"`..`"neural"`) for bot attempts, else null. */
+    val botLevel: String? = null,
 )
 

@@ -88,10 +88,22 @@ object ChallengeJson {
                 child = child.next
             }
         }
+        val tableBotRatings = root.get("table_bot_ratings")
+            ?.takeIf { !it.isNull && it.isArray }
+            ?.let { arr ->
+                val list = ArrayList<Int>()
+                var elem = arr.child
+                while (elem != null) {
+                    list.add(elem.asInt())
+                    elem = elem.next
+                }
+                list.takeIf { it.size == 3 }
+            }
         return ChallengeHands(
             publicId = publicId,
             rounds = root.getString("rounds", ""),
             attempts = attempts,
+            tableBotRatings = tableBotRatings,
         )
     }
 
@@ -112,6 +124,7 @@ object ChallengeJson {
             rating = optionalDouble(value, "rating"),
             score = value.getInt("score", 0),
             hands = hands,
+            botLevel = value.getString("bot_level", null),
         )
     }
 
@@ -159,6 +172,8 @@ object ChallengeJson {
                     score = child.getInt("score", 0),
                     isBot = child.getBoolean("is_bot", false),
                     isYou = child.getBoolean("is_you", false),
+                    botLevel = child.getString("bot_level", null),
+                    rating = optionalDouble(child, "rating"),
                 ),
             )
             child = child.next

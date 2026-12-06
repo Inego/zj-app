@@ -50,6 +50,8 @@ data class SettlementSeatLine(
     val isHuman: Boolean,
     val isBot: Boolean = false,
     val relativeSeat: Int = 0,
+    /** Rounded Elo rating shown beside bot names in online games, or null when omitted. */
+    val rating: Int? = null,
 ) {
     companion object {
         val COMPARATOR: Comparator<SettlementSeatLine> =
@@ -68,20 +70,24 @@ data class SettlementSeatLine(
             deltas: IntArray,
             runningTotals: IntArray,
             humanSeat: Int,
+            seatRatings: List<Int?> = emptyList(),
         ): List<SettlementSeatLine> {
             if (deltas.size < NUM_PLAYERS || runningTotals.size < NUM_PLAYERS) return emptyList()
             return (0 until NUM_PLAYERS).map { seat ->
                 val delta = deltas[seat]
                 val after = runningTotals[seat]
                 val rel = (seat - humanSeat + NUM_PLAYERS) % NUM_PLAYERS
+                val bot = PlayerLabels.isBot(seat)
+                val seatRating = seatRatings.getOrNull(seat)?.takeIf { it > 0 }
                 SettlementSeatLine(
                     name = PlayerLabels.nameForAbsoluteSeat(seat, humanSeat),
                     before = after - delta,
                     delta = delta,
                     after = after,
                     isHuman = seat == humanSeat,
-                    isBot = PlayerLabels.isBot(seat),
+                    isBot = bot,
                     relativeSeat = rel,
+                    rating = seatRating,
                 )
             }.sortedWith(COMPARATOR)
         }
@@ -89,15 +95,17 @@ data class SettlementSeatLine(
         fun build(
             row: HandScoreRow?,
             humanSeat: Int,
+            seatRatings: List<Int?> = emptyList(),
         ): List<SettlementSeatLine> =
-            if (row != null) build(row.deltas, row.runningTotals, humanSeat) else emptyList()
+            if (row != null) build(row.deltas, row.runningTotals, humanSeat, seatRatings) else emptyList()
 
         fun build(
             deltas: List<Int>,
             runningTotals: List<Int>,
             humanSeat: Int,
+            seatRatings: List<Int?> = emptyList(),
         ): List<SettlementSeatLine> =
-            build(deltas.toIntArray(), runningTotals.toIntArray(), humanSeat)
+            build(deltas.toIntArray(), runningTotals.toIntArray(), humanSeat, seatRatings)
     }
 }
 

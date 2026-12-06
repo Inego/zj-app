@@ -436,18 +436,24 @@ class ShadowRankedHandsOverlay : Disposable, GestureSurface<ModalVerdict> {
     private fun docsFor(document: ChallengeHands?): List<HandsTableDoc> {
         if (document == null) return emptyList()
         if (docsDocument === document) return docsCache
-        val docs = document.attempts.map { attempt -> attempt.toDoc() }
+        val docs = document.attempts.map { attempt -> attempt.toDoc(document.tableBotRatings) }
         docsDocument = document
         docsCache = docs
         return docs
     }
 
-    private fun AttemptHands.toDoc(): HandsTableDoc {
+    private fun AttemptHands.toDoc(tableBotRatings: List<Int>?): HandsTableDoc {
         val headers = seatHeaders(this)
         val rows = hands?.map { row -> row.toView(headers) } ?: emptyList()
         val totals = hands?.lastOrNull()?.runningTotals?.let { IntArray(4) { i -> it.getOrElse(i) { 0 } } } ?: IntArray(4)
+        val seat0Rating = rating?.let { ShadowRankedFormat.ratingValue(it) }
         val players = (0 until 4).map { i ->
-            HandsTablePlayer(label = headers.getOrElse(i) { "" }, dim = !(isYou && i == 0))
+            val sub = if (i == 0) seat0Rating else tableBotRatings?.getOrNull(i - 1)?.toString()
+            HandsTablePlayer(
+                label = headers.getOrElse(i) { "" },
+                dim = !(isYou && i == 0),
+                subtitle = sub,
+            )
         }
         return HandsTableDoc(players, rows, totals, highlight = 0)
     }
@@ -594,7 +600,12 @@ class ShadowRankedHandsOverlay : Disposable, GestureSurface<ModalVerdict> {
     }
 
     private fun seatHeaders(attempt: AttemptHands): List<String> {
-        val seat0 = ShadowRankedFormat.attemptName(attempt.isBot, attempt.isYou, attempt.name)
+        val seat0 = ShadowRankedFormat.attemptName(
+            attempt.isBot,
+            attempt.isYou,
+            attempt.name,
+            attempt.botLevel,
+        )
         return listOf(
             seat0,
             L10n.format("seat.bot_numbered", 1),
@@ -604,7 +615,12 @@ class ShadowRankedHandsOverlay : Disposable, GestureSurface<ModalVerdict> {
     }
 
     private fun whoLine(attempt: AttemptHands): String {
-        val name = ShadowRankedFormat.attemptName(attempt.isBot, attempt.isYou, attempt.name)
+        val name = ShadowRankedFormat.attemptName(
+            attempt.isBot,
+            attempt.isYou,
+            attempt.name,
+            attempt.botLevel,
+        )
         val rating = attempt.rating?.let { ShadowRankedFormat.ratingValue(it) } ?: "\u2014"
         val score = ShadowRankedFormat.signedScore(attempt.score)
         return L10n.format("shadowRanked.hands.who", name, rating, score)

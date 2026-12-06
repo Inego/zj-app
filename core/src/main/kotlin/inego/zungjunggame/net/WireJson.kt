@@ -171,9 +171,15 @@ object WireJson {
                         } else {
                             null
                         }
+                        val botLevel = if (child.has("bot_level") && !child.get("bot_level").isNull) {
+                            child.getString("bot_level")
+                        } else {
+                            null
+                        }
                         comparisons.add(
                             ChallengeComparisonWire(
                                 opponentName = opponentName,
+                                botLevel = botLevel,
                                 playerScore = child.getInt("player_score", 0),
                                 opponentScore = child.getInt("opponent_score", 0),
                                 opponentRating = child.getDouble("opponent_rating", 0.0),

@@ -7,6 +7,7 @@ import inego.zungjunggame.features.score.ShadowRankedComparisonRow
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.net.MatchHistoryFormat
 import inego.zungjunggame.net.ServerMessageWire
+import inego.zungjunggame.net.ShadowRankedFormat
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.online.RatingLine
 import inego.zungjunggame.render.online.RatingSeatLine
@@ -82,7 +83,7 @@ class OnlineSettlementPresenter(
             }
         val secondaryAction = if (gameFinished) HandEndAction.ReturnHome else null
         val secondaryLabel = if (gameFinished) L10n.get("hand.back_home") else null
-        val settlementLines = SettlementSeatLine.build(lastRow, human)
+        val settlementLines = SettlementSeatLine.build(lastRow, human, snapshot.playerRatings)
         // The comparison section carries the rating movement, so the live-game
         // rating table (and its "rating pending" placeholder) stays off.
         val ratingLines = if (gameFinished && comparison == null) ratingLinesFor(snapshot) else emptyList()
@@ -160,7 +161,7 @@ class OnlineSettlementPresenter(
         val comparisons = msg.comparisons.map { c ->
             val named = c.opponentName?.takeIf { it.isNotBlank() }
             ShadowRankedComparisonRow(
-                name = named ?: L10n.get("seat.bot"),
+                name = named ?: ShadowRankedFormat.botLabel(c.botLevel),
                 isBot = named == null,
                 opponentRating = c.opponentRating,
                 opponentScore = c.opponentScore,

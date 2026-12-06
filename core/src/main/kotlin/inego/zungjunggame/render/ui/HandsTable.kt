@@ -18,11 +18,15 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * One player column of a hands table: its resolved label and whether it is a bot
- * (dimmed). Order is the caller's — the in-game table orders relative to the
- * human, Shadow Ranked orders by the attempt's own seats.
+ * One player column of a hands table: its resolved label, whether it is a bot
+ * (dimmed), and an optional secondary line (e.g. rating) drawn in smaller text
+ * directly under the label in the column header.
  */
-data class HandsTablePlayer(val label: String, val dim: Boolean = false)
+data class HandsTablePlayer(
+    val label: String,
+    val dim: Boolean = false,
+    val subtitle: String? = null,
+)
 
 /**
  * One hand row, already resolved to display strings and with [deltas]/[totals]
@@ -236,7 +240,16 @@ class HandsTableRenderer {
         }
         val rowHeights = measureRowHeights(model, cellFont, patternsNatural).map { it * zoom }
         val bodyContentH = if (rowHeights.isNotEmpty()) rowHeights.sum() else Fonts.px(120f)
-        val headerH = max(Fonts.px(28f), headerFont.lineHeight + Fonts.px(12f))
+        val hasSubtitle = model.docs.any { doc -> doc.players.any { !it.subtitle.isNullOrEmpty() } }
+        val headerH = if (hasSubtitle) {
+            val labelH = glyphHeight(headerFont, "Bot 1")
+            val subH = Fonts.withFaceScale(headerFont, HEADER_SUBTITLE_SCALE) {
+                glyphHeight(headerFont, "9999")
+            }
+            max(Fonts.px(36f), labelH + Fonts.px(4f) + subH + Fonts.px(10f))
+        } else {
+            max(Fonts.px(28f), headerFont.lineHeight + Fonts.px(12f))
+        }
         val footerH = max(Fonts.px(34f), Fonts.labelActive.lineHeight + Fonts.px(14f))
         return Frame(placedW, contentW, grid, zoom, rowHeights, bodyContentH, headerH, footerH)
     }
@@ -263,7 +276,16 @@ class HandsTableRenderer {
         var seatHeader = 0f
         var seatCell = 0f
         for (doc in model.docs) {
-            for (player in doc.players) seatHeader = max(seatHeader, Fonts.textWidth(headerFont, player.label))
+            for (player in doc.players) {
+                seatHeader = max(seatHeader, Fonts.textWidth(headerFont, player.label))
+                val sub = player.subtitle
+                if (!sub.isNullOrEmpty()) {
+                    val subW = Fonts.withFaceScale(headerFont, HEADER_SUBTITLE_SCALE) {
+                        Fonts.textWidth(headerFont, sub)
+                    }
+                    seatHeader = max(seatHeader, subW)
+                }
+            }
             for (row in doc.rows) {
                 winner = max(winner, Fonts.textWidth(cellFont, row.winner))
                 from = max(from, Fonts.textWidth(cellFont, row.from))
@@ -366,7 +388,24 @@ class HandsTableRenderer {
             for (i in 0 until 4) {
                 val player = shown.players.getOrNull(i)
                 val color = if (player?.dim == true) AppPalette.seatInk else AppPalette.headerInk
-                drawCell(batch, headerFont, player?.label.orEmpty(), left + grid.seatX(i), bottom, grid.seatW, headerH, Align.right, color)
+                val sub = player?.subtitle
+                if (sub.isNullOrEmpty()) {
+                    drawCell(batch, headerFont, player?.label.orEmpty(), left + grid.seatX(i), bottom, grid.seatW, headerH, Align.right, color)
+                } else {
+                    drawStackedHeaderCell(
+                        batch = batch,
+                        font = headerFont,
+                        label = player.label,
+                        subtitle = sub,
+                        x = left + grid.seatX(i),
+                        y = bottom,
+                        w = grid.seatW,
+                        h = headerH,
+                        labelColor = color,
+                        subtitleColor = AppPalette.tint(AppPalette.accent, 0.72f),
+                        gap = Fonts.px(4f) * frame.zoom,
+                    )
+                }
             }
         }
     }
@@ -547,9 +586,42 @@ class HandsTableRenderer {
         font.color = Color.WHITE
     }
 
+    private fun drawStackedHeaderCell(
+        batch: SpriteBatch,
+        font: BitmapFont,
+        label: String,
+        subtitle: String,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        labelColor: Color,
+        subtitleColor: Color,
+        gap: Float,
+    ) {
+        val labelH = Fonts.textHeight(font, label)
+        val subH = Fonts.withFaceScale(font, HEADER_SUBTITLE_SCALE) {
+            Fonts.textHeight(font, subtitle)
+        }
+        val blockH = labelH + gap + subH
+        val topY = y + (h + blockH) * 0.5f
+
+        val labelW = Fonts.textWidth(font, label)
+        Fonts.drawText(batch, font, label, x + w - labelW, topY, labelColor)
+
+        Fonts.withFaceScale(font, HEADER_SUBTITLE_SCALE) {
+            val subW = Fonts.textWidth(font, subtitle)
+            Fonts.drawText(batch, font, subtitle, x + w - subW, topY - labelH - gap, subtitleColor)
+        }
+    }
+
     private fun wrappedHeight(font: BitmapFont, text: String, width: Float): Float {
         if (text.isEmpty()) return font.lineHeight
         glyphLayout.setText(font, text, font.color, width.coerceAtLeast(1f), Align.left, true)
         return glyphLayout.height
+    }
+
+    companion object {
+        private const val HEADER_SUBTITLE_SCALE = 0.78f
     }
 }

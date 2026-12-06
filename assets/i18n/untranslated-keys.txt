@@ -12,3 +12,4 @@
 # left behind fails the stale-entry guard.
 
 turn.preparing
+setup.bots.neural
