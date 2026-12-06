@@ -11,6 +11,7 @@ import inego.zungjunggame.engine.BotLevel
 import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engines.DefaultEngine
+import inego.zungjunggame.engines.DefaultEngineConfig
 import inego.zungjunggame.engines.EvEngine
 import inego.zungjunggame.engines.EvEngineConfig
 import inego.zungjunggame.engine.LocalModelId
@@ -344,6 +345,7 @@ class AppGraph(
         // Strong bot's engine.
         val noviceEngine = PairHunterEngine()
         val beginnerEngine = GreedyMeldEngine()
+        val intermediateEngine = DefaultEngine(DefaultEngineConfig.intermediate())
         val strongEngine = EvEngine(EvEngineConfig(matchAware = false))
         val bundledModels = LocalModelCatalog.read().associateBy { it.id }
         val neuralEngines = mutableMapOf<LocalModelId, PlayingEngine>()
@@ -379,6 +381,7 @@ class AppGraph(
             when (level) {
                 BotLevel.STANDARD -> engine
                 BotLevel.STRONG -> strongEngine
+                BotLevel.INTERMEDIATE -> intermediateEngine
                 BotLevel.BEGINNER -> beginnerEngine
                 BotLevel.NOVICE -> noviceEngine
                 is BotLevel.Neural -> neuralEngine(level.model)
@@ -630,6 +633,7 @@ class AppGraph(
             neuralEngine = neuralEngine,
             noviceHintEngine = noviceEngine,
             beginnerHintEngine = beginnerEngine,
+            intermediateHintEngine = intermediateEngine,
             opponentEngine = { freePlayHost.botEngine() },
             sessionKind = { sessionRegistry.kind },
             playHintChoice = { choice -> sessionEffects.commitChoice(choice) },

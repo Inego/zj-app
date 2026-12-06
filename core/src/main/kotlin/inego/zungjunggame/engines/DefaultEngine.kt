@@ -52,6 +52,18 @@ data class DefaultEngineConfig(
         const val CONCEALED_HAND_POINTS = 5
 
         fun defaults(): DefaultEngineConfig = DefaultEngineConfig()
+
+        /**
+         * Intermediate policy (~1116 Elo): exact deficiency/shanten, disciplined
+         * call gating, and basic suit leaning, without tile-acceptance (ukeire)
+         * counting or ZJ honour/pattern valuation.
+         */
+        fun intermediate(): DefaultEngineConfig = DefaultEngineConfig(
+            acceptanceWeight = 0,
+            honorWeight = 0,
+            patternWeight = 0,
+            allowValueHonorOpenOnTie = false,
+        )
     }
 }
 

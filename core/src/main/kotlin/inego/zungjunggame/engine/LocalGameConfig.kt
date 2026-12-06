@@ -20,40 +20,58 @@ sealed class BotLevel(
      * measured rating can still be offered — by name alone.
      */
     val rating: Int?,
-) {
     /**
-     * Weakest beginner policy (~796 Elo, ~404 below Standard): one-pair tunnel
-     * vision and shiny-button calling. Never passes a legal Hu.
+     * The rating this level shows when patternless (chicken) hands are disallowed,
+     * on the same project scale (anchored at [STANDARD] = 1123 in no-chicken play,
+     * where `V2-Large Gen 420` is 1409 in both modes).
      */
-    data object NOVICE : BotLevel("novice", 796)
+    val noChickenRating: Int? = rating,
+) {
+    /** The rating to display for the given [allowChickenHands] rule. */
+    fun rating(allowChickenHands: Boolean): Int? =
+        if (allowChickenHands) rating else noChickenRating
 
     /**
-     * Intermediate beginner policy (~943 Elo, ~257 below Standard): myopic greedy
+     * Weakest beginner policy (~651 Elo chicken / ~599 no-chicken): one-pair tunnel
+     * vision, honour/terminal hoarding, and shiny-button calling. Never passes a legal Hu.
+     */
+    data object NOVICE : BotLevel("novice", 651, 599)
+
+    /**
+     * Beginner policy (~991 Elo chicken / ~901 no-chicken): myopic greedy
      * meld reading with eager calling. Never passes a legal Hu.
      */
-    data object BEGINNER : BotLevel("beginner", 943)
-
-    /** The full default policy: the canonical 1200-Elo origin for every other label. */
-    data object STANDARD : BotLevel("standard", 1200)
+    data object BEGINNER : BotLevel("beginner", 991, 901)
 
     /**
-     * Strongest policy: the Ev expected-value engine ([inego.zungjunggame.engines.EvEngine])
-     * in its linear, match-unaware form (~1300 Elo, ~100 above Standard).
+     * Intermediate policy (~1116 Elo chicken / ~1088 no-chicken): exact shanten and
+     * disciplined calling with basic suit leaning, without ukeire counting or
+     * ZJ honour/pattern valuation.
+     */
+    data object INTERMEDIATE : BotLevel("intermediate", 1116, 1088)
+
+    /** The full default policy: the canonical 1200-Elo origin (1123 no-chicken). */
+    data object STANDARD : BotLevel("standard", 1200, 1123)
+
+    /**
+     * Strongest heuristic policy: the Ev expected-value engine ([inego.zungjunggame.engines.EvEngine])
+     * in its linear, match-unaware form (~1335 Elo chicken / ~1328 no-chicken).
      * Deterministic, with no RNG.
      */
-    data object STRONG : BotLevel("strong", 1300)
+    data object STRONG : BotLevel("strong", 1335, 1328)
 
     /** A bundled policy; its rating is the catalog entry's, not this level's. */
     data class Neural(val model: LocalModelId) : BotLevel(model.selectionId, null)
 
     companion object {
         /** What an install that never chose a level plays, and what an unknown id falls back to. */
-        val DEFAULT: BotLevel = STANDARD
+        val DEFAULT: BotLevel = BEGINNER
 
         /** The level [id] names, or [DEFAULT] when this build does not know it. */
         fun fromId(id: String?): BotLevel = when (id) {
             NOVICE.id -> NOVICE
             BEGINNER.id -> BEGINNER
+            INTERMEDIATE.id -> INTERMEDIATE
             STANDARD.id -> STANDARD
             STRONG.id -> STRONG
             else -> LocalModelId.decode(id)?.let(::Neural) ?: DEFAULT
@@ -77,6 +95,8 @@ sealed class HintMode(
     data object NOVICE : HintMode("novice")
 
     data object BEGINNER : HintMode("beginner")
+
+    data object INTERMEDIATE : HintMode("intermediate")
 
     /** Standard bot advice (`DefaultEngine.rank` + desktop UCB flat MC). */
     data object STANDARD_BOT : HintMode("standard")
@@ -106,6 +126,7 @@ sealed class HintMode(
             NONE.id -> NONE
             NOVICE.id -> NOVICE
             BEGINNER.id -> BEGINNER
+            INTERMEDIATE.id -> INTERMEDIATE
             STANDARD_BOT.id -> STANDARD_BOT
             STRONG.id -> STRONG
             OMNISCIENT.id -> OMNISCIENT

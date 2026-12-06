@@ -127,6 +127,7 @@ class ModelDropdown {
                     batch, Fonts.button, labels[index], anchor.left + pad, rowBottom + rowHeight * 0.5f,
                     (width - 2 * pad).coerceAtLeast(1f), AppPalette.ink,
                     suffixColor = AppPalette.strengthInk,
+                    rightAlignSuffix = true,
                 )
             }
         }

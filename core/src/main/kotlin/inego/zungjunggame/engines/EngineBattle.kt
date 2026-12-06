@@ -94,6 +94,16 @@ object EngineBattle {
             factory = { DefaultEngine() },
         ),
         EngineSpec(
+            id = "intermediate",
+            aliases = setOf("inter"),
+            factory = { DefaultEngine(DefaultEngineConfig.intermediate()) },
+        ),
+        EngineSpec(
+            id = "hero2",
+            aliases = setOf("hero", "balanced"),
+            factory = { HeroEngine() },
+        ),
+        EngineSpec(
             id = "greedy-meld",
             aliases = setOf("beginner"),
             factory = { GreedyMeldEngine() },
@@ -107,6 +117,11 @@ object EngineBattle {
             id = "ev-v3",
             aliases = setOf("ev", "v3", "proto"),
             factory = { EvEngine() },
+        ),
+        EngineSpec(
+            id = "strong",
+            aliases = setOf("ev-shipped", "ev-1300"),
+            factory = { EvEngine(EvEngineConfig(matchAware = false)) },
         ),
     )
 
@@ -128,6 +143,7 @@ object EngineBattle {
         engineA: PlayingEngine,
         engineB: PlayingEngine,
         rounds: Int,
+        allowChickenHands: Boolean = true,
     ): BattleGameOutcome {
         require(rounds > 0) { "rounds must be positive, got $rounds" }
 
@@ -152,8 +168,7 @@ object EngineBattle {
                 seatToEngine = seatToEngine,
                 initialRng = dealRng,
                 eastSeat = hand % NUM_PLAYERS,
-                // New players only ever play with patternless hands allowed.
-                allowChickenHands = true,
+                allowChickenHands = allowChickenHands,
                 matchScores = totals,
                 matchHandsRemaining = totalHands - hand,
             )
@@ -210,6 +225,7 @@ object EngineBattle {
         rounds: Int,
         seed: Long = System.nanoTime(),
         threads: Int = 1,
+        allowChickenHands: Boolean = true,
         onProgress: ((completedGames: Int, tally: BattleTally) -> Unit)? = null,
     ): BattleTally {
         require(games > 0) { "games must be positive, got $games" }
@@ -228,6 +244,7 @@ object EngineBattle {
                     engineA = workerA,
                     engineB = workerB,
                     rounds = rounds,
+                    allowChickenHands = allowChickenHands,
                 )
                 tally = tally.record(outcome)
                 onProgress?.invoke(gameIndex + 1, tally)
@@ -260,6 +277,7 @@ object EngineBattle {
                                 engineA = workerA,
                                 engineB = workerB,
                                 rounds = rounds,
+                                allowChickenHands = allowChickenHands,
                             )
                             chunk = chunk.record(outcome)
                         }
@@ -301,8 +319,11 @@ object EngineBattle {
 
         val specA = resolveEngine(parsed.engineA) ?: fail("Unknown engine A: '${parsed.engineA}'")
         val specB = resolveEngine(parsed.engineB) ?: fail("Unknown engine B: '${parsed.engineB}'")
-        if (specA.id == specB.id) {
-            fail("Engines A and B must be different (both resolved to '${specA.id}').")
+        if (specA.id == specB.id && !parsed.mirror) {
+            fail(
+                "Engines A and B must be different (both resolved to '${specA.id}'); " +
+                    "pass --mirror to allow a mirror match.",
+            )
         }
 
         val engineA = specA.factory()
@@ -316,7 +337,7 @@ object EngineBattle {
         )
         println(
             "Config: games=${parsed.games}, rounds=${parsed.rounds} ($handsPerGame hands/game), " +
-                "chicken=true, seed=${parsed.seed}, threads=${parsed.threads}",
+                "chicken=${parsed.allowChickenHands}, seed=${parsed.seed}, threads=${parsed.threads}",
         )
 
         val startNanos = System.nanoTime()
@@ -328,6 +349,7 @@ object EngineBattle {
             rounds = parsed.rounds,
             seed = parsed.seed,
             threads = parsed.threads,
+            allowChickenHands = parsed.allowChickenHands,
         ) { completed, running ->
             val now = System.nanoTime()
             // Throttle by wall time, so one game per line never floods a 1000-game
@@ -503,12 +525,16 @@ object EngineBattle {
         val rounds: Int,
         val seed: Long,
         val threads: Int,
+        val mirror: Boolean,
+        val allowChickenHands: Boolean,
     )
 
     private fun parseArgs(args: Array<String>): CliArgs? {
         val positional = ArrayList<String>(4)
         var seed: Long? = null
         var threads = 1
+        var mirror = false
+        var allowChickenHands = true
 
         for (arg in args) {
             when {
@@ -521,6 +547,8 @@ object EngineBattle {
                     threads = raw.toIntOrNull()?.takeIf { it > 0 }
                         ?: fail("Invalid --threads value: '$raw'")
                 }
+                arg == "--mirror" -> mirror = true
+                arg == "--no-chicken" -> allowChickenHands = false
                 arg.startsWith("-") -> fail("Unknown option: '$arg'")
                 else -> positional += arg
             }
@@ -545,6 +573,8 @@ object EngineBattle {
             rounds = rounds,
             seed = seed ?: System.nanoTime(),
             threads = threads,
+            mirror = mirror,
+            allowChickenHands = allowChickenHands,
         )
     }
 
@@ -561,9 +591,10 @@ object EngineBattle {
         System.err.println(
             """
             Usage:
-              ./gradlew :core:engineBattle --args="<engineA> <engineB> <games> [rounds=4] [--seed=N] [--threads=N]"
+              ./gradlew :core:engineBattle --args="<engineA> <engineB> <games> [rounds=4] [--seed=N] [--threads=N] [--mirror]"
 
             Battles always allow patternless (chicken) hands, matching novice play.
+            --mirror permits the same engine on both sides (useful for adapter validation).
             Available engines: $enginesList
             Example:
               ./gradlew :core:engineBattle --args="novice default 100 4"

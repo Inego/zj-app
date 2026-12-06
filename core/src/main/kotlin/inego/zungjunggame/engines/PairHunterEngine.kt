@@ -20,9 +20,9 @@ data class PairHunterConfig(
     /** Value of each pair after the first (0 = only the head pair is understood). */
     val extraPairBonus: Int = 0,
     /** Per-tile value of a loose honour (positive = hoard them). */
-    val honourKeep: Int = 0,
+    val honourKeep: Int = 5,
     /** Per-tile value of a loose terminal (positive = hoard 1s/9s). */
-    val terminalKeep: Int = 0,
+    val terminalKeep: Int = 3,
 ) {
     companion object {
         fun defaults(): PairHunterConfig = PairHunterConfig()
@@ -36,9 +36,10 @@ data class PairHunterConfig(
  *   loose tiles, so the engine throws away shapes a stronger player would keep.
  * - **Loose connector awareness.** Adjacent 2-tile suited shapes (`45`, `78`)
  *   get a small bonus but no gap-1 (`46`) awareness; the weight is tunable.
- * - **Honour/terminal hoarding** (optional, off by default). When enabled, lone
- *   honours and terminals look "special" and are kept while middle tiles are
- *   discarded.
+ * - **Honour/terminal hoarding.** Lone honours and terminals look "special"
+ *   and are kept while loose middle tiles are discarded (`honourKeep = 5`,
+ *   `terminalKeep = 3`), keeping complete melds, the head pair, and adjacent
+ *   suited connectors intact.
  * - **Shiny-button calling.** Any legal Chow or Pung is taken immediately,
  *   even when it exposes the hand early or breaks a useful shape; Kongs are
  *   clicked the moment they appear.

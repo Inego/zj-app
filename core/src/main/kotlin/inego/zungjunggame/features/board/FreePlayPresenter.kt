@@ -66,6 +66,7 @@ class FreePlayPresenter(
     private val neuralEngine: (LocalModelId) -> PlayingEngine = { strongEngine },
     private val noviceHintEngine: PlayingEngine = engine,
     private val beginnerHintEngine: PlayingEngine = engine,
+    private val intermediateHintEngine: PlayingEngine = engine,
     private val sessionKind: () -> SessionKind,
     private val playHintChoice: (Choice) -> Boolean,
     private val requestFrame: () -> Unit = { Gdx.graphics?.requestRendering() },
@@ -380,6 +381,7 @@ class FreePlayPresenter(
                 when (hintMode) {
                     HintMode.NOVICE -> showEngineHint(noviceHintEngine, state, allowedList)
                     HintMode.BEGINNER -> showEngineHint(beginnerHintEngine, state, allowedList)
+                    HintMode.INTERMEDIATE -> showEngineHint(intermediateHintEngine, state, allowedList)
                     HintMode.STANDARD_BOT -> startMcHintSearch(liveHand, state, allowedList)
                     HintMode.STRONG -> showEngineHint(strongEngine, state, allowedList)
                     is HintMode.Neural -> showNeuralHint(hintMode, liveHand, state, allowedList)

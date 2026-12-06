@@ -551,13 +551,14 @@ class NewGameSetupOverlay(
         val roundsW = roundOptions.maxOfOrNull {
             Fonts.textWidth(sectionFont, roundOptionLabel(it)) + rowInset
         } ?: 0f
-        val botLabels = botOptions.map(::botOptionLabel)
-        val hintLabels = hintOptions.map(::hintOptionLabel)
+        val allowChicken = draft.rules.allowChickenHands
+        val botLabels = botOptions.map { botOptionLabel(it, allowChicken) }
+        val hintLabels = hintOptions.map { hintOptionLabel(it, allowChicken) }
         val botsW = botLabels.maxOfOrNull {
-            FittedLabel.width(sectionFont, it) + rowInset
+            FittedLabel.width(sectionFont, it, rightAlignSuffix = true) + rowInset
         } ?: 0f
         val hintsW = hintLabels.maxOfOrNull {
-            FittedLabel.width(sectionFont, it) + rowInset
+            FittedLabel.width(sectionFont, it, rightAlignSuffix = true) + rowInset
         } ?: 0f
         val checkInset = Fonts.px(4f) + Fonts.px(22f) + Fonts.px(14f)
         val chickenW = checkInset + Fonts.textWidth(sectionFont, labelChicken) + infoGap + infoSide
@@ -667,10 +668,10 @@ class NewGameSetupOverlay(
                 when (index) {
                     0 -> drawRadioGroup(roundRows, placement.group, placement.rows, batch, px, hoverX, hoverY)
                     1 -> drawModelPicker(
-                        batch, px, placement.group, Picker.Bots, botOptionLabel(draft.botLevel), hoverX, hoverY,
+                        batch, px, placement.group, Picker.Bots, botOptionLabel(draft.botLevel, allowChicken), hoverX, hoverY,
                     )
                     2 -> drawModelPicker(
-                        batch, px, placement.group, Picker.Hints, hintOptionLabel(draft.hintMode), hoverX, hoverY,
+                        batch, px, placement.group, Picker.Hints, hintOptionLabel(draft.hintMode, allowChicken), hoverX, hoverY,
                     )
                 }
                 placement.accessory?.let { acc ->
@@ -775,6 +776,7 @@ class NewGameSetupOverlay(
             batch, Fonts.button, label, rect.left + pad, rect.centerY,
             (rect.width - 4 * pad).coerceAtLeast(1f), AppPalette.ink,
             suffixColor = AppPalette.strengthInk,
+            rightAlignSuffix = true,
         )
         val icon = if (expanded) UiIcons.chevronUp else UiIcons.chevronDown
         val iconSize = 2 * pad
@@ -1119,21 +1121,23 @@ class NewGameSetupOverlay(
         rounds?.toString() ?: L10n.get("setup.unlimited")
 
     /** The label for one bot row: the policy's name and, when rated, its strength. */
-    private fun botOptionLabel(level: BotLevel): FittedLabel.Label = when (level) {
-        BotLevel.NOVICE -> rated(L10n.get("setup.bots.novice"), level.rating)
-        BotLevel.BEGINNER -> rated(L10n.get("setup.bots.beginner"), level.rating)
-        BotLevel.STANDARD -> rated(L10n.get("setup.bots.standard"), level.rating)
-        BotLevel.STRONG -> rated(L10n.get("setup.strong"), level.rating)
+    private fun botOptionLabel(level: BotLevel, allowChicken: Boolean): FittedLabel.Label = when (level) {
+        BotLevel.NOVICE -> rated(L10n.get("setup.bots.novice"), level.rating(allowChicken))
+        BotLevel.BEGINNER -> rated(L10n.get("setup.bots.beginner"), level.rating(allowChicken))
+        BotLevel.INTERMEDIATE -> rated(L10n.get("setup.bots.intermediate"), level.rating(allowChicken))
+        BotLevel.STANDARD -> rated(L10n.get("setup.bots.standard"), level.rating(allowChicken))
+        BotLevel.STRONG -> rated(L10n.get("setup.strong"), level.rating(allowChicken))
         is BotLevel.Neural -> modelLabel(level.model)
     }
 
     /** The label for one hint-mode row: the advice's name and, when rated, its strength. */
-    private fun hintOptionLabel(mode: HintMode): FittedLabel.Label = when (mode) {
+    private fun hintOptionLabel(mode: HintMode, allowChicken: Boolean): FittedLabel.Label = when (mode) {
         HintMode.NONE -> FittedLabel.Label(L10n.get("setup.hints.none"))
-        HintMode.NOVICE -> botOptionLabel(BotLevel.NOVICE)
-        HintMode.BEGINNER -> botOptionLabel(BotLevel.BEGINNER)
-        HintMode.STANDARD_BOT -> rated(L10n.get("setup.hints.standard"), BotLevel.STANDARD.rating)
-        HintMode.STRONG -> botOptionLabel(BotLevel.STRONG)
+        HintMode.NOVICE -> botOptionLabel(BotLevel.NOVICE, allowChicken)
+        HintMode.BEGINNER -> botOptionLabel(BotLevel.BEGINNER, allowChicken)
+        HintMode.INTERMEDIATE -> botOptionLabel(BotLevel.INTERMEDIATE, allowChicken)
+        HintMode.STANDARD_BOT -> rated(L10n.get("setup.hints.standard"), BotLevel.STANDARD.rating(allowChicken))
+        HintMode.STRONG -> botOptionLabel(BotLevel.STRONG, allowChicken)
         HintMode.OMNISCIENT -> FittedLabel.Label(L10n.get("setup.hints.omniscient"))
         is HintMode.Neural -> modelLabel(mode.model)
     }
@@ -1144,7 +1148,7 @@ class NewGameSetupOverlay(
 
     /** [name] with the strength it shows: `Strong-1300`, or the bare name when unrated. */
     private fun rated(name: String, rating: Int?): FittedLabel.Label =
-        FittedLabel.Label(name, rating?.let { "-$it" })
+        FittedLabel.Label(name, rating?.toString())
 
     companion object {
         internal const val SELECT_START = "start"
@@ -1154,10 +1158,11 @@ class NewGameSetupOverlay(
         /** The local setup's radio: 1 / 2 / 4 / Unlimited (`null` = Unlimited). */
         val DEFAULT_ROUND_OPTIONS: List<Int?> = listOf(1, 2, GameConfig.DEFAULT_ROUNDS, null)
 
-        /** Novice, Beginner, Standard, Strong; the draft's default is Standard. */
+        /** Novice, Beginner, Intermediate, Standard, Strong; the draft's default is Beginner. */
         val DEFAULT_BOT_OPTIONS: List<BotLevel> = listOf(
             BotLevel.NOVICE,
             BotLevel.BEGINNER,
+            BotLevel.INTERMEDIATE,
             BotLevel.STANDARD,
             BotLevel.STRONG,
         )
@@ -1167,6 +1172,7 @@ class NewGameSetupOverlay(
             HintMode.NONE,
             HintMode.NOVICE,
             HintMode.BEGINNER,
+            HintMode.INTERMEDIATE,
             HintMode.STANDARD_BOT,
             HintMode.STRONG,
             HintMode.OMNISCIENT,
