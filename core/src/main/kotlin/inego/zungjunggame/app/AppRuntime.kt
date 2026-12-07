@@ -184,6 +184,7 @@ class AppRuntime internal constructor(
                 onVisible = {
                     onlineCoordinator.onAppResumed()
                     onlineCoordinator.reconcilePresence()
+                    pollNotices()
                 },
                 onHidden = {
                     onlineCoordinator.onAppPaused()

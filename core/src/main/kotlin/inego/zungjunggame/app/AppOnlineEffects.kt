@@ -197,7 +197,7 @@ internal class AppOnlineEffects(
     fun hubEnter() {
         onlineCoordinator.presenceClient.requestNow()
         accountController.refreshAccountSurfaces()
-        accountController.token?.let { onlineCoordinator.noticeList.refresh(it) }
+        pollNotices()
         refreshShadowRankedPoolIfVisible()
     }
 
@@ -601,6 +601,7 @@ internal class AppOnlineEffects(
      * presented by [onNoticesUpdated] once the response lands.
      */
     fun pollNotices() {
+        if (!onlineCoordinator.isAppVisible()) return
         val token = accountController.token ?: return
         onlineCoordinator.noticeList.refresh(token)
     }

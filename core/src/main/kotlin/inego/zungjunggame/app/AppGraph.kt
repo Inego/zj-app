@@ -1000,7 +1000,7 @@ class AppGraph(
                 },
                 showExit = GameMenuOverlay.canExit(),
                 showNotices = route.idOrNull == RouteIds.ROOT_MENU && accountController.signedInLabel != null,
-                hasUnseenNotices = onlineCoordinator.noticeList.notices.any { !it.seen },
+                hasUnseenNotices = onlineCoordinator.noticeList.hasUnseenNotices,
             )
         }
         val matchHistoryRenderInput = {

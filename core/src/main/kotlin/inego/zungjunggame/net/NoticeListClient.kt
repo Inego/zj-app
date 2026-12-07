@@ -26,6 +26,11 @@ class NoticeListClient(
     var error: String? = null
         private set
 
+    val hasUnseenNotices: Boolean get() = notices.any { it.needsAlert }
+
+    private val NoticeEntry.needsAlert: Boolean
+        get() = !seen && !emailed && id !in acknowledged
+
     /** The newest unseen notice waiting for its popup, or null. */
     var popupNotice: NoticeEntry? = null
         private set
@@ -104,6 +109,6 @@ class NoticeListClient(
      */
     private fun recomputePopup() {
         if (popupNotice != null) return
-        popupNotice = notices.firstOrNull { !it.seen && !it.emailed && it.id !in acknowledged }
+        popupNotice = notices.firstOrNull { it.needsAlert }
     }
 }
