@@ -8,6 +8,9 @@ import inego.zungjunggame.net.AuthSession
 import inego.zungjunggame.net.AuthUser
 import inego.zungjunggame.net.ChallengeRounds
 import inego.zungjunggame.net.ChallengeStart
+import inego.zungjunggame.net.NoticeList
+import inego.zungjunggame.net.NoticeListClient
+import inego.zungjunggame.net.NoticeLister
 import inego.zungjunggame.net.NotificationPrefsClient
 import inego.zungjunggame.net.PresenceActivity
 import inego.zungjunggame.net.PresenceClient
@@ -34,6 +37,7 @@ import inego.zungjunggame.persist.FindGamePreferencesKey
 import inego.zungjunggame.persist.NotificationPrefsKey
 import inego.zungjunggame.persist.OnlineTableIdKey
 import inego.zungjunggame.platform.NoOpPresenceScheduler
+import inego.zungjunggame.platform.PresenceScheduler
 import inego.zungjunggame.runtime.RouteController
 import inego.zungjunggame.runtime.RouteIds
 import inego.zungjunggame.runtime.RouteSpecs
@@ -138,6 +142,8 @@ class AppOnlineEffectsTest {
                 FindGamePreferencesKey,
             ),
         )
+        var platformVisible = true
+        val noticeRequests = mutableListOf<String>()
         private val coordinator = OnlineCoordinator(
             authSession = auth,
             presenceClient = presence,
@@ -148,7 +154,17 @@ class AppOnlineEffectsTest {
             notificationPrefs = NotificationPrefsClient(
                 slot = StateSlot(DefaultStateStore(InMemoryStateBackend()), NotificationPrefsKey),
             ),
-            presenceScheduler = NoOpPresenceScheduler,
+            noticeList = NoticeListClient(
+                api = object : NoticeLister {
+                    override fun list(token: String, onDone: (Result<NoticeList>) -> Unit) {
+                        noticeRequests += token
+                        onDone(Result.success(NoticeList(emptyList())))
+                    }
+                },
+            ),
+            presenceScheduler = object : PresenceScheduler by NoOpPresenceScheduler {
+                override fun isAppVisible(): Boolean = platformVisible
+            },
             away = object : OnlineAwayPort {
                 override fun show() {}
                 override fun hide() {}
@@ -227,6 +243,23 @@ class AppOnlineEffectsTest {
         fun enterTable(origin: OnlineTab) = transitions.onlineTable(origin)
 
         fun onHub(): Boolean = router.stack.contains(Route.Layer(RouteIds.ONLINE_HUB).key)
+    }
+
+    @Test
+    fun noticePollingOnlyRefreshesForVisibleSignedInPlayers() {
+        val env = Env()
+
+        env.effects.pollNotices()
+        assertTrue(env.noticeRequests.isEmpty())
+
+        env.signIn()
+        env.platformVisible = false
+        env.effects.pollNotices()
+        assertTrue(env.noticeRequests.isEmpty())
+
+        env.platformVisible = true
+        env.effects.pollNotices()
+        assertEquals(listOf("tok"), env.noticeRequests)
     }
 
     @Test

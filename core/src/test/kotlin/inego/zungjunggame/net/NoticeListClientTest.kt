@@ -90,6 +90,34 @@ class NoticeListClientTest {
     }
 
     @Test
+    fun theBellClearsAfterAcknowledgmentEvenIfRefreshStillReportsTheNoticeUnseen() {
+        val api = FakeApi()
+        val client = NoticeListClient(api = api, marker = api)
+        val emailed = notice(3, emailed = true)
+        val read = notice(1, seen = true)
+
+        client.refresh("tok")
+        api.complete(Result.success(NoticeList(listOf(emailed, read))))
+        assertFalse(client.hasUnseenNotices)
+        assertNull(client.popupNotice)
+        assertEquals(listOf(emailed, read), client.notices)
+
+        val unread = notice(2)
+        val mixedInbox = NoticeList(listOf(emailed, unread, read))
+        client.refresh("tok")
+        api.complete(Result.success(mixedInbox))
+        assertTrue(client.hasUnseenNotices)
+        assertEquals(unread, client.popupNotice)
+
+        client.acknowledgePopup()
+        assertFalse(client.hasUnseenNotices)
+        client.refresh("tok")
+        api.complete(Result.success(mixedInbox))
+        assertFalse(client.hasUnseenNotices)
+        assertNull(client.popupNotice)
+    }
+
+    @Test
     fun markSeenUpdatesTheRowsAndAcknowledgedNoticesAreNotRepresented() {
         val api = FakeApi()
         val client = NoticeListClient(api = api, marker = api)
