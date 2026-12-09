@@ -9,7 +9,7 @@ gradle-app.setting
 /html/build/
 /teavm/build/
 /onnx-models/*.onnx
-!/onnx-models/v2-large-gen420.onnx
+!/onnx-models/v2-large-gen540.onnx
 /ios/build/
 /ios-moe/build/
 /headless/build/

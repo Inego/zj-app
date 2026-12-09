@@ -23,7 +23,7 @@ sealed class BotLevel(
     /**
      * The rating this level shows when patternless (chicken) hands are disallowed,
      * on the same project scale (anchored at [STANDARD] = 1123 in no-chicken play,
-     * where `V2-Large Gen 420` is 1409 in both modes).
+     * where `V2-Large Gen 540` is 1417 in both modes).
      */
     val noChickenRating: Int? = rating,
 ) {
