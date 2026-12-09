@@ -94,6 +94,7 @@ private data class BodyPlan(
     val resultLineH: Float,
     val durationLineH: Float,
     val resultGap: Float,
+    val pad: Float,
     val chromeH: Float,
     val bodyContentH: Float,
     val comparisonMetrics: ShadowRankedComparisonTable.Metrics?,
@@ -263,6 +264,12 @@ internal data class ScoreBreakdownLayout(
         private const val COMPACT_FADE_START = 0.55f
         /** Face scale for the dedicated seat-rating column beside settlement names. */
         internal const val SEAT_RATING_SCALE = 0.85f
+        /**
+         * Bound on the body's height refits in [measure]. Each refit multiplies
+         * the remaining excess by the plan's fixed share, so this is generous;
+         * the loop's real exits are fitting the slot or reaching [Fonts.MIN_FIT_SCALE].
+         */
+        private const val BODY_REFIT_LIMIT = 12
 
         fun measure(input: ScoreBreakdownMeasureInput, glyph: GlyphLayout): ScoreBreakdownLayout {
             val titleFont = Fonts.labelActive
@@ -540,10 +547,13 @@ internal data class ScoreBreakdownLayout(
                         ratingN * settleRowH +
                         (ratingN - 1).coerceAtLeast(0) * scaledSettleRowGap
 
+                val scaledPad = pad * scale
+                val scaledHeaderGap = headerGap * scale
+                val scaledInnerW = expandedW - scaledPad * 2f
                 val comparisonMetrics = if (comparisonInput != null && comparisonColumns != null) {
                     ShadowRankedComparisonTable.metrics(
                         comparisonColumns,
-                        innerW,
+                        scaledInnerW,
                         glyph,
                         totalFont,
                         settleFont,
@@ -562,8 +572,8 @@ internal data class ScoreBreakdownLayout(
                 // instead of the band being sized off the title alone and the
                 // control spilling into the first row.
                 val titleBandH = max(titleH, chromeSide)
-                val headerH = chromeInset + titleBandH + headerGap
-                val chromeH = pad + headerH
+                val headerH = chromeInset + titleBandH + scaledHeaderGap
+                val chromeH = scaledPad + headerH
                 val scaledResultGap = resultGap * scale
                 val scaledResultLineH = resultLineH * scale
                 val scaledDurationLineH = durationLineH * scale
@@ -623,6 +633,7 @@ internal data class ScoreBreakdownLayout(
                     resultLineH = scaledResultLineH,
                     durationLineH = scaledDurationLineH,
                     resultGap = scaledResultGap,
+                    pad = scaledPad,
                     chromeH = chromeH,
                     bodyContentH = bodyContentH,
                     comparisonMetrics = comparisonMetrics,
@@ -722,16 +733,25 @@ internal data class ScoreBreakdownLayout(
             val bodyAvailH = (avail.height - naturalPlan.chromeH - footerH).coerceAtLeast(1f)
             var bodyScale = minOf(widthScale, Fonts.fitScale(naturalPlan.bodyContentH, bodyAvailH))
             var plan = if (bodyScale == 1f) naturalPlan else bodyPlan(bodyScale)
-            // The first ratio assumes the body shrinks as a whole. The rating and
-            // comparison captions keep their size, so a fixed part can survive the
-            // shrink; two corrections against the body's own plan settle any card
-            // that fits without falling through to the scroll.
+            // The first ratio assumes the body shrinks as a whole, but parts of
+            // it do not: the info control's size floor, the rating and comparison
+            // captions, and the divider minimum keep their size, so a proportional
+            // shrink leaves that fixed remainder still overflowing the slot.
+            // Re-measure against the body's own plan until it fits or the scale
+            // reaches the readable floor: each correction multiplies the excess
+            // by the fixed share, so a card that fits at a readable scale settles
+            // in a few steps, and one that cannot fit at the floor keeps its
+            // scroll. Stopping after a fixed count instead would strand a fitting
+            // card in that scroll, its last row clipped at the viewport's edge
+            // with a scrollbar thumb spanning nearly the whole track.
             var refinements = 0
-            while (bodyScale > Fonts.MIN_FIT_SCALE && refinements++ < 2) {
+            while (bodyScale > Fonts.MIN_FIT_SCALE && refinements++ < BODY_REFIT_LIMIT) {
                 val slot = (avail.height - plan.chromeH - footerH).coerceAtLeast(1f)
                 if (plan.bodyContentH <= slot) break
-                bodyScale = (bodyScale * slot / plan.bodyContentH)
+                val nextScale = (bodyScale * slot / plan.bodyContentH)
                     .coerceIn(Fonts.MIN_FIT_SCALE, bodyScale)
+                if (nextScale == bodyScale) break
+                bodyScale = nextScale
                 plan = bodyPlan(bodyScale)
             }
 
@@ -748,11 +768,12 @@ internal data class ScoreBreakdownLayout(
             // flexible one: whatever width the widest block leaves over goes there,
             // so the last number cannot stop short of the edge the rest of the card
             // is aligned to. A scrolling body hands the columns the bar's strip.
+            val finalInnerW = expandedW - plan.pad * 2f
             val gutter = if (fit.maxScrollY > 0.5f) VerticalScrollbar.gutterWidth() else 0f
             val sNameW = seatNameW * settleScale
             val sRatingGap = seatRatingGap * settleScale
             val sRatingW = seatRatingW * settleScale
-            val sFlexGap = (innerW - gutter - settleContentW * settleScale).coerceAtLeast(0f)
+            val sFlexGap = (finalInnerW - gutter - settleContentW * settleScale).coerceAtLeast(0f)
             val sBeforeW = beforeW * settleScale
             val sDeltaW = deltaW * settleScale
             val sAfterW = afterW * settleScale
@@ -760,7 +781,7 @@ internal data class ScoreBreakdownLayout(
             // The comparison table's columns keep the same edge, for the same reason.
             val comparisonPlaced = plan.comparisonMetrics?.let { m ->
                 val columnsW = m.nameW + m.ratingW + m.scoreW + m.deltaW + m.colGap * 3f
-                m.copy(nameW = m.nameW + (innerW - gutter - columnsW).coerceAtLeast(0f))
+                m.copy(nameW = m.nameW + (finalInnerW - gutter - columnsW).coerceAtLeast(0f))
             }
 
             val foldT = TileEasing.easeInOutCubic(input.foldProgress)
@@ -801,7 +822,7 @@ internal data class ScoreBreakdownLayout(
             } else {
                 placedBottom
             }
-            val bodyBottom = panelBottom + pad
+            val bodyBottom = panelBottom + plan.pad
             val bodyH = (panelH - plan.chromeH).coerceAtLeast(0f)
 
             val chromeDrawSide = chromeSide.coerceAtMost((panelH - Fonts.px(4f)).coerceAtLeast(1f))
@@ -839,13 +860,13 @@ internal data class ScoreBreakdownLayout(
                 parkY = appliedOy,
                 expandedAlpha = expandedAlpha,
                 collapsedAlpha = collapsedAlpha,
-                body = Body(bodyBottom, bodyH, plan.bodyContentH, pad, bodyScale),
+                body = Body(bodyBottom, bodyH, plan.bodyContentH, plan.pad, bodyScale),
                 chrome = Chrome(
                     // The header's two columns: labels end on the first edge, names
                     // begin on the second. With no label anywhere (a draw) both
                     // collapse onto the body's content edge.
-                    titleLabelRight = panelLeft + pad + labelColumnW,
-                    titleValueLeft = panelLeft + pad + labelColumnW +
+                    titleLabelRight = panelLeft + plan.pad + labelColumnW,
+                    titleValueLeft = panelLeft + plan.pad + labelColumnW +
                         if (labelColumnW > 0f) labelGutter else 0f,
                     drawSide = chromeDrawSide,
                     collapseLeft = collapseLeft,
@@ -946,7 +967,7 @@ internal data class ScoreBreakdownLayout(
          */
         private fun trailingLeading(font: BitmapFont, scale: Float): Float {
             val ink = (font.capHeight - font.data.descent) * scale
-            return (font.lineHeight - ink).coerceAtLeast(0f)
+            return (font.lineHeight * scale - ink).coerceAtLeast(0f)
         }
 
         private fun primaryDisplayLabel(input: ScoreBreakdownMeasureInput): String {
