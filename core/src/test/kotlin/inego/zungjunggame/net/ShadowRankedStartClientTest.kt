@@ -14,6 +14,7 @@ class ShadowRankedStartClientTest {
             rounds: ChallengeRounds,
             allowChicken: Boolean,
             fastBots: Boolean,
+            idempotencyKey: String?,
             onDone: (Result<ChallengeStart>) -> Unit,
         ) {
             calls += token to rounds

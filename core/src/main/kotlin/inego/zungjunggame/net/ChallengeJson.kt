@@ -12,8 +12,16 @@ object ChallengeJson {
         rounds: ChallengeRounds,
         allowChicken: Boolean,
         fastBots: Boolean = false,
-    ): String =
-        """{"rounds":${AuthJson.quote(rounds.wire)},"allow_chicken":$allowChicken,"fast_bots":$fastBots}"""
+        idempotencyKey: String? = null,
+    ): String {
+        // The key names one Start action so a retry can find the assignment the first request
+        // already made. Omitted when absent, which is the pre-key request older servers expect.
+        val key = idempotencyKey
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ""","idempotency_key":${AuthJson.quote(it)}""" }
+            .orEmpty()
+        return """{"rounds":${AuthJson.quote(rounds.wire)},"allow_chicken":$allowChicken,"fast_bots":$fastBots$key}"""
+    }
 
     fun parseStart(body: String): ChallengeStart {
         val root = JsonReader().parse(body)
@@ -131,6 +139,7 @@ object ChallengeJson {
     fun parseStatus(raw: String): ChallengeStatus = when (raw) {
         "finished" -> ChallengeStatus.Finished
         "abandoned" -> ChallengeStatus.Abandoned
+        "interrupted" -> ChallengeStatus.Interrupted
         "voided" -> ChallengeStatus.Voided
         // An unknown value must not reveal a score list, so it reads as in-flight.
         else -> ChallengeStatus.Started

@@ -18,7 +18,13 @@ import kotlin.test.assertTrue
 
 class ShadowRankedStarterTest {
     private class FakeSender : ShadowRankedStartWire {
-        data class Call(val token: String, val rounds: ChallengeRounds, val allowChicken: Boolean)
+        data class Call(
+            val token: String,
+            val rounds: ChallengeRounds,
+            val allowChicken: Boolean,
+            val fastBots: Boolean,
+            val idempotencyKey: String?,
+        )
 
         val calls = mutableListOf<Call>()
         private val pending = mutableListOf<(Result<ChallengeStart>) -> Unit>()
@@ -28,9 +34,10 @@ class ShadowRankedStarterTest {
             rounds: ChallengeRounds,
             allowChicken: Boolean,
             fastBots: Boolean,
+            idempotencyKey: String?,
             onDone: (Result<ChallengeStart>) -> Unit,
         ) {
-            calls += Call(token, rounds, allowChicken)
+            calls += Call(token, rounds, allowChicken, fastBots, idempotencyKey)
             pending += onDone
         }
 
@@ -130,6 +137,54 @@ class ShadowRankedStarterTest {
 
         assertEquals(ShadowRankedStartState.Idle, starter.snapshot())
         assertNull(started)
+    }
+
+    @Test
+    fun retryKeepsTheActionKeyAndItsOriginalFastBotsOption() {
+        val sender = FakeSender()
+        val starter = starter("tok", sender)
+
+        starter.start(GameConfig(rounds = 1), fastBots = true)
+        val first = sender.calls.single()
+        sender.complete(Result.failure(ShadowRankedWireException("lost", ShadowRankedWireError.Network)))
+        assertEquals(ShadowRankedStartState.Failed(ShadowRankedStartFailure.Network), starter.snapshot())
+
+        // The toggle moved after the request was sent. The same action must replay the options the
+        // key is bound to, not the new toggle.
+        starter.retry(fastBots = false)
+        val retry = sender.calls.last()
+        assertEquals(first.idempotencyKey, retry.idempotencyKey)
+        assertTrue(retry.fastBots, "a retry replays the action's own fast-bots option")
+
+        sender.complete(Result.success(start))
+        assertEquals(ShadowRankedStartState.Started(start), starter.snapshot())
+    }
+
+    @Test
+    fun anEndedActionRetriesAsAFreshStartWithANewKey() {
+        val sender = FakeSender()
+        val starter = starter("tok", sender)
+
+        starter.start(GameConfig(rounds = 1), fastBots = true)
+        val first = sender.calls.single()
+        sender.complete(
+            Result.failure(
+                ShadowRankedWireException(
+                    "ended",
+                    ShadowRankedWireError.Refused,
+                    "CHALLENGE_START_ENDED",
+                ),
+            ),
+        )
+        assertEquals(ShadowRankedStartState.Failed(ShadowRankedStartFailure.Ended), starter.snapshot())
+
+        starter.retry(fastBots = false)
+        val retry = sender.calls.last()
+        assertTrue(retry.idempotencyKey != first.idempotencyKey, "a new action gets a new key")
+        assertEquals(false, retry.fastBots, "a new action uses the current toggle")
+
+        sender.complete(Result.success(start))
+        assertEquals(ShadowRankedStartState.Started(start), starter.snapshot())
     }
 
     @Test

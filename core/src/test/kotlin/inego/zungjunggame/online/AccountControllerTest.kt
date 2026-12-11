@@ -478,6 +478,7 @@ class AccountControllerTest {
                         rounds: ChallengeRounds,
                         allowChicken: Boolean,
                         fastBots: Boolean,
+                        idempotencyKey: String?,
                         onDone: (Result<ChallengeStart>) -> Unit,
                     ) {}
                 },

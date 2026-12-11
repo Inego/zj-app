@@ -18,6 +18,7 @@ object ShadowRankedFormat {
         // A finished Shadow Ranked attempt reads the same as a finished match.
         ChallengeStatus.Finished -> L10n.get("history.status_finished")
         ChallengeStatus.Abandoned -> L10n.get("shadowRanked.status_abandoned")
+        ChallengeStatus.Interrupted -> L10n.get("shadowRanked.status_interrupted")
         ChallengeStatus.Voided -> L10n.get("shadowRanked.status_voided")
     }
 

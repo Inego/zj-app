@@ -9,6 +9,12 @@ enum class ChallengeStatus {
     Started,
     Finished,
     Abandoned,
+    /**
+     * The attempt was committed to start but its game owner vanished before a result existed.
+     * It consumes the challenge like a played attempt, so it must never read as in progress.
+     * Older servers never send it; older clients read it as [Started] and are not shown it.
+     */
+    Interrupted,
     Voided,
 }
 

@@ -103,6 +103,7 @@ class AppOnlineEffectsTest {
             rounds: ChallengeRounds,
             allowChicken: Boolean,
             fastBots: Boolean,
+            idempotencyKey: String?,
             onDone: (Result<ChallengeStart>) -> Unit,
         ) {
             starts += Triple(token, rounds, allowChicken)

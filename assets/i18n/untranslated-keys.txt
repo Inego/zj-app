@@ -13,3 +13,5 @@
 
 turn.preparing
 setup.bots.neural
+shadowRanked.status_interrupted
+shadowRanked.failure.ended

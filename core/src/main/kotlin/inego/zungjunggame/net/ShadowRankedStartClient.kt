@@ -7,6 +7,11 @@ enum class ShadowRankedStartFailure {
     Network,
     Timeout,
     NoSession,
+    /**
+     * The Start action named by the request's idempotency key already ended. Replaying it cannot
+     * produce a table; the next press is a fresh Start and must carry a fresh key.
+     */
+    Ended,
 }
 
 /** The outcome of one Shadow Ranked start request. */
@@ -26,8 +31,9 @@ sealed interface ShadowRankedStartOutcome {
  * The wire owns the timeout: it classifies a request that outlived
  * [ShadowRankedWire.TIMEOUT_MS] as [ShadowRankedWireError.Timeout], which maps to
  * [ShadowRankedStartFailure.Timeout] here. A refusal is
- * [ShadowRankedStartFailure.Unavailable]; any other transport failure is
- * [ShadowRankedStartFailure.Network].
+ * [ShadowRankedStartFailure.Unavailable], except a terminal idempotency replay, which the
+ * server marks with `CHALLENGE_START_ENDED` and maps to [ShadowRankedStartFailure.Ended]; any
+ * other transport failure is [ShadowRankedStartFailure.Network].
  */
 class ShadowRankedStartClient(
     private val sender: ShadowRankedStartWire = ShadowRankedWire,
@@ -38,13 +44,14 @@ class ShadowRankedStartClient(
         rounds: ChallengeRounds,
         allowChicken: Boolean,
         fastBots: Boolean = false,
+        idempotencyKey: String? = null,
         onDone: (ShadowRankedStartOutcome) -> Unit,
     ) {
         if (token.isNullOrBlank()) {
             onDone(ShadowRankedStartOutcome.Failed(ShadowRankedStartFailure.NoSession))
             return
         }
-        sender.start(token, rounds, allowChicken, fastBots) { result ->
+        sender.start(token, rounds, allowChicken, fastBots, idempotencyKey) { result ->
             onDone(
                 result.fold(
                     onSuccess = { ShadowRankedStartOutcome.Started(it) },
@@ -54,15 +61,22 @@ class ShadowRankedStartClient(
         }
     }
 
-    private fun failureFor(error: Throwable, token: String): ShadowRankedStartFailure =
-        when ((error as? ShadowRankedWireException)?.error) {
+    private fun failureFor(error: Throwable, token: String): ShadowRankedStartFailure {
+        val wire = error as? ShadowRankedWireException
+        return when (wire?.error) {
             ShadowRankedWireError.Unauthorized -> {
                 onUnauthorized(token)
                 ShadowRankedStartFailure.Unauthorized
             }
-            ShadowRankedWireError.Refused -> ShadowRankedStartFailure.Unavailable
+            ShadowRankedWireError.Refused -> when (wire.code) {
+                // The server answered definitively: this action already ended. Retrying the same
+                // key would repeat the refusal forever, so it becomes a fresh Start instead.
+                "CHALLENGE_START_ENDED" -> ShadowRankedStartFailure.Ended
+                else -> ShadowRankedStartFailure.Unavailable
+            }
             ShadowRankedWireError.Timeout -> ShadowRankedStartFailure.Timeout
             ShadowRankedWireError.Network -> ShadowRankedStartFailure.Network
             null -> ShadowRankedStartFailure.Unavailable
         }
+    }
 }

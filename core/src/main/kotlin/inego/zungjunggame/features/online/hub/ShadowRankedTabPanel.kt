@@ -634,7 +634,13 @@ internal class ShadowRankedStartSection {
                     height = noteH,
                     trail = HubGap.Block,
                 )
-                action(L10n.get("shadowRanked.retry"), HubVerdict.Retry)
+                // A rejected replay names an ended action: only a fresh Start can help, so the
+                // plate offers one instead of the Retry that would repeat the same refusal.
+                if (start.failure == ShadowRankedStartFailure.Ended) {
+                    action(L10n.get("shadowRanked.start"), HubVerdict.Start)
+                } else {
+                    action(L10n.get("shadowRanked.retry"), HubVerdict.Retry)
+                }
             }
             else -> action(L10n.get("shadowRanked.start"), HubVerdict.Start)
         }
@@ -645,6 +651,7 @@ internal class ShadowRankedStartSection {
         ShadowRankedStartFailure.Unavailable -> L10n.get("shadowRanked.failure.unavailable")
         ShadowRankedStartFailure.Network -> L10n.get("shadowRanked.failure.network")
         ShadowRankedStartFailure.Timeout -> L10n.get("shadowRanked.failure.timeout")
+        ShadowRankedStartFailure.Ended -> L10n.get("shadowRanked.failure.ended")
         // No token is the same condition `shadowRanked.signedOut` names for the
         // account, so the two share one key rather than duplicating its copy.
         ShadowRankedStartFailure.NoSession -> L10n.get("shadowRanked.signedOut")

@@ -57,11 +57,17 @@ class ShadowRankedWireException(
  * duplicate-challenge start (`POST /challenges`; the wire name is retained).
  */
 interface ShadowRankedStartWire {
+    /**
+     * [idempotencyKey] names one Start action. A retry of that action sends the same key so the
+     * server can return the assignment the first request already made; null is the pre-key request
+     * older servers still accept.
+     */
     fun start(
         token: String,
         rounds: ChallengeRounds,
         allowChicken: Boolean,
         fastBots: Boolean = false,
+        idempotencyKey: String? = null,
         onDone: (Result<ChallengeStart>) -> Unit,
     )
 }
@@ -131,6 +137,7 @@ object ShadowRankedWire :
         rounds: ChallengeRounds,
         allowChicken: Boolean,
         fastBots: Boolean,
+        idempotencyKey: String?,
         onDone: (Result<ChallengeStart>) -> Unit,
     ) {
         val sentAtMs = TimeUtils.millis()
@@ -140,7 +147,7 @@ object ShadowRankedWire :
             setHeader("Content-Type", "application/json")
             setHeader("Accept", "application/json")
             setHeader("Authorization", "Bearer $token")
-            content = ChallengeJson.startRequestBody(rounds, allowChicken, fastBots)
+            content = ChallengeJson.startRequestBody(rounds, allowChicken, fastBots, idempotencyKey)
         }
         Gdx.net.sendHttpRequest(request, object : HttpResponseListener {
             override fun handleHttpResponse(httpResponse: HttpResponse) {
@@ -152,12 +159,14 @@ object ShadowRankedWire :
                         ShadowRankedWireException(
                             AuthJson.parseErrorMessage(body, "Unauthorized"),
                             ShadowRankedWireError.Unauthorized,
+                            code = AuthJson.parseErrorCode(body),
                         ),
                     )
                     else -> Result.failure(
                         ShadowRankedWireException(
                             AuthJson.parseErrorMessage(body, "Shadow Ranked failed ($status)"),
                             ShadowRankedWireError.Refused,
+                            code = AuthJson.parseErrorCode(body),
                         ),
                     )
                 }
@@ -189,6 +198,9 @@ object ShadowRankedWire :
         val sentAtMs = TimeUtils.millis()
         val query = buildString {
             append("?limit=").append(limit)
+            // This client knows the distinct interrupted status, so it opts into those rows.
+            // Older clients omit the flag and the server keeps them out of their history.
+            append("&include_interrupted=true")
             if (!cursor.isNullOrBlank()) {
                 append("&cursor=").append(cursor)
             }
