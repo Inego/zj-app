@@ -28,7 +28,7 @@ data class NoticesGeometry(
  * notice bodies as reference markup — emphasis, colors, and the inline table —
  * drawn through one scrolling [RichTextView].
  *
- * The same overlay is the **list** (all of a player's notices, newest first) and
+ * The same overlay is the **list** (a page of notices, newest first) and
  * the **popup** ([compact], one freshly arrived notice) so the two share the parse
  * and render pipeline; the host supplies which notices through its render input.
  *
@@ -124,7 +124,10 @@ class NoticesOverlay(
             }
             PressTarget.Content -> {
                 val result = view.onPointerUp()
-                ModalVerdict(settledScrollOffset = if (result.wasDrag) view.scrollY else null)
+                ModalVerdict(
+                    selectedId = result.linkHref?.takeIf { !compact && it == NoticeMarkup.LOAD_MORE },
+                    settledScrollOffset = if (result.wasDrag) view.scrollY else null,
+                )
             }
             PressTarget.Panel -> {
                 view.cancelGesture()

@@ -3,6 +3,7 @@ package inego.zungjunggame.runtime
 import inego.zungjunggame.features.local.SetupCardCodec
 import inego.zungjunggame.features.menu.GameMenuCardCodec
 import inego.zungjunggame.features.online.hub.OnlineHubCodec
+import inego.zungjunggame.features.notices.NoticesCodec
 import inego.zungjunggame.features.ratinghistory.RatingHistoryCodec
 import inego.zungjunggame.features.tutorial.TutorialShellCodec
 import inego.zungjunggame.persist.ReferenceNavCodec
@@ -150,7 +151,7 @@ object RouteSpecs {
         RouteIds.RATING_HISTORY to RatingHistoryCodec,
         RouteIds.SHADOW_RANKED_ATTEMPTS to RouteScrollCodec,
         RouteIds.SHADOW_RANKED_HANDS to RouteScrollCodec,
-        RouteIds.NOTICES to RouteScrollCodec,
+        RouteIds.NOTICES to NoticesCodec,
         RouteIds.LANGUAGE_PICKER to RouteScrollCodec,
         // The settings card's body scroll.
         RouteIds.SETTINGS to RouteScrollCodec,

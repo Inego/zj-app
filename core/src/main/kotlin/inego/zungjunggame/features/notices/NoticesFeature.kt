@@ -9,9 +9,30 @@ import inego.zungjunggame.runtime.RouteIds
 import inego.zungjunggame.runtime.RouteSpecs
 import inego.zungjunggame.ui.ComponentAction
 import inego.zungjunggame.ui.ModalVerdict
-import inego.zungjunggame.ui.RouteScrollCodec
+import inego.zungjunggame.ui.RouteStateCodec
 import inego.zungjunggame.ui.RouteUiState
 import inego.zungjunggame.ui.stack.Route
+
+data class NoticesState(val limit: Int = PAGE_SIZE, val scrollY: Float = 0f) {
+    companion object {
+        const val PAGE_SIZE = 20
+    }
+}
+
+object NoticesCodec : RouteStateCodec<NoticesState> {
+    override val type = "notices"
+
+    override fun encode(value: NoticesState) = "v1:${value.limit}:${value.scrollY}"
+
+    override fun decode(text: String): NoticesState? {
+        val parts = text.split(':')
+        if (parts.size != 3 || parts[0] != "v1") return null
+        val limit = parts[1].toIntOrNull() ?: return null
+        val offset = parts[2].toFloatOrNull() ?: return null
+        if (limit <= 0 || limit % NoticesState.PAGE_SIZE != 0 || !offset.isFinite() || offset < 0f) return null
+        return NoticesState(limit, offset)
+    }
+}
 
 /**
  * Registers the [RouteIds.NOTICES] list and the [RouteIds.NOTICE_POPUP] card with
@@ -47,7 +68,7 @@ object NoticesFeature {
                     overlay = listOverlay(),
                     renderInput = listInput,
                     camera = camera,
-                    state = routeUi.port(registered.key, RouteScrollCodec),
+                    state = routeUi.port(registered.key, NoticesCodec),
                 )
             },
             spec = RouteSpecs.specFor(listRoute),

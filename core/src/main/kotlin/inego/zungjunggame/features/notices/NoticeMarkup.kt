@@ -16,12 +16,15 @@ import inego.zungjunggame.net.NoticeEntry
  * and `RichMarkupParser` then draws the emphasis, colors, and inline table.
  */
 object NoticeMarkup {
-    /** The whole list as one document: every notice, newest first, or a status line. */
+    const val LOAD_MORE = "notices.load_more"
+
+    /** The visible notices, newest first, or a status line. */
     fun list(
         notices: List<NoticeEntry>,
         loading: Boolean = false,
         error: String? = null,
         nowMs: Long = System.currentTimeMillis(),
+        limit: Int = Int.MAX_VALUE,
     ): String {
         if (notices.isEmpty()) {
             return when {
@@ -30,7 +33,9 @@ object NoticeMarkup {
                 else -> L10n.get("notice.empty")
             }
         }
-        return notices.joinToString("\n\n") { notice(it, nowMs) }
+        val body = notices.subList(0, minOf(limit, notices.size)).joinToString("\n\n") { notice(it, nowMs) }
+        if (notices.size <= limit) return body
+        return "$body\n\n[${L10n.get("history.load_more")}]($LOAD_MORE)"
     }
 
     /**

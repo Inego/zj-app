@@ -31,6 +31,11 @@ data class NoticesRenderInput(
     val nowMs: Long = System.currentTimeMillis(),
 )
 
+private fun StatePort<NoticesState>.current() = read() ?: NoticesState()
+
+private fun StatePort<NoticesState>.scroll(offset: Float) =
+    RouteUiActions.write(NoticesCodec, current().copy(scrollY = offset))
+
 /**
  * The notices inbox as a stack card.
  *
@@ -48,16 +53,22 @@ class NoticesComponent(
     private val renderInput: () -> NoticesRenderInput = { NoticesRenderInput() },
     private val camera: () -> Camera = { OrthographicCamera() },
     private val measure: (Float, Float) -> NoticesGeometry = { _, _ -> overlay.measureGeometry() },
-    /** The route's stored scroll offset; 0 when it keeps none (the list's top). */
-    private val state: StatePort<Float> = StatePort { null },
+    /** The open inbox keeps its expanded range together with its reading position. */
+    private val state: StatePort<NoticesState> = StatePort { null },
 ) : GestureBridge<ModalVerdict>(
         surface = { overlay },
         actionFor = { verdict ->
-            verdict.dragScrollOffset?.let { offset -> RouteUiActions.scroll(offset) }
-                ?: verdict.settledScrollOffset?.let { offset -> RouteUiActions.scroll(offset) }
-                ?: NoticesActions.actionFor(verdict)
+            val offset = verdict.dragScrollOffset ?: verdict.settledScrollOffset
+            when {
+                offset != null -> state.scroll(offset)
+                verdict.selectedId == NoticeMarkup.LOAD_MORE -> {
+                    val current = state.current()
+                    RouteUiActions.write(NoticesCodec, current.copy(limit = current.limit + NoticesState.PAGE_SIZE))
+                }
+                else -> NoticesActions.actionFor(verdict)
+            }
         },
-        scrollActionFor = { offset -> RouteUiActions.scroll(offset) },
+        scrollActionFor = { offset -> state.scroll(offset) },
     ),
     Component {
     override val id: ComponentId = ComponentId(route.key.value)
@@ -66,8 +77,8 @@ class NoticesComponent(
         val before = overlay.scrollOffset()
         val after = overlay.advance(frame.constraints.deltaSec)
         if (after == before) return
-        if (after == state.read()) return
-        frame.emit(RouteUiActions.scroll(after))
+        if (after == state.current().scrollY) return
+        frame.emit(state.scroll(after))
     }
 
     override fun layout(frame: Frame): Layout {
@@ -80,14 +91,15 @@ class NoticesComponent(
     override fun draw(frame: Frame, canvas: Canvas) {
         val c = frame.constraints
         val input = renderInput()
-        overlay.applyMarkup(NoticeMarkup.list(input.notices, input.loading, input.error, input.nowMs))
+        val inbox = state.current()
+        overlay.applyMarkup(NoticeMarkup.list(input.notices, input.loading, input.error, input.nowMs, inbox.limit))
         overlay.render(
             batch = canvas.batch,
             camera = camera(),
             screenW = c.worldWidth,
             screenH = c.worldHeight,
             title = L10n.get(input.titleKey),
-            scrollY = state.read() ?: 0f,
+            scrollY = inbox.scrollY,
             pointerWorldX = c.pointerX,
             pointerWorldY = c.pointerY,
         )
