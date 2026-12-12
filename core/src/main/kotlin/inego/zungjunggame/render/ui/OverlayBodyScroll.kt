@@ -35,6 +35,10 @@ import kotlin.math.max
  *    two can be neither reordered nor forgotten.
  */
 class OverlayBodyScroll {
+    companion object {
+        /** Ignore subpixel rounding when comparing a measured scroll range with zero. */
+        internal fun overflows(maxScrollY: Float): Boolean = maxScrollY > 0.5f
+    }
     private val scroll = VerticalScroll()
     private val scrollbar = VerticalScrollbar()
     private val clipBounds = Rectangle()
@@ -62,7 +66,7 @@ class OverlayBodyScroll {
         private set
 
     val overflowing: Boolean
-        get() = maxScrollY > 0.5f
+        get() = overflows(maxScrollY)
 
     /** True while the scrollbar thumb/track owns the gesture. */
     val isScrollbarDrag: Boolean

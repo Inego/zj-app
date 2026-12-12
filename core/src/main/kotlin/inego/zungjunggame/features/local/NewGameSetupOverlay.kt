@@ -85,7 +85,7 @@ data class NewGameSetupVerdict(
  *
  * Visual language matches [inego.zungjunggame.features.confirm.ConfirmOverlay] / [inego.zungjunggame.features.menu.GameMenuOverlay] (dim backdrop,
  * dark card, ivory rim). The card is laid out by [inego.zungjunggame.render.ui.OverlayForm]:
- * it hugs its content, puts the two lists side by side when the window is wide
+ * it hugs its content, puts Rounds beside the Bots and Hints pickers when the window is wide
  * and short (Android landscape), keeps Start / Cancel centred at the card's
  * bottom, and scrolls only as a last resort.
  *
@@ -570,6 +570,7 @@ class NewGameSetupOverlay(
         val spec = OverlayForm.Spec(
             title = title,
             minWidth = if (touch) max(Fonts.px(300f), screenW * 0.42f) else Fonts.px(300f),
+            landscapeWidthFraction = 1f,
             actions = OverlayForm.Actions.Footer,
             actionWidth = startW + cancelW + btnGap,
             tailWidth = chickenW,
@@ -586,6 +587,7 @@ class NewGameSetupOverlay(
                     add(
                         OverlayForm.Section(
                             label = sectionBots,
+                            startsColumn = true,
                             contentWidth = botsW,
                             rows = listOf(rhythm.rowH),
                             accessory = OverlayForm.SectionAccessory(

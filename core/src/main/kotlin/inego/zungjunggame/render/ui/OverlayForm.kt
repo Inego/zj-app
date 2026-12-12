@@ -27,8 +27,8 @@ import kotlin.math.min
  *    in both densities. They never share the title's band: buttons up there read
  *    as window chrome, not as the form's own decision.
  *  - **Scroll is the fallback**: the layout is computed for each candidate from
- *    roomiest to densest, and the first that fits wins. Only pathological content
- *    (very long translations, huge fonts) scrolls.
+ *    roomiest to densest, and the first that fits wins. When all overflow,
+ *    the form chooses the shortest scroll range.
  *
  * The form never paints a row. It hands the caller a rect for every row, label
  * and control, so paint and hit-testing read one geometry and cannot disagree.
@@ -144,6 +144,8 @@ class OverlayForm {
         val groupPad: Float? = null,
         val rowGap: Float? = null,
         val accessory: SectionAccessory? = null,
+        /** In a split layout, begin a new column here. Following sections stack below. */
+        val startsColumn: Boolean = false,
     )
 
     /** An unlabelled full-width block after the sections (a checkbox row). */
@@ -232,31 +234,32 @@ class OverlayForm {
             Fonts.px(24f),
         )
         // Content widths do not depend on the width the form hands back, so probe
-        // at the widest row width the screen allows.
-        val comfortable = rhythm(Density.Comfortable)
-        val compact = rhythm(Density.Compact)
+        // at the widest row width the screen allows. Keep comfortable controls
+        // when a split fits, and minimize the scroll range if nothing fits.
+        var best: Candidate? = null
+        for (density in listOf(Density.Comfortable, Density.Compact)) {
+            val rhythm = rhythm(density)
+            val probe = spec.sections(rhythm, avail.width)
+            for (mode in listOf(Mode.Column, Mode.SideBySide)) {
+                val candidate = measure(avail, cap, spec, density, rhythm, probe, mode, scrollY) ?: continue
+                if (!candidate.result.overflowing) return install(candidate, scrollY)
+                if (best == null || candidate.maxScroll < best.maxScroll) best = candidate
+            }
+        }
+        return install(checkNotNull(best), scrollY)
+    }
 
-        // Prefer the card the player already knows: keep one column and shrink
-        // before changing the structure, and use comfortable targets whenever the
-        // room exists. A wide-but-short window still reaches two columns before it
-        // is allowed to scroll.
-        val order = ArrayList<Pair<Density, Mode>>(4)
-        order += Density.Comfortable to Mode.Column
-        order += Density.Compact to Mode.Column
-        if (canSplit(spec, comfortable, avail, cap)) {
-            order += Density.Comfortable to Mode.SideBySide
-        }
-        if (canSplit(spec, compact, avail, cap)) {
-            order += Density.Compact to Mode.SideBySide
-        }
+    private data class Candidate(
+        val result: Result,
+        val viewport: Rect,
+        val contentHeight: Float,
+        val maxScroll: Float,
+    )
 
-        var last: Result? = null
-        for ((density, mode) in order) {
-            val candidate = place(avail, cap, spec, density, mode, scrollY)
-            last = candidate
-            if (!candidate.overflowing) return candidate
-        }
-        return last ?: error("OverlayForm has no candidate")
+    private fun install(candidate: Candidate, scrollY: Float): Result {
+        val v = candidate.viewport
+        body.layout(v.left, v.bottom, v.width, v.height, candidate.contentHeight, scrollY)
+        return candidate.result
     }
 
     private fun horizontalInset(rhythm: Rhythm, chrome: Chrome): Float {
@@ -264,26 +267,16 @@ class OverlayForm {
         return rhythm.padX + max(rhythm.padX, rim + VerticalScrollbar.gutterWidth())
     }
 
-    private fun canSplit(
-        spec: Spec,
-        rhythm: Rhythm,
-        avail: Rect,
-        cap: Float,
-    ): Boolean {
-        val probe = spec.sections(rhythm, avail.width)
-        if (probe.size < 2) return false
-        return splitWidth(probe, rhythm) + horizontalInset(rhythm, spec.chrome) <= cap
-    }
-
-    private fun place(
+    private fun measure(
         avail: Rect,
         cap: Float,
         spec: Spec,
         density: Density,
+        rhythm: Rhythm,
+        probe: List<Section>,
         mode: Mode,
         scrollY: Float,
-    ): Result {
-        val rhythm = rhythm(density)
+    ): Candidate? {
         val resolved = spec.actions
         val noticeH = if (resolved == Actions.Footer) spec.noticeHeight.coerceAtLeast(0f) else 0f
         val noticeGap = if (noticeH > 0f) Fonts.px(6f) else 0f
@@ -294,9 +287,12 @@ class OverlayForm {
         val titleCloseGap = Fonts.px(10f)
         val closeClearance = if (spec.hasClose) closeInset + closeSide + titleCloseGap else 0f
 
-        val probe = spec.sections(rhythm, avail.width)
+        val columns = if (mode == Mode.SideBySide) splitColumns(probe, rhythm) else emptyList()
         val contentW = if (mode == Mode.SideBySide) {
-            splitWidth(probe, rhythm)
+            if (columns.size < 2) return null
+            val width = columns.last().left + columns.last().width
+            if (width + horizInset > cap) return null
+            width
         } else {
             columnWidth(probe, rhythm)
         }
@@ -324,20 +320,28 @@ class OverlayForm {
             s.rows.sum() + s.rowGapOr(rhythm) * (s.rows.size - 1).coerceAtLeast(0)
         }
         val groupH = { s: Section -> s.groupPadOr(rhythm) * 2f + sectionInner(s) }
-        val sectionH = { s: Section ->
-            val colW = if (mode == Mode.SideBySide) sectionSplitWidth(s, rhythm) else rowWidth
-            val accessoryBelowH = if (s.accessory != null && !accessoryOnHeader(s, mode, colW, rhythm)) {
-                rhythm.rowGap + s.accessory.belowHeight
-            } else {
-                0f
+        // Each section keeps its declaration index for rendering and input.
+        val placements = ArrayList<ColumnRect>(sections.size)
+        val offsets = FloatArray(sections.size)
+        var sectionsH = 0f
+        val origin = (rowWidth - contentW) * 0.5f
+        val groups = columns.ifEmpty { listOf(Column(0, sections.size, 0f, rowWidth)) }
+        for (group in groups) {
+            val left = if (mode == Mode.Column) 0f else origin + group.left
+            val column = ColumnRect(left, group.width)
+            var height = 0f
+            for (index in group.start until group.end) {
+                val section = sections[index]
+                if (index > group.start) height += rhythm.blockGap
+                placements += column
+                offsets[index] = height
+                if (section.label != null) height += labelH + rhythm.sectionLabelGap
+                height += groupH(section)
+                if (section.accessory != null && !accessoryOnHeader(section, mode, column.width, rhythm)) {
+                    height += rhythm.rowGap + section.accessory.belowHeight
+                }
             }
-            (if (s.label != null) labelH + rhythm.sectionLabelGap else 0f) + groupH(s) + accessoryBelowH
-        }
-
-        val sectionsH = if (mode == Mode.SideBySide && sections.isNotEmpty()) {
-            sections.maxOf(sectionH)
-        } else {
-            sections.map(sectionH).sum() + rhythm.blockGap * (sections.size - 1).coerceAtLeast(0)
+            sectionsH = max(sectionsH, height)
         }
         val tailH = if (tail.isEmpty()) {
             0f
@@ -357,7 +361,9 @@ class OverlayForm {
         }
 
         val panel: Rect
-        val contentTop: Float
+        val viewport: Rect
+        val contentHeight: Float
+        val maxScroll: Float
         val wholeCardHeaderH = (headerFromPanelTop - rim).coerceAtLeast(0f)
         if (spec.chrome == Chrome.WholeCard) {
             // The title and close button belong to the column: they scroll with
@@ -365,33 +371,21 @@ class OverlayForm {
             // outside by [fitWholeCard], so subtract it from the top/bottom
             // chrome heights so outer insets match [headerTopInset] and [padY].
             val bottomPad = (rhythm.padY - rim).coerceAtLeast(0f)
-            val fit = body.fitWholeCard(
-                avail = avail,
-                panelW = panelW,
-                chromeH = wholeCardHeaderH + bottomPad,
-                bodyContentH = bodyContentH,
-                scrollY = scrollY,
-            )
-            panel = Rect(fit.left, fit.bottom, panelW, fit.cardH)
-            contentTop = body.contentTop
+            val chromeH = wholeCardHeaderH + bottomPad
+            val fit = OverlayViewport.fitWholeCard(avail, panelW, chromeH, bodyContentH)
+            panel = fit.panel
+            viewport = fit.inner
+            contentHeight = chromeH + bodyContentH
+            maxScroll = fit.maxScrollY
         } else {
-            val bodyInset = if (resolved == Actions.Footer) {
-                rhythm.padY + rhythm.actionH + noticeGap + noticeH + rhythm.blockGap
-            } else {
-                rhythm.padY
-            }
-            val fit = body.fitAndPlace(
-                avail = avail,
-                panelW = panelW,
-                chromeH = headerFromPanelTop + footerBand,
-                bodyContentH = bodyContentH,
-                bodyInset = bodyInset,
-                scrollY = scrollY,
-            )
-            panel = Rect(fit.left, fit.bottom, panelW, fit.cardH)
-            contentTop = body.contentTop
+            val fit = OverlayViewport.fitSticky(avail.height, headerFromPanelTop + footerBand, bodyContentH)
+            val (left, bottom) = OverlayViewport.placeCentered(panelW, fit.cardH, avail)
+            panel = Rect(left, bottom, panelW, fit.cardH)
+            viewport = Rect(left, bottom + footerBand, panelW, fit.bodyViewH)
+            contentHeight = bodyContentH
+            maxScroll = fit.maxScrollY
         }
-
+        val contentTop = viewport.top + scrollY.coerceIn(0f, maxScroll)
         val rowsTop = contentTop - if (spec.chrome == Chrome.WholeCard) wholeCardHeaderH else 0f
         val cardTop = if (spec.chrome == Chrome.WholeCard) contentTop + rim else panel.top
         val headerTop = cardTop - headerTopInset
@@ -462,20 +456,11 @@ class OverlayForm {
             null
         }
 
-        val columns = if (mode == Mode.SideBySide) {
-            columnRects(sections, rhythm, panel, rowWidth)
-        } else {
-            emptyList()
-        }
-        var top = rowsTop
         val placed = ArrayList<SectionPlacement>(sections.size)
         for ((index, section) in sections.withIndex()) {
-            val column = if (mode == Mode.SideBySide) {
-                columns[index]
-            } else {
-                ColumnRect(panel.left + rhythm.padX, rowWidth)
-            }
-            var sectionTop = if (mode == Mode.SideBySide) rowsTop else top
+            val slot = placements[index]
+            val column = ColumnRect(panel.left + rhythm.padX + slot.left, slot.width)
+            var sectionTop = rowsTop - offsets[index]
             val labelRect: Rect?
             if (section.label != null) {
                 labelRect = Rect(column.left, sectionTop - labelH, column.width, labelH)
@@ -493,10 +478,8 @@ class OverlayForm {
             }
             val accessory = section.accessory
             val accessoryRect: Rect?
-            val sectionBottom: Float
             if (accessory == null) {
                 accessoryRect = null
-                sectionBottom = groupBottom
             } else if (accessoryOnHeader(section, mode, column.width, rhythm) && labelRect != null) {
                 val capH = Fonts.button.capHeight
                 val inkCenterY = labelRect.top - capH * 0.5f
@@ -515,7 +498,6 @@ class OverlayForm {
                     width = accessory.width,
                     height = halfH * 2f,
                 )
-                sectionBottom = groupBottom
             } else {
                 val accBottom = groupBottom - rhythm.rowGap - accessory.belowHeight
                 accessoryRect = Rect(
@@ -524,23 +506,18 @@ class OverlayForm {
                     width = column.width,
                     height = accessory.belowHeight,
                 )
-                sectionBottom = accBottom
             }
             placed += SectionPlacement(labelRect, group, rows, accessoryRect)
-            if (mode == Mode.Column) top = sectionBottom - rhythm.blockGap
-        }
-        if (mode == Mode.SideBySide && sections.isNotEmpty()) {
-            top = rowsTop - sectionsH - rhythm.blockGap
         }
 
         val tailRects = ArrayList<Rect>(tail.size)
-        var tailTop = top
+        var tailTop = rowsTop - sectionsH - rhythm.blockGap
         for (block in tail) {
             tailRects += Rect(panel.left + rhythm.padX, tailTop - block.height, rowWidth, block.height)
             tailTop -= block.height + rhythm.rowGap
         }
 
-        return Result(
+        val result = Result(
             panel = panel,
             mode = mode,
             density = density,
@@ -554,8 +531,9 @@ class OverlayForm {
             notice = notice,
             sections = placed,
             tail = tailRects,
-            overflowing = body.overflowing,
+            overflowing = OverlayBodyScroll.overflows(maxScroll),
         )
+        return Candidate(result, viewport, contentHeight, maxScroll)
     }
 
     private data class ColumnRect(val left: Float, val width: Float)
@@ -582,10 +560,24 @@ class OverlayForm {
         return max(groupW, accessoryW)
     }
 
-    private fun splitWidth(sections: List<Section>, rhythm: Rhythm): Float {
-        if (sections.isEmpty()) return 0f
-        val columns = sections.map { sectionSplitWidth(it, rhythm) }.sum()
-        return columns + rhythm.columnGap * (sections.size - 1)
+    private data class Column(val start: Int, val end: Int, val left: Float, val width: Float)
+
+    private fun splitColumns(sections: List<Section>, rhythm: Rhythm): List<Column> {
+        val columns = mutableListOf<Column>()
+        var start = 0
+        var left = 0f
+        var width = 0f
+        for ((index, section) in sections.withIndex()) {
+            if (index > 0 && section.startsColumn) {
+                columns += Column(start, index, left, width)
+                left += width + rhythm.columnGap
+                start = index
+                width = 0f
+            }
+            width = max(width, sectionSplitWidth(section, rhythm))
+        }
+        if (sections.isNotEmpty()) columns += Column(start, sections.size, left, width)
+        return columns
     }
 
     private fun accessoryOnHeader(
@@ -601,22 +593,6 @@ class OverlayForm {
 
     private fun labelWidth(section: Section): Float =
         section.label?.let { Fonts.textWidth(Fonts.button, it) } ?: 0f
-
-    private fun columnRects(
-        sections: List<Section>,
-        rhythm: Rhythm,
-        panel: Rect,
-        rowWidth: Float,
-    ): List<ColumnRect> {
-        val widths = sections.map { sectionSplitWidth(it, rhythm) }
-        val total = widths.sum() + rhythm.columnGap * (sections.size - 1)
-        var left = panel.left + rhythm.padX + (rowWidth - total) * 0.5f
-        return widths.map { width ->
-            val column = ColumnRect(left, width)
-            left += width + rhythm.columnGap
-            column
-        }
-    }
 
     /** A row's width inside its column: the column minus the section's own padding. */
     private fun rowWidthOf(column: ColumnRect, section: Section, rhythm: Rhythm): Float =
