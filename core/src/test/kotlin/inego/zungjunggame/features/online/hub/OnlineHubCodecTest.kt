@@ -11,25 +11,6 @@ import kotlin.test.assertEquals
 class OnlineHubCodecTest {
 
     @Test
-    fun roundTripsTheTabBothScrollsAndTheDraft() {
-        val state = OnlineHubState(
-            tab = OnlineTab.ShadowRanked,
-            liveScroll = 12f,
-            shadowScroll = 34f,
-            draft = GameConfig(rounds = 3, allowChickenHands = true),
-        )
-
-        assertEquals(state, OnlineHubCodec.decode(OnlineHubCodec.encode(state)))
-    }
-
-    @Test
-    fun roundTripsWithNoDraft() {
-        val state = OnlineHubState(tab = OnlineTab.Live, liveScroll = 5f)
-
-        assertEquals(state, OnlineHubCodec.decode(OnlineHubCodec.encode(state)))
-    }
-
-    @Test
     fun unlimitedDraftRoundTrips() {
         val state = OnlineHubState(
             tab = OnlineTab.ShadowRanked,

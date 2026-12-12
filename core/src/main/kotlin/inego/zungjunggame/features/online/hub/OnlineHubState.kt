@@ -6,34 +6,15 @@ import inego.zungjunggame.state.RecordWriter
 import inego.zungjunggame.ui.RouteStateCodec
 import inego.zungjunggame.ui.stack.OnlineTab
 
-/**
- * The Online hub's player-set state: which tab the player last read, how far down
- * each tab's body they had read, and the Shadow Ranked draft they were picking.
- *
- * One value because it is one screen's state: the tab, both scroll offsets, and
- * the draft are written and restored together.
- */
+/** Both tabs share the same scrolling card and Shadow Ranked draft. */
 data class OnlineHubState(
     val tab: OnlineTab,
-    val liveScroll: Float = 0f,
-    val shadowScroll: Float = 0f,
+    val scrollY: Float = 0f,
     val draft: GameConfig? = null,
     val shadowFastBots: Boolean = false,
-) {
-    /** How far down [tab]'s body the player had read. */
-    fun scrollFor(tab: OnlineTab): Float = when (tab) {
-        OnlineTab.Live -> liveScroll
-        OnlineTab.ShadowRanked -> shadowScroll
-    }
+)
 
-    /** This state with [tab]'s body scroll replaced; the other fields are kept. */
-    fun withScroll(tab: OnlineTab, offset: Float): OnlineHubState = when (tab) {
-        OnlineTab.Live -> copy(liveScroll = offset)
-        OnlineTab.ShadowRanked -> copy(shadowScroll = offset)
-    }
-}
-
-/** The hub's default state: the Live tab, top of both bodies, no draft. */
+/** The hub's default state: the Live tab, top of the card, no draft. */
 val DEFAULT_ONLINE_HUB_STATE: OnlineHubState = OnlineHubState(OnlineTab.Live)
 
 /**
@@ -43,13 +24,14 @@ val DEFAULT_ONLINE_HUB_STATE: OnlineHubState = OnlineHubState(OnlineTab.Live)
  * and — when present — the Shadow Ranked draft's rounds (`empty` = unlimited) and
  * chicken flag.
  * v2: appends `shadowFastBots` (v1 decodes as `false`).
+ * v3: one card offset. Older saves resume at the selected tab’s offset.
  * Unknown versions, unknown tabs, non-positive rounds, and malformed text all
  * decode to null, so an unreadable value opens the hub on its default tab.
  */
 object OnlineHubCodec : RouteStateCodec<OnlineHubState> {
     override val type = "onlineHub"
 
-    const val VERSION: Int = 2
+    const val VERSION: Int = 3
 
     private const val MIN_READABLE_VERSION: Int = 1
 
@@ -57,8 +39,7 @@ object OnlineHubCodec : RouteStateCodec<OnlineHubState> {
         val writer = RecordWriter()
             .int(VERSION)
             .field(value.tab.name)
-            .float(value.liveScroll)
-            .float(value.shadowScroll)
+            .float(value.scrollY)
             .boolean(value.draft != null)
         value.draft?.let { draft ->
             writer.field(draft.rounds?.toString().orEmpty())
@@ -73,8 +54,12 @@ object OnlineHubCodec : RouteStateCodec<OnlineHubState> {
         val version = reader.int()
         if (version !in MIN_READABLE_VERSION..VERSION) return null
         val tabName = reader.field()
-        val liveScroll = reader.float()
-        val shadowScroll = reader.float()
+        val tab = OnlineTab.entries.firstOrNull { it.name == tabName } ?: return null
+        val firstOffset = reader.float()
+        val scrollY = if (version < 3) {
+            val shadowOffset = reader.float()
+            if (tab == OnlineTab.ShadowRanked) shadowOffset else firstOffset
+        } else firstOffset
         val hasDraft = reader.boolean()
         val draft = if (hasDraft) {
             val rawRounds = reader.field()
@@ -85,11 +70,9 @@ object OnlineHubCodec : RouteStateCodec<OnlineHubState> {
         }
         val shadowFastBots = if (version >= 2) reader.boolean() else false
         if (!reader.atEnd()) return null
-        val tab = OnlineTab.entries.firstOrNull { it.name == tabName } ?: return null
         OnlineHubState(
             tab = tab,
-            liveScroll = liveScroll.coerceAtLeast(0f),
-            shadowScroll = shadowScroll.coerceAtLeast(0f),
+            scrollY = scrollY.coerceAtLeast(0f),
             draft = draft,
             shadowFastBots = shadowFastBots,
         )

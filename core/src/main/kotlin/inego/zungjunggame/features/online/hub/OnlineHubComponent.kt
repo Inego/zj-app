@@ -39,7 +39,7 @@ private fun primaryActionFor(view: OnlineHubView): LiveTabPanel.PrimaryAction =
  *
  * Discrete taps (tabs, close, the Shadow Ranked draft) travel `Layout.hitRegions`;
  * the body's continuous scroll is the panel's own and is emitted as a
- * `routeUi.write` of the whole hub state, so the tab and both scrolls stay one
+ * `routeUi.write` of the whole hub state, so the tab and scroll offset stay one
  * value. The draft is stored by its effect, not here: changing it also changes
  * the pool count's key.
  *
@@ -52,7 +52,7 @@ class OnlineHubComponent(
     private val view: () -> OnlineHubView = { OnlineHubView() },
     private val shadowView: () -> ShadowRankedView = { ShadowRankedView() },
     private val camera: () -> Camera = { OrthographicCamera() },
-    /** The route's stored tab, both scroll offsets, and the draft. */
+    /** The route's stored tab, scroll offset, and the draft. */
     private val state: StatePort<OnlineHubState> = StatePort { null },
 ) : GestureBridge<HubVerdict>(
         // The lambdas read the constructor parameters, never `this`, so the
@@ -61,14 +61,14 @@ class OnlineHubComponent(
         actionFor = { verdict ->
             val current = state.read() ?: DEFAULT_ONLINE_HUB_STATE
             verdict.settledScrollOffset?.let { offset ->
-                RouteUiActions.write(OnlineHubCodec, current.withScroll(current.tab, offset))
+                RouteUiActions.write(OnlineHubCodec, current.copy(scrollY = offset))
             }
                 ?: OnlineHubActions.actionFor(verdict, primaryActionFor(view()))
         },
         consumeFor = { it != HubVerdict.ShellTap },
         scrollActionFor = { offset ->
             val current = state.read() ?: DEFAULT_ONLINE_HUB_STATE
-            RouteUiActions.write(OnlineHubCodec, current.withScroll(current.tab, offset))
+            RouteUiActions.write(OnlineHubCodec, current.copy(scrollY = offset))
         },
     ),
     Component {
@@ -78,16 +78,16 @@ class OnlineHubComponent(
 
     override fun motion(frame: Frame) {
         val current = currentState()
-        if (overlay.scrollOffset(current.tab) == null) return
+        if (!overlay.hasMeasuredCard) return
         // The body's own value is the offset on screen, not the stored one: it
         // clamps whatever the measured range cannot honour. Adopting it here is
         // what makes an offset the range rejected *gone* rather than dormant — a
         // value kept in the state while nothing could scroll springs back to life
         // the moment the body is tall enough to scroll again, and the control the
         // reader had just pressed jumps up out from under their thumb with it.
-        val settled = overlay.advance(current.tab, frame.constraints.deltaSec)
-        if (settled == current.scrollFor(current.tab)) return
-        frame.emit(RouteUiActions.write(OnlineHubCodec, current.withScroll(current.tab, settled)))
+        val settled = overlay.advance(frame.constraints.deltaSec)
+        if (settled == current.scrollY) return
+        frame.emit(RouteUiActions.write(OnlineHubCodec, current.copy(scrollY = settled)))
     }
 
     override fun layout(frame: Frame): Layout {

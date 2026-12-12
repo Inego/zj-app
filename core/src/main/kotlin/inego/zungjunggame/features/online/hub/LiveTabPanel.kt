@@ -49,7 +49,7 @@ import inego.zungjunggame.render.ui.AppPalette
   * handed in each frame; the panel keeps only its own gesture state ([body],
   * [slider], the press machine) and emits [HubVerdict]s to its bridge.
   */
-class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
+class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSurface<HubVerdict> {
     /** The hourly-convention note's ink; the promo below it is drawn in this too. */
     private val promoColor = AppPalette.inkMuted
 
@@ -68,8 +68,6 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
 
     private fun whitePixel(): Texture = WhitePixel.get()
 
-    /** The body viewport the shell installed for this frame. */
-    private val body = OverlayBodyScroll()
 
     /** Rect→verdict map for the frame just painted; rebuilt by [render]. */
     private val regions = HitRegions<HubVerdict>()
@@ -143,9 +141,6 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
     override fun scrollOffset(): Float = body.scrollY
 
     override fun scrollCoasting(): Boolean = body.isCoasting
-
-    /** Advance the body's fling inertia; [deltaSec] comes from the host's frame. */
-    fun advance(deltaSec: Float): Float = body.advance(deltaSec)
 
     /**
      * True when the press landed on the minimum-humans slider, gated by the same
@@ -282,11 +277,6 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
 
         val px = whitePixel()
         val labelFont = Fonts.label
-        // The primary is the body's one filled plate: [Fonts.buttonBold] so the
-        // verb reads as the action, and a width that hugs its label instead of
-        // spanning the gutter — a full-width band would read as the panel's
-        // footer rather than as one choice.
-        val actionFont = Fonts.buttonBold
 
         val model = bodyFor(view, bodyRect.width)
         val m = model.m
@@ -301,7 +291,10 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
 
         val geo = lobbyGeometry(bodyRect)
         val rowPlaced = model.rows.place(bodyRect.top + body.scrollY)
-        for ((row, top) in rowPlaced) registerRegions(row, top, geo)
+        for ((row, top) in rowPlaced) {
+            if (row.kind == LobbyRowKind.Primary) model.actions.register(regions, geo.left, top)
+            registerRegions(row, top, geo)
+        }
 
         fun hovered(rect: Rect?): Boolean =
             rect != null && rect.contains(hoverPointerX, hoverPointerY)
@@ -312,13 +305,7 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
         body.drawBody(batch, camera, px, hoverPointerX, hoverPointerY) {
             for ((row, top) in rowPlaced) {
                 when (row.kind) {
-                    LobbyRowKind.Primary -> HubDraw.drawButtonRow(
-                        batch, px, actionFont, model.primaryLabel,
-                        geo.left + (geo.width - model.primaryW) * 0.5f, top - m.itemH,
-                        model.primaryW, m.itemH, HubDraw.borderPx(),
-                        hoverPointerX, hoverPointerY,
-                        enabled = model.primaryAction != PrimaryAction.Disabled,
-                    )
+                    LobbyRowKind.Primary -> model.actions.draw(batch, px, geo.left, top, hoverPointerX, hoverPointerY)
 
                     LobbyRowKind.Status -> HubDraw.drawWrapped(
                         batch, labelFont, model.statusLine, geo.left, top, model.wrapW,
@@ -389,19 +376,6 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
                             muted = view.prefsFrozen,
                         )
                     }
-
-                    LobbyRowKind.PastGames -> {
-                        val rect = rowRegion(row, top)
-                        if (rect != null) {
-                            HubDraw.drawLink(
-                                batch = batch,
-                                px = px,
-                                label = model.pastGamesLabel,
-                                rect = rect,
-                                hovered = hovered(rect),
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -416,15 +390,12 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
         val m: LobbyMetrics,
         val rows: HubStack<LobbyRow>,
         val wrapW: Float,
-        val primaryAction: PrimaryAction,
-        val primaryLabel: String,
-        val primaryW: Float,
+        val actions: HubActionsRow,
         val noticeLine: String,
         val statusLine: String,
         val populationLine: String,
         val hourlyConventionText: String,
         val minOtherFrozen: Boolean,
-        val pastGamesLabel: String,
     )
 
     private fun bodyFor(view: OnlineHubView, width: Float): LobbyBody {
@@ -540,8 +511,10 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
         // another re-breaks its lines between the passes and leaves the bottom of
         // every prose row blank.
         val wrapW = body.measureWidth(width, 0f)
-        val primaryW = HubDraw.buttonWidth(actionFont, primaryLabel, width)
-        val pastGamesW = minOf(HubDraw.linkWidth(pastGamesLabel), width)
+        val actions = HubActionsRow(
+            primaryLabel, HubVerdict.Primary.takeUnless { primaryAction == PrimaryAction.Disabled },
+            pastGamesLabel, HubVerdict.PastGames, width, m.itemH, m.linkRowH, m.sectionGap,
+        )
         val wrapped = HashMap<LobbyRowKind, Float>()
         if (statusLine.isNotEmpty()) {
             wrapped[LobbyRowKind.Status] = HubDraw.measureWrapped(labelFont, statusLine, wrapW)
@@ -565,23 +538,18 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
             wrappedHeights = wrapped,
             prefsFrozen = view.prefsFrozen,
             minOtherFrozen = minOtherFrozen,
-            pastGamesW = pastGamesW,
-            primaryW = primaryW,
-            primaryDisabled = primaryAction == PrimaryAction.Disabled,
+            actionHeight = actions.height,
         )
         return LobbyBody(
             m = m,
             rows = buildRows(m, content),
             wrapW = wrapW,
-            primaryAction = primaryAction,
-            primaryLabel = primaryLabel,
-            primaryW = primaryW,
+            actions = actions,
             noticeLine = noticeLine,
             statusLine = statusLine,
             populationLine = populationLine,
             hourlyConventionText = hourlyConventionText,
             minOtherFrozen = minOtherFrozen,
-            pastGamesLabel = pastGamesLabel,
         )
     }
 
@@ -618,8 +586,6 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
 
     /** Explicit hit precedence; member order is the spec, lowest wins. */
     internal enum class RegionRank {
-        Primary,
-        PastGames,
         Slider,
         Rounds,
         Chicken,
@@ -634,41 +600,16 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
         Rounds,
         Chicken,
         ShadowRankedPromo,
-        PastGames,
-    }
-
-    /**
-     * Where a region's horizontal extent is anchored: the body's full measure, its
-     * right edge, or centred over its measure at the region's own width. There is
-     * no per-kind inset — every band of the body shares one gutter, the same one
-     * the tab strip above it uses.
-     */
-    internal enum class LobbyAnchor {
-        Full,
-        Right,
-        Center,
     }
 
     internal class LobbyRegion(
         val action: HubVerdict,
         val rank: RegionRank,
-        val anchor: LobbyAnchor,
         val height: Float,
         val topOffset: Float = 0f,
-        val width: Float = 0f,
-        val leftInset: Float = 0f,
     ) {
-        fun resolve(bandTop: Float, geo: LobbyGeo): Rect {
-            val top = bandTop - topOffset
-            val bottom = top - height
-            val w = if (anchor == LobbyAnchor.Full) geo.width else width
-            val left = when (anchor) {
-                LobbyAnchor.Full -> geo.left
-                LobbyAnchor.Right -> geo.left + geo.width - leftInset - w
-                LobbyAnchor.Center -> geo.left + (geo.width - w) * 0.5f
-            }
-            return Rect(left, bottom, w, height)
-        }
+        fun resolve(bandTop: Float, geo: LobbyGeo): Rect =
+            Rect(geo.left, bandTop - topOffset - height, geo.width, height)
     }
 
     /**
@@ -710,9 +651,7 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
         val wrappedHeights: Map<LobbyRowKind, Float> = emptyMap(),
         val prefsFrozen: Boolean,
         val minOtherFrozen: Boolean,
-        val pastGamesW: Float,
-        val primaryW: Float,
-        val primaryDisabled: Boolean = false,
+        val actionHeight: Float,
     )
 
     /**
@@ -819,7 +758,6 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
                         LobbyRegion(
                             action = sliderRegionAction,
                             rank = RegionRank.Slider,
-                            anchor = LobbyAnchor.Full,
                             height = m.sliderH,
                             topOffset = m.cycleGap,
                         ),
@@ -846,7 +784,6 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
                             LobbyRegion(
                                 action = action,
                                 rank = rank,
-                                anchor = LobbyAnchor.Full,
                                 height = m.cycleH,
                                 topOffset = m.cycleGap,
                             ),
@@ -874,59 +811,12 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
             )
         }
 
-        // The primary follows the settings it starts a search with, as Shadow
-        // Ranked's start button follows its draft. Reading the prefs and then
-        // acting on them is one gesture; a button above them splits the two.
-        //
-        // Its plate is the width its own label asks for, centred in the gutter:
-        // a plate that spanned the gutter would read as the panel's footer rather
-        // than as the one choice it is.
-        //
-        // Its own trail hands the section boundary to the status line when there
-        // is one, so the button and its caption close together and the boundary
-        // lands once, below the pair.
         rows.add(
-            LobbyRow(
-                kind = LobbyRowKind.Primary,
-                height = m.itemH,
-                regions = if (c.primaryDisabled) emptyList() else listOf(
-                    LobbyRegion(
-                        action = HubVerdict.Primary,
-                        rank = RegionRank.Primary,
-                        anchor = LobbyAnchor.Center,
-                        height = m.itemH,
-                        width = c.primaryW,
-                    ),
-                ),
-            ),
-            height = m.itemH,
+            LobbyRow(LobbyRowKind.Primary, c.actionHeight),
+            height = c.actionHeight,
             trail = if (c.statusShown) HubGap.Tight else HubGap.Section,
         )
-
-        // Immediately below the button it describes, and left with the section
-        // gap so it is the last thing in this section.
         statusRow(HubGap.Section)
-
-        // One destination closes the body: the full history, which is a card of
-        // its own. It is a standalone link, so it needs no section title — the
-        // title would only repeat the tab the player is already on.
-        rows.add(
-            LobbyRow(
-                kind = LobbyRowKind.PastGames,
-                height = m.linkRowH,
-                regions = listOf(
-                    LobbyRegion(
-                        action = HubVerdict.PastGames,
-                        rank = RegionRank.PastGames,
-                        anchor = LobbyAnchor.Right,
-                        height = m.linkRowH,
-                        width = c.pastGamesW,
-                    ),
-                ),
-            ),
-            height = m.linkRowH,
-            lead = HubGap.Section,
-        )
         return rows
     }
 

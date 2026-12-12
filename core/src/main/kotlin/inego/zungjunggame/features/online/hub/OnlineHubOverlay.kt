@@ -17,6 +17,7 @@ import inego.zungjunggame.render.online.LatencyLabel
 import inego.zungjunggame.render.ui.CloseButton
 import inego.zungjunggame.render.ui.Hyperlink
 import inego.zungjunggame.render.ui.OverlayChrome
+import inego.zungjunggame.render.ui.OverlayBodyScroll
 import inego.zungjunggame.render.ui.OverlayViewport
 import inego.zungjunggame.render.ui.TextFit
 import inego.zungjunggame.ui.GestureSurface
@@ -110,7 +111,7 @@ data class OnlineHubGeometry(    val panel: Rect,
  * draws.
  *
  * The card scrolls as **one column**: the header, the rejoin band, the tab strip
- * and the body all share the tab's offset, so the chrome travels with the
+ * and the body all share the card offset, so the chrome travels with the
  * content it belongs to. Only the rim and the scrollbar stay put — the bar is
  * the card's, and [measure] shifts every band by the same amount it maps.
  *
@@ -118,13 +119,15 @@ data class OnlineHubGeometry(    val panel: Rect,
  * table it returns to belongs to neither tab, so neither body can own the way
  * back to it. See [OnlineHubView.rejoinAvailable].
  *
- * Nothing here is authoritative: the tab and both scroll offsets come from the
+ * Nothing here is authoritative: the tab and scroll offset come from the
  * route state handed in each frame.
  */
-class OnlineHubOverlay(
-    val livePanel: LiveTabPanel = LiveTabPanel(),
-    val shadowPanel: ShadowRankedTabPanel = ShadowRankedTabPanel(),
-) : Disposable {
+class OnlineHubOverlay : Disposable {
+    private val scroll = OverlayBodyScroll()
+    val livePanel = LiveTabPanel(scroll)
+    val shadowPanel = ShadowRankedTabPanel(scroll)
+    val hasMeasuredCard: Boolean get() = measured != null
+
     private val closeButton = CloseButton()
     private val glyphLayout = GlyphLayout()
     private val clipBounds = Rectangle()
@@ -159,11 +162,7 @@ class OnlineHubOverlay(
 
     fun scrollCoasting(tab: OnlineTab): Boolean = panelFor(tab).scrollCoasting()
 
-    /** Advance the active body's fling; [deltaSec] comes from the host's frame. */
-    fun advance(tab: OnlineTab, deltaSec: Float): Float = when (tab) {
-        OnlineTab.Live -> livePanel.advance(deltaSec)
-        OnlineTab.ShadowRanked -> shadowPanel.advance(deltaSec)
-    }
+    fun advance(deltaSec: Float): Float = scroll.advance(deltaSec)
 
     fun cancelGesture(tab: OnlineTab) {
         panelFor(tab).cancelGesture()
@@ -183,7 +182,7 @@ class OnlineHubOverlay(
         Fonts.ensureCreated()
         // The card hugs the taller of the two bodies, so it needs the fonts both
         // will paint with.
-        val geometry = geometryFor(screenW, screenH, state, view, shadowView, state.scrollFor(state.tab))
+        val geometry = geometryFor(screenW, screenH, state, view, shadowView, state.scrollY)
         measured = geometry
         measuredW = screenW
         measuredH = screenH
@@ -350,16 +349,13 @@ class OnlineHubOverlay(
         // Both tabs share one card height: the taller body wins, so switching
         // tabs never resizes the card or moves the tab strip under the pointer.
         // Both are measured at the same width, so the two heights are comparable.
-        // The offset, though, belongs to the tab on screen — its own content is
-        // what the card can scroll through.
+        // The taller body also sets the scroll range for both tabs.
         val liveH = livePanel.contentHeight(bodyW, view)
         val shadowH = shadowPanel.contentHeight(bodyW, shadowView, state.draft, state.shadowFastBots)
-        val activeH = if (state.tab == OnlineTab.Live) liveH else shadowH
         return measure(
             screenW, screenH, state, view.searching,
             rejoinAvailable = view.rejoinAvailable,
             bodyContentH = max(liveH, shadowH),
-            activeBodyH = activeH,
             scrollY = scrollY,
         )
     }
@@ -551,12 +547,9 @@ class OnlineHubOverlay(
          * answer and the published hit region and the painted band cannot disagree.
          *
          * [bodyContentH] is the taller body's unconstrained content height: it
-         * sizes the card so switching tabs never resizes it. [activeBodyH] is the
-         * body actually on screen; its content — chrome included — is what the
-         * offset can travel through, so the shorter tab cannot scroll past its own
-         * last row. It defaults to [bodyContentH] for the pre-paint seed.
+         * sizes both the card and its scroll range so switching tabs keeps the strip still.
          *
-         * [scrollY] is the tab's offset, clamped here to the card's range so the
+         * [scrollY] is the shared offset, clamped here to the card's range so the
          * painted bands, the published regions and the panel's own rows share one
          * number.
          */
@@ -567,7 +560,6 @@ class OnlineHubOverlay(
             searching: Boolean = false,
             rejoinAvailable: Boolean = false,
             bodyContentH: Float = Float.POSITIVE_INFINITY,
-            activeBodyH: Float = bodyContentH,
             scrollY: Float = 0f,
         ): OnlineHubGeometry {
             val portrait = screenH > screenW
@@ -605,11 +597,8 @@ class OnlineHubOverlay(
             val whole = OverlayViewport.fitWholeCard(available, panelW, chromeH, bodyContentH)
             val panel = whole.panel
             val viewport = whole.inner
-            // One offset for every band. The state carries the offset the player
-            // left the tab at; the card clamps it to the active tab's own content,
-            // and paint, hit regions and the panel's rows all read the clamped
-            // value back from the geometry.
-            val contentHeight = if (activeBodyH.isFinite()) chromeH + activeBodyH else viewport.height
+            // Both panels and the shell use the same clamped offset.
+            val contentHeight = if (bodyContentH.isFinite()) chromeH + bodyContentH else viewport.height
             val maxScroll = (contentHeight - viewport.height).coerceAtLeast(0f)
             val s = scrollY.coerceIn(0f, maxScroll)
             val header = Rect(

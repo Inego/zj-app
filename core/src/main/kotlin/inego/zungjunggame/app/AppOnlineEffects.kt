@@ -41,7 +41,7 @@ internal class AppOnlineEffects(
     private val sessionRegistry: SessionRegistry,
     private val routes: RouteController,
     private val transitions: ScreenTransitions,
-    /** The hub route's player-set tab, both scrolls, and Shadow Ranked draft. */
+    /** The hub route's player-set tab, scroll offset, and Shadow Ranked draft. */
     private val routeUi: RouteUiState,
     private val shadowRankedStarter: ShadowRankedStarter,
     /** The Shadow Ranked tab's in-memory pool reading; refreshed, never persisted. */

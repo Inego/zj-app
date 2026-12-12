@@ -11,6 +11,7 @@ import inego.zungjunggame.render.ui.FittedLabel
 import inego.zungjunggame.render.ui.Hyperlink
 import inego.zungjunggame.render.ui.OverlayChrome
 import inego.zungjunggame.render.ui.UiPlate
+import inego.zungjunggame.ui.HitRegions
 import inego.zungjunggame.ui.Rect
 import kotlin.math.max
 import inego.zungjunggame.render.ui.AppPalette
@@ -325,5 +326,46 @@ internal object HubDraw {
         font.draw(batch, text, left, baseline, width, Align.left, true)
         font.color = Color.WHITE
         return glyph.height
+    }
+}
+
+/** The primary action and history link share a centered row when both targets fit. */
+internal class HubActionsRow(
+    private val label: String,
+    private val action: HubVerdict?,
+    private val history: String,
+    private val destination: HubVerdict,
+    width: Float,
+    private val buttonH: Float,
+    private val linkH: Float,
+    sectionGap: Float,
+) {
+    private val buttonW = HubDraw.buttonWidth(Fonts.buttonBold, label, width)
+    private val linkW = minOf(HubDraw.linkWidth(history), width)
+    private val pairW = buttonW + Fonts.px(16f) + linkW
+    private val inline = pairW <= width
+    val height = if (inline) max(buttonH, linkH) else buttonH + sectionGap + linkH
+    private val buttonX = (width - if (inline) pairW else buttonW) / 2f
+    private val linkX = if (inline) buttonX + pairW - linkW else width - linkW
+
+    private fun button(left: Float, top: Float) =
+        Rect(left + buttonX, top - (if (inline) (height + buttonH) / 2f else buttonH), buttonW, buttonH)
+
+    private fun link(left: Float, top: Float) =
+        Rect(left + linkX, top - (if (inline) (height + linkH) / 2f else height), linkW, linkH)
+
+    fun register(regions: HitRegions<HubVerdict>, left: Float, top: Float) {
+        if (action != null) regions.add(button(left, top), action)
+        regions.add(link(left, top), destination)
+    }
+
+    fun draw(batch: SpriteBatch, px: Texture, left: Float, top: Float, x: Float, y: Float) {
+        val plate = button(left, top)
+        HubDraw.drawButtonRow(
+            batch, px, Fonts.buttonBold, label, plate.left, plate.bottom, buttonW, buttonH,
+            HubDraw.borderPx(), x, y, enabled = action != null,
+        )
+        val target = link(left, top)
+        HubDraw.drawLink(batch, px, history, target, target.contains(x, y))
     }
 }

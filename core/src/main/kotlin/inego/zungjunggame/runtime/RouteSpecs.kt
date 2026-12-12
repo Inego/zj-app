@@ -106,7 +106,7 @@ object RouteSpecs {
     /**
      * Routes whose player-set state outlives the route: its last value is kept in
      * the remembered store and read back the next time the route is created. The
-     * Online hub remembers the tab, the two scrolls, and the Shadow Ranked draft
+     * Online hub remembers the tab, the scroll offset, and the Shadow Ranked draft
      * it holds, so a Shadow Ranked attempt started after a restart opens on the rules
      * the player last chose. The tutorial shell remembers the TOC scroll, the
      * compact drawer, and the pull tab, so leaving for the main menu and coming
@@ -135,7 +135,7 @@ object RouteSpecs {
         RouteIds.GAME_MENU to GameMenuCardCodec,
         // The local setup card's draft and body scroll (rounds + chicken + offset).
         RouteIds.NEW_GAME_SETUP to SetupCardCodec,
-        // The unified Online screen: its tab, both tab scrolls, and the Shadow
+        // The unified Online screen: its tab, scroll offset, and the Shadow
         // Ranked draft it holds.
         RouteIds.ONLINE_HUB to OnlineHubCodec,
         // The tutorial shell's TOC scroll, drawer, and pull-tab position.

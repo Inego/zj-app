@@ -39,10 +39,9 @@ import inego.zungjunggame.render.ui.AppPalette
  * are [ShadowRankedView] + the persisted [GameConfig] draft, both handed in each
  * frame.
  */
-class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
+class ShadowRankedTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSurface<HubVerdict> {
     private fun whitePixel(): Texture = WhitePixel.get()
 
-    private val body = OverlayBodyScroll()
     private val regions = HitRegions<HubVerdict>()
 
     private val startSection = ShadowRankedStartSection()
@@ -57,8 +56,6 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
     override fun scrollOffset(): Float = body.scrollY
 
     override fun scrollCoasting(): Boolean = body.isCoasting
-
-    fun advance(deltaSec: Float): Float = body.advance(deltaSec)
 
     override fun onScroll(amountY: Float, x: Float, y: Float): Boolean {
         body.wheel(amountY)
@@ -130,7 +127,6 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
         val labelFont = Fonts.label
         // The start control's face: bold, like the Live primary and the shell's
         // Rejoin, so the one plate that commits to a game reads as the action.
-        val itemFont = Fonts.buttonBold
 
         val model = bodyFor(view, draft, fastBots, bodyRect.width)
         val m = model.m
@@ -155,7 +151,6 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
                 batch = batch,
                 px = px,
                 labelFont = labelFont,
-                itemFont = itemFont,
                 contentLeft = contentLeft,
                 rowLeft = rowLeft,
                 rowW = rowW,
@@ -257,20 +252,8 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
             draft = draft,
             fastBots = fastBots,
             measure = { text -> HubDraw.measureWrapped(labelFont, text, textW) },
-            buttonW = { label -> HubDraw.buttonWidth(itemFont, label, gutterW) },
+            width = gutterW,
             checkW = { label -> HubDraw.checkWidth(labelFont, label, gutterW) },
-        )
-        // The attempts are the account's, and the body above is the signed-in one.
-        val link = L10n.get("shadowRanked.past_attempts")
-        rows.add(
-            ShadowLinkRow(
-                link = link,
-                action = HubVerdict.ViewAttempts,
-                linkW = minOf(HubDraw.linkWidth(link), gutterW),
-                height = m.linkRowH,
-            ),
-            height = m.linkRowH,
-            lead = HubGap.Section,
         )
         return ShadowBody(m, rows, textW)
     }
@@ -310,16 +293,9 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
                 Rect(rowLeft, p.bottom, rowW, row.height),
                 row.action,
             )
-            is ShadowActionRow -> regions.add(
-                Rect(rowLeft + (rowW - row.width) * 0.5f, p.bottom, row.width, row.height),
-                row.action,
-            )
+            is ShadowActionRow -> row.actions.register(regions, rowLeft, p.top)
             is ShadowCheckRow -> regions.add(
                 Rect(rowLeft, p.bottom, row.width, row.height),
-                row.action,
-            )
-            is ShadowLinkRow -> regions.add(
-                Rect(rowLeft + rowW - row.linkW, p.bottom, row.linkW, row.height),
                 row.action,
             )
             is ShadowDescriptionRow -> regions.add(
@@ -347,7 +323,6 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
         batch: SpriteBatch,
         px: Texture,
         labelFont: BitmapFont,
-        itemFont: BitmapFont,
         contentLeft: Float,
         rowLeft: Float,
         rowW: Float,
@@ -383,11 +358,7 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
                 label = row.label, value = row.value, hovered = hovered(null),
             )
 
-            is ShadowActionRow -> HubDraw.drawButtonRow(
-                batch, px, itemFont, row.label,
-                rowLeft + (rowW - row.width) * 0.5f, top - m.actionH, row.width, m.actionH, border,
-                pointerX = hoverX, pointerY = hoverY,
-            )
+            is ShadowActionRow -> row.actions.draw(batch, px, rowLeft, top, hoverX, hoverY)
 
             is ShadowCheckRow -> {
                 val rect = Rect(rowLeft, top - row.height, row.width, row.height)
@@ -429,17 +400,6 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
                 maxWidth = textW,
                 color = AppPalette.inkMuted,
             )
-
-            is ShadowLinkRow -> {
-                val rect = Rect(rowLeft + rowW - row.linkW, top - row.height, row.linkW, row.height)
-                HubDraw.drawLink(
-                    batch = batch,
-                    px = px,
-                    label = row.link,
-                    rect = rect,
-                    hovered = hovered(rect),
-                )
-            }
         }
     }
 
@@ -492,13 +452,9 @@ internal class ShadowToggleRow(
     val action: HubVerdict,
     override val height: Float,
 ) : ShadowRow
-internal class ShadowActionRow(
-    val label: String,
-    val action: HubVerdict,
-    /** The plate's width: the label's ink plus its side air, centred in the row. */
-    val width: Float,
-    override val height: Float,
-) : ShadowRow
+internal class ShadowActionRow(val actions: HubActionsRow) : ShadowRow {
+    override val height = actions.height
+}
 internal class ShadowCheckRow(
     val label: String,
     val checked: Boolean,
@@ -518,14 +474,6 @@ internal class ShadowPoolRow(
     override val height: Float,
 ) : ShadowRow
 
-/** A standalone link that opens a card of its own. */
-internal class ShadowLinkRow(
-    val link: String,
-    val action: HubVerdict,
-    val linkW: Float,
-    override val height: Float,
-) : ShadowRow
-
 /** A placed Shadow Ranked row; [HubStack] supplies the top edge and the gap. */
 internal typealias ShadowPlaced = HubStack.Placed<ShadowRow>
 
@@ -538,7 +486,7 @@ internal class ShadowRankedStartSection {
         draft: GameConfig?,
         fastBots: Boolean,
         measure: (String) -> Float,
-        buttonW: (String) -> Float,
+        width: Float,
         checkW: (String) -> Float,
     ) {
         // The start controls are the signed-in body's: `bodyFor` returns before
@@ -591,14 +539,12 @@ internal class ShadowRankedStartSection {
             height = m.noteH,
             trail = HubGap.Block,
         )
-        // Every start state resolves to one plate, centred, at the width its own
-        // label asks for: a start control that spanned the gutter would read as
-        // the panel's footer rather than as the one choice it is.
         fun action(label: String, verdict: HubVerdict) {
-            rows.add(
-                ShadowActionRow(label, verdict, buttonW(label), m.actionH),
-                height = m.actionH,
+            val actions = HubActionsRow(
+                label, verdict, L10n.get("shadowRanked.past_attempts"), HubVerdict.ViewAttempts,
+                width, m.actionH, m.linkRowH, m.sectionGap,
             )
+            rows.add(ShadowActionRow(actions), height = actions.height)
         }
         when (val start = view.start) {
             is ShadowRankedStartState.Starting -> {

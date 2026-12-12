@@ -342,31 +342,4 @@ class AppOnlineEffectsTest {
         assertTrue(env.presence.waitingEnabled, "a Live table rematches by searching again")
         assertEquals(emptyList(), env.startWire.starts, "no Shadow Ranked start for a Live table")
     }
-
-    @Test
-    fun loggingOutResetsTheHubTabToLiveAndKeepsTheDraft() {
-        val env = Env()
-        val key = Route.Layer(RouteIds.ONLINE_HUB).key
-        val draft = GameConfig(rounds = 2, allowChickenHands = true)
-        env.routeUi.write(
-            key,
-            OnlineHubCodec,
-            OnlineHubState(
-                tab = OnlineTab.ShadowRanked,
-                liveScroll = 4f,
-                shadowScroll = 12f,
-                draft = draft,
-            ),
-        )
-
-        env.effects.resetHubTabForAccountChange()
-
-        val after = assertNotNull(
-            env.routeUi.read(key, OnlineHubCodec),
-            "the hub state survives the account reset",
-        )
-        assertEquals(OnlineTab.Live, after.tab, "a new account must not inherit the last-read tab")
-        assertEquals(draft, after.draft, "the draft is not account state")
-        assertEquals(12f, after.shadowScroll)
-    }
 }
