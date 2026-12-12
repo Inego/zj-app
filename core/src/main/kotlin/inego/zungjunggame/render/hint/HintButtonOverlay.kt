@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.input.InputProfile
+import inego.zungjunggame.render.tiles.TileEasing
 import inego.zungjunggame.render.ui.OverlayViewport
 import inego.zungjunggame.render.ui.ParkRelease
 import inego.zungjunggame.render.ui.ParkableChrome
@@ -44,7 +45,9 @@ class HintButtonOverlay(
     private val chip: UiChip,
 ) : ParkableChrome {
     private val glyphLayout = GlyphLayout()
-    private var hit: Hit? = null
+    private var targetHit: Hit? = null
+    private var slideFrom: Hit? = null
+    private var slideElapsed = 0f
 
     /** Park gesture for the button (offset from its pose above the hand row). */
     private val park = ParkDrag()
@@ -71,7 +74,26 @@ class HintButtonOverlay(
     }
 
     fun clear() {
-        hit = null
+        targetHit = null
+        slideFrom = null
+    }
+
+    fun isSliding(): Boolean = slideFrom != null
+
+    fun advance(deltaSec: Float) {
+        if (slideFrom == null) return
+        slideElapsed += deltaSec
+        if (slideElapsed >= SLIDE_SECONDS) slideFrom = null
+    }
+
+    /** Only the visible center eases. The park always holds the committed destination. */
+    private fun visibleHit(target: Hit): Hit {
+        val from = slideFrom ?: return target
+        val t = TileEasing.easeOutCubic(slideElapsed / SLIDE_SECONDS)
+        return target.copy(
+            cx = TileEasing.lerp(from.cx, target.cx, t),
+            cy = TileEasing.lerp(from.cy, target.cy, t),
+        )
     }
 
     /**
@@ -84,7 +106,7 @@ class HintButtonOverlay(
     }
 
     fun contains(worldX: Float, worldY: Float): Boolean =
-        hit?.contains(worldX, worldY) == true
+        targetHit?.let(::visibleHit)?.contains(worldX, worldY) == true
 
     /**
      * The button's placed pose for this input and the current park state. Pure:
@@ -97,6 +119,7 @@ class HintButtonOverlay(
         val width: Float,
         val height: Float,
         val hit: Hit,
+        val target: Hit,
         val restLeft: Float,
         val restBottom: Float,
         val parkX: Float,
@@ -178,12 +201,15 @@ class HintButtonOverlay(
         val cy = placed.bottom + btnH * 0.5f
         // Wider hit only left/right (not down toward the tiles).
         val hitW = if (touch) btnW + Fonts.px(16f) else btnW
+        val target = Hit(cx, cy, hitW, btnH)
+        val hit = visibleHit(target)
         return Layout(
-            cx = cx,
-            cy = cy,
+            cx = hit.cx,
+            cy = hit.cy,
             width = btnW,
             height = btnH,
-            hit = Hit(cx, cy, hitW, btnH),
+            hit = hit,
+            target = target,
             restLeft = restLeft,
             restBottom = restBottom,
             parkX = placed.parkX,
@@ -211,7 +237,7 @@ class HintButtonOverlay(
         park.setPark(geom.parkX, geom.parkY)
         park.setGeometry(geom.restLeft, geom.restBottom, geom.width, geom.height, geom.bounds)
         val buttonHit = geom.hit
-        hit = buttonHit
+        targetHit = geom.target
 
         val hovered =
             !pointerWorldX.isNaN() &&
@@ -313,10 +339,17 @@ class HintButtonOverlay(
     override val parkChromeLabel: String get() = PARK_LABEL
 
     override fun hitsParkChrome(worldX: Float, worldY: Float): Boolean =
-        hit?.contains(worldX, worldY) == true
+        contains(worldX, worldY)
 
     override fun onParkPointerDown(worldX: Float, worldY: Float): Boolean {
-        if (!hitsParkChrome(worldX, worldY)) return false
+        val current = targetHit?.let(::visibleHit) ?: return false
+        if (!current.contains(worldX, worldY)) return false
+        // A rapid second press grabs the moving chip exactly where it is.
+        if (slideFrom != null) {
+            park.centerOn(current.cx, current.cy)
+            targetHit = current
+            slideFrom = null
+        }
         park.begin(worldX, worldY)
         return true
     }
@@ -326,9 +359,16 @@ class HintButtonOverlay(
     }
 
     override fun onParkPointerUp(worldX: Float, worldY: Float): ParkRelease {
-        if (!park.release().moved) return ParkRelease.Tap
+        val release = park.release()
+        if (!release.moved) {
+            if (Gdx.app?.type != Application.ApplicationType.Android) return ParkRelease.Tap
+            // Follow the initial touch, ignoring fingertip drift before lift.
+            slideFrom = targetHit
+            slideElapsed = 0f
+            park.centerOn(release.pressX, release.pressY)
+        }
         return ParkRelease(
-            consumed = true,
+            consumed = release.moved,
             parkChromeLabel = PARK_LABEL,
             parkX = park.parkX,
             parkY = park.parkY,
@@ -338,6 +378,8 @@ class HintButtonOverlay(
     override fun cancelPark() = park.cancel()
 
     companion object {
+        private const val SLIDE_SECONDS = 0.14f
+
         /** Stable identity of this block for [ParkableChrome.parkChromeLabel]. */
         const val PARK_LABEL = "hint-button"
 

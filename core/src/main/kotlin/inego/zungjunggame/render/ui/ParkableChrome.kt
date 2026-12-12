@@ -69,13 +69,9 @@ interface ParkableChrome {
  * @property detail extra block-specific facts for the `ZjTouch` release line
  *   (fold toggled, chips hit, …) so one log line still says what happened.
  * @property parkChromeLabel the block that resolved the release
- *   ([ParkableChrome.parkChromeLabel]), set when a drag moved it. The host reads
- *   it to report the player's arrangement to the model.
- * @property parkX the applied horizontal offset when the release was a park drag,
- *   in the block's own space; zero when it never moved.
- * @property parkY the applied vertical offset when the release was a park drag,
- *   in the block's own space; zero when it never moved. Together [parkX]/[parkY]
- *   are the block's *committed* place, which is model state.
+ *   ([ParkableChrome.parkChromeLabel]), set when a drag or tap commits a position.
+ * @property parkX the committed horizontal offset in the block's own space.
+ * @property parkY the committed vertical offset in the block's own space.
  */
 data class ParkRelease(
     val consumed: Boolean = false,

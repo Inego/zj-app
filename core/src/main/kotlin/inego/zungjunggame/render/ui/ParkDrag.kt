@@ -198,6 +198,13 @@ internal class ParkDrag(
         parkY = y
     }
 
+    /** Center the block on a point within the same limits as a drag. */
+    fun centerOn(x: Float, y: Float) {
+        parkX = x - blockW * 0.5f - restLeft
+        parkY = y - blockH * 0.5f - restBottom
+        clamp()
+    }
+
     private fun clearPress() {
         active = false
         moved = false

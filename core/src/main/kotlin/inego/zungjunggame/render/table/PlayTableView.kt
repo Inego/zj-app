@@ -224,11 +224,12 @@ class PlayTableView(
      */
     fun isAnimating(): Boolean = sceneMotion.isAnimating()
 
-    /** True while any board motion, live-wall shift, sweep, handoff, or prompt pulse owes a frame. */
-    fun needsFrames(): Boolean = sceneMotion.needsFrames(
-        hasPromptHighlight = boardHighlight.hasPrompt(),
-        overlayLeaderActive = overlayLeaderActive,
-    )
+    /** Hint motion needs repaints even on an idle board, but never delays play via [isAnimating]. */
+    fun needsFrames(): Boolean =
+        hintButton.isSliding() || sceneMotion.needsFrames(
+            hasPromptHighlight = boardHighlight.hasPrompt(),
+            overlayLeaderActive = overlayLeaderActive,
+        )
 
     /**
      * Recompute every input box for [view] at the current constraints without
@@ -362,9 +363,8 @@ class PlayTableView(
     // ── GestureSurface<ParkRelease> ──────────────────────────────────────────
     // The pipeline's four calls are the park machine's own: the press claims the
     // block, the drag follows the pointer, and a release resolves what happened.
-    // A press that never moved reports [ParkRelease.Tap], which the bridge reads
-    // as "not consumed", so the release is re-dispatched as an ordinary tap and
-    // the HINT / claim hit regions beneath still resolve.
+    // Taps stay unconsumed so the HINT / claim hit regions still resolve,
+    // even when the release also reports a new HINT position.
 
     override fun onPointerDown(x: Float, y: Float): Boolean = onParkPointerDown(x, y)
 
@@ -411,6 +411,7 @@ class PlayTableView(
     /** Advance current→target motion, handoff FX, and the prompt outline pulse. */
     fun advance(deltaSec: Float) {
         cachedFrameLayout = null
+        hintButton.advance(deltaSec)
         sceneMotion.advance(
             deltaSec = deltaSec,
             hasPromptHighlight = boardHighlight.hasPrompt(),
@@ -467,7 +468,6 @@ class PlayTableView(
         applyFrom(inputs)
         inputs.discardOrigin?.let { sceneMotion.preferDiscardOrigin(it) }
         claimPanel.clear()
-        hintButton.clear()
 
         val live = interact == TableInteract.Play
         val frame = resolveFrameLayout(view, viewport, live)

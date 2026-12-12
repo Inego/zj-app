@@ -36,13 +36,10 @@ object BoardActions : RouteActions {
     const val KEY_PARK_Y = "parkY"
 
     /**
-     * The action a board-park release resolves. A drag that moved a block reports
-     * the place it was left at; a release that never moved ([ParkRelease.consumed]
-     * false) is an ordinary tap and falls through to the hit regions, and a
-     * consumed release that named no movable block has nothing to report.
+     * A named block reports its position independently of tap consumption.
+     * Android HINT taps both reposition the button and fall through to the hit regions.
      */
     fun actionFor(release: ParkRelease): ComponentAction? {
-        if (!release.consumed) return null
         val label = release.parkChromeLabel ?: return null
         return ComponentAction(
             PARK,

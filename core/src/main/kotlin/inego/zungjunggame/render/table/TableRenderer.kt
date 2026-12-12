@@ -245,6 +245,8 @@ internal class TableRenderer(
                 },
                 bounds = parkArea,
             )
+        } else {
+            hintButton.clear()
         }
 
         if (status.showTurnStatus) {
