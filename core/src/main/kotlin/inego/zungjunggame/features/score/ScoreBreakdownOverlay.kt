@@ -33,7 +33,7 @@ data class ScoreBreakdownInfoGeometry(val rect: Rect, val pageId: String)
 /** GL-free snapshot of the hand-end score-breakdown card's bounds and deep-links. */
 data class ScoreBreakdownGeometry(
     val panel: Rect?,
-    val block: Rect?,
+    val buttons: List<Rect>,
     val patternInfos: List<ScoreBreakdownInfoGeometry>,
 )
 
@@ -263,12 +263,6 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
     private var panelW = 0f
     private var panelH = 0f
 
-    /** Inclusive bounds for the card + button row (hit testing / empty-board guard). */
-    private var blockLeft = 0f
-    private var blockBottom = 0f
-    private var blockW = 0f
-    private var blockH = 0f
-
     private var lastScreenW = 0f
     private var lastScreenH = 0f
 
@@ -475,8 +469,7 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
 
     /** True when the pointer is over the card or its button row. */
     fun containsPanel(worldX: Float, worldY: Float): Boolean {
-        return worldX >= blockLeft && worldX <= blockLeft + blockW &&
-            worldY >= blockBottom && worldY <= blockBottom + blockH
+        return hitsCardBody(worldX, worldY) || buttonHits.any { it.contains(worldX, worldY) }
     }
 
     /**
@@ -506,11 +499,7 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
         } else {
             null
         }
-        val block = if (blockW > 0f && blockH > 0f) {
-            Rect(blockLeft, blockBottom, blockW, blockH)
-        } else {
-            null
-        }
+        val buttons = buttonHits.map { Rect(it.left, it.bottom, it.w, it.h) }
         val infos = ArrayList<ScoreBreakdownInfoGeometry>(patternInfoPageIds.size)
         for (i in patternInfoPageIds.indices) {
             val button = patternInfoButtons.getOrNull(i) ?: continue
@@ -520,7 +509,7 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
                 patternInfoPageIds[i],
             )
         }
-        return ScoreBreakdownGeometry(panel, block, infos)
+        return ScoreBreakdownGeometry(panel, buttons, infos)
     }
 
     /**
@@ -812,10 +801,6 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
         panelBottom = layout.panel.bottom
         panelW = layout.panel.w
         panelH = layout.panel.h
-        blockLeft = layout.block.left
-        blockBottom = layout.block.bottom
-        blockW = layout.block.w
-        blockH = layout.block.h
         park.setPark(layout.parkX, layout.parkY)
         // Hand the drag the same geometry the layout just clamped against:
         // `block` is already parked, so its rest pose is the placed pose minus
@@ -863,10 +848,8 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
         lastScreenW = screenW
         lastScreenH = screenH
         lastBounds = null
-        this.blockW = blockW
-        this.blockH = blockH
-        blockLeft = (screenW - blockW) * 0.5f
-        blockBottom = (screenH - blockH) * 0.5f
+        val blockLeft = (screenW - blockW) * 0.5f
+        val blockBottom = (screenH - blockH) * 0.5f
         panelW = blockW
         panelH = 48f
         panelLeft = blockLeft

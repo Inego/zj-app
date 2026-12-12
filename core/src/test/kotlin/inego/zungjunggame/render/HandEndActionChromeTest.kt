@@ -3,9 +3,6 @@ package inego.zungjunggame.render
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.handend.HandEndActionChrome
 import inego.zungjunggame.render.handend.HandEndActionHit
-import inego.zungjunggame.render.handend.HandEndChipBlock
-import inego.zungjunggame.render.handend.HandEndChipRow
-import inego.zungjunggame.render.handend.HandEndSizedAction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -79,57 +76,6 @@ class HandEndActionChromeTest {
                 .map { it.action },
         )
     }
-
-    /**
-     * The under-row is placed on its own line, centred on the same axis as the
-     * CTA row, one [inego.zungjunggame.render.handend.HandEndChipBlock.rowGap] below it. GL-free, so the rule that
-     * keeps the online leave chip off the CTA line is asserted without a backend.
-     */
-    @Test
-    fun backHomeChipIsPlacedOnItsOwnLineUnderTheCtaRow() {
-        val block = HandEndChipBlock(
-            primary = rowOf(HandEndAction.ScoreTable, HandEndAction.PlayAgain, w = 100f, gap = 10f),
-            under = rowOf(HandEndAction.ReturnHome, w = 200f),
-            rowGap = 10f,
-            width = 210f,
-            height = 130f,
-        )
-        val placed = HandEndActionChrome.placeChipBlock(block, centerX = 500f, bottom = 300f)
-        assertEquals(
-            listOf(HandEndAction.ScoreTable, HandEndAction.PlayAgain, HandEndAction.ReturnHome),
-            placed.map { it.action },
-        )
-        val (scores, playAgain, backHome) = placed
-
-        // Top line: the CTA row, laid out left to right at the block's top edge.
-        assertEquals(370f, scores.bottom)
-        assertEquals(370f, playAgain.bottom)
-        assertEquals(395f, scores.left)
-        assertEquals(505f, playAgain.left)
-
-        // Bottom line: Back to Online home, a full row height further down.
-        assertEquals(300f, backHome.bottom)
-        assertEquals(360f, backHome.bottom + backHome.h)
-        assertTrue(backHome.bottom + backHome.h <= scores.bottom)
-
-        // Each line is centred on the block's axis; the block is one chip tall.
-        assertEquals(500f, (scores.left + playAgain.left + playAgain.w) / 2f)
-        assertEquals(500f, backHome.left + backHome.w / 2f)
-        assertTrue(placed.all { it.h == 60f })
-    }
-
-    /** Unscaled chip row of [actions], all [h] tall, used to drive placement tests. */
-    private fun rowOf(
-        vararg actions: HandEndAction,
-        w: Float,
-        gap: Float = 0f,
-        h: Float = 60f,
-    ) = HandEndChipRow(
-        chips = actions.map { HandEndSizedAction(it, it.name, w, h, enabled = true) },
-        maxH = h,
-        gap = gap,
-        rowW = w * actions.size + gap * (actions.size - 1),
-    )
 
     /**
      * A finished-online block is two lines tall and still has to fit a narrow

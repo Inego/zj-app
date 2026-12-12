@@ -9,7 +9,6 @@ import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.fonts.Fonts
 import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.min
 import inego.zungjunggame.render.ui.AppPalette
 
 /** One hand-end chip (Scores / primary CTA / online leave) before it is placed. */
@@ -17,6 +16,7 @@ data class HandEndChipSpec(
     val action: HandEndAction,
     val label: String,
     val enabled: Boolean,
+    val sizingLabel: String = label,
 )
 
 /** Measured chip: [HandEndChipSpec] plus density-aware size. */
@@ -38,16 +38,9 @@ data class HandEndChipRow(
     val scale: Float = 1f,
 )
 
-/**
- * The hand-end control block: the [primary] Scores/CTA [row][HandEndChipRow], plus
- * an optional [under] row on its own line below it (the online *Back to Online home*).
- *
- * Stacking beats widening: the under-row never pushes the CTA row against the
- * screen edge, and both lines share one [HandEndChipRow.maxH] and one shrink.
- */
+/** The hand-end controls in top-to-bottom rows, with a common chip height and scale. */
 data class HandEndChipBlock(
-    val primary: HandEndChipRow,
-    val under: HandEndChipRow?,
+    val rows: List<HandEndChipRow>,
     val rowGap: Float,
     val width: Float,
     val height: Float,
@@ -121,19 +114,29 @@ object HandEndActionChrome {
         primaryEnabled: Boolean,
         showScoreTable: Boolean = true,
         showComparison: Boolean = false,
+        primaryTimeLeftMs: Long? = null,
     ): List<HandEndChipSpec> = buildList {
         if (showScoreTable) add(HandEndChipSpec(HandEndAction.ScoreTable, L10n.get("hand.scores"), enabled = true))
         if (showComparison) {
             add(HandEndChipSpec(HandEndAction.Comparison, L10n.get("shadowRanked.comparison.open"), enabled = true))
         }
-        add(HandEndChipSpec(primaryAction, primaryLabel, enabled = primaryEnabled))
+        val canShowCountdown = primaryAction == HandEndAction.NextHand && primaryTimeLeftMs != null
+        val label = if (canShowCountdown && primaryEnabled) {
+            withCountdown(primaryLabel, primaryTimeLeftMs)
+        } else {
+            primaryLabel
+        }
+        // The online ready window counts down from 30 seconds. Keep room for
+        // two digits while the timer is active.
+        val sizingLabel = if (canShowCountdown) "$primaryLabel  88" else label
+        add(HandEndChipSpec(primaryAction, label, primaryEnabled, sizingLabel))
     }
 
     /**
      * Contents of the row *under* the chips: the online **Back to Online home**.
      *
      * It is a real chip — as a plain text link it read as a caption rather than
-     * a control — but it keeps its own line, so it never crowds the CTA row.
+     * a control — and it has its own line in the standard footer.
      * Empty when [action] is null. GL-free on purpose (key lookup only).
      */
     fun underRowSpecs(action: HandEndAction?, label: String): List<HandEndChipSpec> =
@@ -154,8 +157,7 @@ object HandEndActionChrome {
     }
 
     /**
-     * Measures the hand-end control block: the [primarySpecs] row, plus an
-     * optional [underSpecs] row on its own line underneath.
+     * Measures the hand-end control block in the requested rows.
      *
      * @param maxRowW width each row must fit (portrait phones are narrow). One
      *   shrink is computed for the whole block — stacked lines must not disagree
@@ -163,54 +165,39 @@ object HandEndActionChrome {
      */
     fun measureChipBlock(
         glyph: GlyphLayout,
-        primarySpecs: List<HandEndChipSpec>,
-        underSpecs: List<HandEndChipSpec> = emptyList(),
+        rows: List<List<HandEndChipSpec>>,
         touch: Boolean = InputProfile.detect() == InputProfile.Touch,
         maxRowW: Float = Float.POSITIVE_INFINITY,
     ): HandEndChipBlock {
         val rowGap = if (touch) Fonts.px(10f) else Fonts.px(8f)
-        val primaryRaw = measureRow(glyph, primarySpecs, touch)
-        val underRaw = if (underSpecs.isEmpty()) null else measureRow(glyph, underSpecs, touch)
-        // One chip height for the whole block, so the stacked rows line up.
-        val rowH = max(primaryRaw.maxH, underRaw?.maxH ?: 0f)
-        val primary = primaryRaw.equalized(rowH)
-        val under = underRaw?.equalized(rowH)
-        val scale = min(
-            rowFitScale(primary.rowW, maxRowW),
-            rowFitScale(under?.rowW ?: 0f, maxRowW),
-        )
-        val primaryFitted = primary.shrunkBy(scale)
-        val underFitted = under?.shrunkBy(scale)
+        val measured = rows.filter { it.isNotEmpty() }.map { measureRow(glyph, it, touch) }
+        val rowH = measured.maxOfOrNull { it.maxH } ?: 0f
+        val width = measured.maxOfOrNull { it.rowW } ?: 0f
+        val scale = rowFitScale(width, maxRowW)
         val gap = rowGap * scale
         return HandEndChipBlock(
-            primary = primaryFitted,
-            under = underFitted,
+            rows = measured.map { it.equalized(rowH).shrunkBy(scale) },
             rowGap = gap,
-            width = max(primaryFitted.rowW, underFitted?.rowW ?: 0f),
-            height = primaryFitted.maxH + if (underFitted == null) 0f else gap + underFitted.maxH,
+            width = width * scale,
+            height = rowH * scale * measured.size + gap * (measured.size - 1).coerceAtLeast(0),
         )
     }
 
     /**
      * Places [block] centred on [centerX] with the block's bottom edge at
-     * [bottom]: the primary row on top, the under-row on the line below it.
-     *
-     * GL-free arithmetic on an already-measured block, so the one rule that keeps
-     * **Back to Online home** off the CTA line stays unit testable.
+     * [bottom]. Rows are placed from top to bottom in display order.
      */
     fun placeChipBlock(
         block: HandEndChipBlock,
         centerX: Float,
         bottom: Float,
     ): List<HandEndPlacedChip> {
-        val placed = ArrayList<HandEndPlacedChip>(
-            block.primary.chips.size + (block.under?.chips?.size ?: 0),
-        )
-        val primaryBottom = bottom + block.height - block.primary.maxH
-        placeRow(placed, block.primary, primaryBottom, centerX)
-        val under = block.under
-        if (under != null) {
-            placeRow(placed, under, primaryBottom - block.rowGap - under.maxH, centerX)
+        val placed = ArrayList<HandEndPlacedChip>(block.rows.sumOf { it.chips.size })
+        var top = bottom + block.height
+        for (row in block.rows) {
+            val rowBottom = top - row.maxH
+            placeRow(placed, row, rowBottom, centerX)
+            top = rowBottom - block.rowGap
         }
         return placed
     }
@@ -247,14 +234,20 @@ object HandEndActionChrome {
         val minH = if (touch) Fonts.px(44f) else Fonts.px(30f)
         val gap = if (touch) Fonts.px(12f) else Fonts.px(10f)
         val minW = if (touch) Fonts.px(120f) else Fonts.px(96f)
-        if (specs.isEmpty()) return HandEndChipRow(emptyList(), 0f, gap, 0f)
         val buttonFont = Fonts.button
         val chips = ArrayList<HandEndSizedAction>(specs.size)
         var maxH = minH
-        for ((action, label, enabled) in specs) {
+        for ((action, label, enabled, sizingLabel) in specs) {
             glyph.setText(buttonFont, label)
-            val w = max(glyph.width + padX * 2f, minW)
-            val h = max(glyph.height + padY * 2f, minH)
+            var labelW = glyph.width
+            var labelH = glyph.height
+            if (sizingLabel != label) {
+                glyph.setText(buttonFont, sizingLabel)
+                labelW = max(labelW, glyph.width)
+                labelH = max(labelH, glyph.height)
+            }
+            val w = max(labelW + padX * 2f, minW)
+            val h = max(labelH + padY * 2f, minH)
             maxH = max(maxH, h)
             chips += HandEndSizedAction(action, label, w, h, enabled)
         }

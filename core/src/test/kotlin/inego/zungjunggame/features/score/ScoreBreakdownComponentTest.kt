@@ -14,7 +14,6 @@ import inego.zungjunggame.state.StateSlot
 import inego.zungjunggame.ui.ComponentAction
 import inego.zungjunggame.ui.Constraints
 import inego.zungjunggame.ui.testFrame
-import inego.zungjunggame.ui.Rect
 import inego.zungjunggame.ui.stack.LayerRole
 import inego.zungjunggame.ui.stack.Route
 import kotlin.test.Test
@@ -28,44 +27,16 @@ class ScoreBreakdownComponentTest {
     private val preferences: StateSlot<UiPreferences> =
         StateSlot(DefaultStateStore(InMemoryStateBackend()), UiPreferencesKey)
     private val overlay = ScoreBreakdownOverlay()
-    private val panel = Rect(50f, 50f, 300f, 250f)
-    private val block = Rect(40f, 30f, 320f, 290f)
-    private val info = Rect(60f, 200f, 20f, 20f)
-
-    private fun geometry(): ScoreBreakdownGeometry = ScoreBreakdownGeometry(
-        panel = panel,
-        block = block,
-        patternInfos = listOf(ScoreBreakdownInfoGeometry(info, "1.1")),
-    )
-
     private fun component(): ScoreBreakdownComponent = ScoreBreakdownComponent(
         route = route,
         preferences = preferences,
         overlay = overlay,
-        measure = { _, _ -> geometry() },
     )
 
     private fun constraints() = Constraints(400f, 400f, 0f, 0f, 0f)
 
     private fun frame(content: ScoreBreakdownContent? = null) =
         testFrame(constraints(), model = AppModel.Absent.copy(scoreBreakdown = content))
-
-    @Test
-    fun layoutPublishesTheDeepLinksAndTheCardAsItsOwnGestureRegion() {
-        val layout = component().layout(frame())
-
-        // The card owns the wheel and the drag over its own bounds and reports the
-        // fold toggle and the footer chip on release; only the pattern rows it
-        // hands back stay hit regions.
-        assertEquals(block, layout.panel)
-        assertEquals(listOf(block), layout.gestureRegions)
-        assertTrue(layout.scrollable)
-        assertEquals(1, layout.hitRegions.size)
-        assertEquals(
-            ComponentAction(ScoreBreakdownActions.PATTERN_INFO, mapOf(ScoreBreakdownActions.KEY_PAGE_ID to "1.1")),
-            layout.hitRegions.hitAt(70f, 210f),
-        )
-    }
 
     @Test
     fun foldIsARequestTheStoredValueAnswers() {

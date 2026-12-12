@@ -247,10 +247,7 @@ internal data class ScoreBreakdownLayout(
 
     data class Actions(
         val show: Boolean,
-        /** Scores / CTA chips, then the under-row chip when the block has one. */
         val chips: List<HandEndPlacedChip>,
-        /** Placed block height, both lines included. */
-        val height: Float,
     )
 
     companion object {
@@ -698,41 +695,66 @@ internal data class ScoreBreakdownLayout(
             val collapsedH = compactPadY * 2f + compactBlockH
 
             val touch = InputProfile.detect() == InputProfile.Touch
-            val underGap = if (touch) Fonts.px(14f) else Fonts.px(12f)
-            val chipBlock = if (input.showActions) {
-                HandEndActionChrome.measureChipBlock(
-                    glyph,
-                    HandEndActionChrome.chipSpecs(
-                        primaryAction = input.primaryAction,
-                        primaryLabel = primaryDisplayLabel(input),
-                        primaryEnabled = input.primaryEnabled,
-                        showScoreTable = input.showScoreTable,
-                        showComparison = input.comparison != null,
-                    ),
-                    HandEndActionChrome.underRowSpecs(
-                        input.secondaryAction,
-                        input.secondaryLabel.ifEmpty { L10n.get("hand.back_home") },
-                    ),
-                    touch,
-                    maxRowW = avail.width,
+            val actionGap = if (touch) Fonts.px(14f) else Fonts.px(12f)
+            val mainActions = if (input.showActions) {
+                HandEndActionChrome.chipSpecs(
+                    primaryAction = input.primaryAction,
+                    primaryLabel = input.primaryLabel.ifEmpty { L10n.get("hand.next") },
+                    primaryEnabled = input.primaryEnabled,
+                    showScoreTable = input.showScoreTable,
+                    showComparison = input.comparison != null,
+                    primaryTimeLeftMs = input.primaryTimeLeftMs,
                 )
             } else {
-                HandEndActionChrome.measureChipBlock(glyph, emptyList(), touch = touch)
+                emptyList()
             }
-            val btnBlockW = chipBlock.width
-            val maxBtnH = chipBlock.height
-            val footerH = if (input.showActions) underGap + maxBtnH else 0f
+            val secondaryActions = if (input.showActions) {
+                HandEndActionChrome.underRowSpecs(
+                    input.secondaryAction,
+                    input.secondaryLabel.ifEmpty { L10n.get("hand.back_home") },
+                )
+            } else {
+                emptyList()
+            }
+            val footer = HandEndActionChrome.measureChipBlock(
+                glyph,
+                listOf(mainActions, secondaryActions),
+                touch,
+                maxRowW = avail.width,
+            )
+            val naturalPlan = bodyPlan(1f)
+            val widthPlan = if (widthScale == 1f) naturalPlan else bodyPlan(widthScale)
+            // Choose against both fold endpoints, before applying the park or the
+            // scroll. Folding and dragging then keep the same arrangement.
+            val heightConstrained = !portrait && mainActions.isNotEmpty() &&
+                widthPlan.chromeH + widthPlan.bodyContentH + actionGap + footer.height > avail.height
+            val allActions = mainActions + secondaryActions
+            val side = if (heightConstrained) {
+                HandEndActionChrome.measureChipBlock(glyph, allActions.map { listOf(it) }, touch)
+                    .takeIf {
+                        max(expandedW, collapsedW) + actionGap + it.width <= avail.width &&
+                            it.height <= avail.height
+                    }
+            } else {
+                null
+            }
+            val chipBlock = side ?: if (heightConstrained && secondaryActions.isNotEmpty()) {
+                HandEndActionChrome.measureChipBlock(glyph, listOf(allActions), touch)
+                    .takeIf { it.width <= avail.width } ?: footer
+            } else {
+                footer
+            }
+            val footerH = if (side == null && input.showActions) actionGap + chipBlock.height else 0f
 
-            // The body gets whatever the chrome and the action row under the card
+            // The body gets whatever the chrome and any footer under the card
             // leave, and shrinks to fit it. The natural plan is measured at 1; the
             // slot subtracts the header band as it is at full size, so a smaller
             // title band can only leave a few pixels spare, never a scroll. The
             // floor is the shared readable one: below it the body keeps its sticky
             // scroll instead of shrinking into illegibility.
-            val naturalPlan = bodyPlan(1f)
             val bodyAvailH = (avail.height - naturalPlan.chromeH - footerH).coerceAtLeast(1f)
             var bodyScale = minOf(widthScale, Fonts.fitScale(naturalPlan.bodyContentH, bodyAvailH))
-            var plan = if (bodyScale == 1f) naturalPlan else bodyPlan(bodyScale)
+            var plan = if (bodyScale == widthScale) widthPlan else bodyPlan(bodyScale)
             // The first ratio assumes the body shrinks as a whole, but parts of
             // it do not: the info control's size floor, the rating and comparison
             // captions, and the divider minimum keep their size, so a proportional
@@ -791,13 +813,10 @@ internal data class ScoreBreakdownLayout(
             val collapsedAlpha = ((foldT - COMPACT_FADE_START) / (1f - COMPACT_FADE_START))
                 .coerceIn(0f, 1f)
 
-            val totalBlockH = panelH + footerH
-            val originPanelLeft = avail.left + (avail.width - panelW) * 0.5f
-            val originBtnRowLeft = avail.left + (avail.width - btnBlockW) * 0.5f
-            val originBtnCenterX = avail.left + avail.width * 0.5f
-            val originBlockBottom = avail.bottom + (avail.height - totalBlockH) * 0.5f
-            val originBlockLeft = minOf(originPanelLeft, originBtnRowLeft)
-            val originBlockW = maxOf(panelW, btnBlockW)
+            val blockW = if (side != null) panelW + actionGap + side.width else max(panelW, chipBlock.width)
+            val blockH = if (side != null) max(panelH, side.height) else panelH + footerH
+            val originBlockLeft = avail.left + (avail.width - blockW) * 0.5f
+            val originBlockBottom = avail.bottom + (avail.height - blockH) * 0.5f
 
             // Shared with the drag that moves the block: the layout and the park
             // must clamp identically, or the block stops at an edge while the
@@ -805,8 +824,8 @@ internal data class ScoreBreakdownLayout(
             val placed = ParkGeometry.place(
                 restLeft = originBlockLeft,
                 restBottom = originBlockBottom,
-                blockW = originBlockW,
-                blockH = totalBlockH,
+                blockW = blockW,
+                blockH = blockH,
                 parkX = input.parkX,
                 parkY = input.parkY,
                 bounds = avail,
@@ -816,12 +835,14 @@ internal data class ScoreBreakdownLayout(
             val appliedOx = placed.parkX
             val appliedOy = placed.parkY
 
-            val panelLeft = originPanelLeft + appliedOx
-            val panelBottom = if (input.showActions) {
-                placedBottom + underGap + maxBtnH
+            val panelLeft = if (side != null) placedLeft else placedLeft + (blockW - panelW) * 0.5f
+            val panelBottom = if (side != null) placedBottom + (blockH - panelH) * 0.5f else placedBottom + footerH
+            val chipCenterX = if (side != null) {
+                panelLeft + panelW + actionGap + side.width * 0.5f
             } else {
-                placedBottom
+                placedLeft + blockW * 0.5f
             }
+            val chipBottom = if (side != null) placedBottom + (blockH - side.height) * 0.5f else placedBottom
             val bodyBottom = panelBottom + plan.pad
             val bodyH = (panelH - plan.chromeH).coerceAtLeast(0f)
 
@@ -855,7 +876,7 @@ internal data class ScoreBreakdownLayout(
 
             return ScoreBreakdownLayout(
                 panel = Panel(panelLeft, panelBottom, panelW, panelH),
-                block = Block(placedLeft, placedBottom, originBlockW, totalBlockH),
+                block = Block(placedLeft, placedBottom, blockW, blockH),
                 parkX = appliedOx,
                 parkY = appliedOy,
                 expandedAlpha = expandedAlpha,
@@ -925,10 +946,9 @@ internal data class ScoreBreakdownLayout(
                     show = input.showActions,
                     chips = HandEndActionChrome.placeChipBlock(
                         chipBlock,
-                        originBtnCenterX + appliedOx,
-                        placedBottom,
+                        chipCenterX,
+                        chipBottom,
                     ),
-                    height = maxBtnH,
                 ),
                 comparison = comparisonPlaced,
             )
@@ -968,12 +988,6 @@ internal data class ScoreBreakdownLayout(
         private fun trailingLeading(font: BitmapFont, scale: Float): Float {
             val ink = (font.capHeight - font.data.descent) * scale
             return (font.lineHeight * scale - ink).coerceAtLeast(0f)
-        }
-
-        private fun primaryDisplayLabel(input: ScoreBreakdownMeasureInput): String {
-            val base = input.primaryLabel.ifEmpty { L10n.get("hand.next") }
-            if (input.primaryAction != HandEndAction.NextHand || !input.primaryEnabled) return base
-            return HandEndActionChrome.withCountdown(base, input.primaryTimeLeftMs)
         }
 
         /**

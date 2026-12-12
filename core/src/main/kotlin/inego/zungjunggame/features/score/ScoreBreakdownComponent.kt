@@ -21,8 +21,7 @@ import inego.zungjunggame.ui.stack.Route
 /**
  * The inline hand-end score breakdown as a stack component.
  *
- * Geometry comes from the wrapped [ScoreBreakdownOverlay] through a [measure]
- * seam (GL-free); painting delegates to [ScoreBreakdownOverlay.render].
+ * The overlay publishes the card and button bounds through [ScoreBreakdownOverlay.measureGeometry].
  * [AppModel.scoreBreakdown][inego.zungjunggame.runtime.AppModel.scoreBreakdown]
  * is the content: this component applies it each motion, layout, and draw.
  * Null clears the same fields show fills. Hosts only announce the route.
@@ -45,7 +44,6 @@ class ScoreBreakdownComponent(
     private val preferences: StateSlot<UiPreferences>,
     private val overlay: ScoreBreakdownOverlay = ScoreBreakdownOverlay(),
     private val camera: () -> Camera = { OrthographicCamera() },
-    private val measure: (Float, Float) -> ScoreBreakdownGeometry = { _, _ -> overlay.measureGeometry() },
 ) : GestureBridge<ScoreBreakdownOverlay.PointerUpResult>(
     surface = { overlay },
     actionFor = ScoreBreakdownActions::actionFor,
@@ -66,7 +64,6 @@ class ScoreBreakdownComponent(
 
     override fun layout(frame: Frame): Layout {
         applyContent(frame)
-        val constraints = frame.constraints
         // The fold is the model's, and the card's geometry follows it (a folded card
         // is a headline and a Total), so it is handed in before measuring: hit
         // regions and pixels then describe the same fold, in the frame the player
@@ -78,7 +75,7 @@ class ScoreBreakdownComponent(
         if (!overlay.dragging) {
             overlay.restorePark(parked.breakdownParkX, parked.breakdownParkY)
         }
-        val geometry = measure(constraints.worldWidth, constraints.worldHeight)
+        val geometry = overlay.measureGeometry()
 
         // Deep-links stay on the click path: the card declines those presses, so the
         // region is the only thing that can resolve them.
@@ -93,8 +90,12 @@ class ScoreBreakdownComponent(
             )
         }
 
-        val block = geometry.block ?: geometry.panel
-        return Layout(hitRegions = regions, panel = block, gestureRegions = listOfNotNull(block), scrollable = true)
+        return Layout(
+            hitRegions = regions,
+            panel = geometry.panel,
+            gestureRegions = listOfNotNull(geometry.panel) + geometry.buttons,
+            scrollable = geometry.panel != null,
+        )
     }
 
     override fun draw(frame: Frame, canvas: Canvas) {

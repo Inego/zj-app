@@ -98,21 +98,6 @@ class ScoreBreakdownOverlayTest {
     }
 
     @Test
-    fun expandedCardStartsDragToo() {
-        val overlay = shownOverlay()
-        overlay.seedLayoutForTest()
-        assertTrue(overlay.onPointerDown(400f, 240f))
-        overlay.onPointerDrag(430f, 270f)
-        assertTrue(overlay.dragMoved)
-        assertEquals(30f, overlay.parkX, 1e-3f)
-        assertEquals(30f, overlay.parkY, 1e-3f)
-        val up = overlay.onPointerUp(430f, 270f)
-        assertTrue(up.wasDrag)
-        assertFalse(up.foldToggle)
-        assertTrue(overlay.collapsed.not())
-    }
-
-    @Test
     fun expandedChevronAsksForTheFoldOnReleaseNotPress() {
         val overlay = shownOverlay()
         // Chevron sits inside the block's top-right (seeded blockW=240, 32px).
@@ -276,20 +261,6 @@ class ScoreBreakdownOverlayTest {
         // A body drag reports the offset it settled at so the model can keep it.
         assertEquals(overlay.bodyScrollYForTest, up.bodyScrollY)
         assertTrue((up.bodyScrollY ?: 0f) > 0f)
-    }
-
-    @Test
-    fun titleBandStillParksWhenBodyOverflows() {
-        val overlay = shownOverlay()
-        overlay.seedLayoutForTest()
-        overlay.seedBodyOverflowForTest(contentH = 400f, viewH = 20f)
-        // Button strip under the card (block 190–242) is not the body viewport.
-        assertTrue(overlay.onPointerDown(400f, 210f))
-        overlay.onPointerDrag(430f, 240f)
-        assertFalse(overlay.pressBodyScrollForTest)
-        assertTrue(overlay.dragMoved)
-        assertEquals(30f, overlay.parkX, 1e-3f)
-        assertEquals(30f, overlay.parkY, 1e-3f)
     }
 
     /**
