@@ -36,7 +36,6 @@ data class OnlineHubView(
     /** The ping the header prints; null prints the no-sample dash, not a blank. */
     val latencyMs: Int? = null,
     val prefsFrozen: Boolean = false,
-    val nowMs: Long = System.currentTimeMillis(),
     val notice: String? = null,
 ) {
     /**

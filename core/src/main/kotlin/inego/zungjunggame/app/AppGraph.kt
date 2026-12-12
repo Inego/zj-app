@@ -1082,7 +1082,6 @@ class AppGraph(
                 stale = onlineCoordinator.presenceClient.isStale(nowMs),
                 latencyMs = onlineCoordinator.presenceClient.freshRttMs(nowMs),
                 prefsFrozen = waiting || seatedAt != null,
-                nowMs = nowMs,
                 notice = homeNoticeText(),
             )
         }

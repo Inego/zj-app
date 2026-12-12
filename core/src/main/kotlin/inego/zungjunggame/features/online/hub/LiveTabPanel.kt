@@ -50,15 +50,14 @@ import inego.zungjunggame.render.ui.AppPalette
   * [slider], the press machine) and emits [HubVerdict]s to its bridge.
   */
 class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSurface<HubVerdict> {
-    /** The hourly-convention note's ink; the promo below it is drawn in this too. */
+    /** The Shadow Ranked promo's ink. */
     private val promoColor = AppPalette.inkMuted
 
     /**
-     * The Shadow Ranked escape under the convention note.
+     * The Shadow Ranked escape shown when nobody else is waiting.
      *
-     * A [RichTextBlock] at [TextRole.Small] so the line is the same size and ink
-     * as the convention note above it — the same pipeline as every other markup
-     * surface, with `**…**` in the bundle supplying the one bold run.
+     * A [RichTextBlock] at [TextRole.Small] — the same pipeline as every other
+     * markup surface, with `**…**` in the bundle supplying the one bold run.
      */
     private val promoBlock = RichTextBlock(
         palette = RichColorPalette(named = emptyMap(), default = promoColor),
@@ -127,13 +126,6 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
             val totalWaiting = snapshot?.waiting ?: 0
             val weAreWaiting = searching || snapshot?.self?.activity == PresenceActivity.Waiting
             return if (weAreWaiting) (totalWaiting - 1).coerceAtLeast(0) else totalWaiting
-        }
-
-        fun isHourlyConventionBannerVisible(nowMs: Long, otherWaiting: Int): Boolean {
-            if (otherWaiting > 0) return false
-            val totalMinutes = if (nowMs >= 0L) nowMs / 60_000L else (nowMs - 59_999L) / 60_000L
-            val minuteOfHour = ((totalMinutes % 60L + 60L) % 60L).toInt()
-            return minuteOfHour !in 0..1
         }
     }
 
@@ -324,11 +316,6 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
                         PopulationLabel.defaultColor,
                     )
 
-                    LobbyRowKind.HourlyConvention -> HubDraw.drawWrapped(
-                        batch, Fonts.small, model.hourlyConventionText, geo.left, top,
-                        model.wrapW, promoColor,
-                    )
-
                     LobbyRowKind.ShadowRankedPromo -> promoBlock.draw(
                         batch = batch,
                         left = geo.left,
@@ -394,7 +381,6 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
         val noticeLine: String,
         val statusLine: String,
         val populationLine: String,
-        val hourlyConventionText: String,
         val minOtherFrozen: Boolean,
     )
 
@@ -459,20 +445,14 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
         val pastGamesLabel = L10n.get("history.past_games")
         val minOtherFrozen = view.seatedAt != null || (view.prefsFrozen && !view.searching)
         val otherWaiting = otherWaitingCount(view.searching, view.snapshot)
-        // The banner is about playing *now*, and the promo below it invites the
-        // Shadow Ranked tab.
-        val hourlyConventionShown = isHourlyConventionBannerVisible(view.nowMs, otherWaiting)
-        val hourlyConventionText =
-            if (hourlyConventionShown) L10n.get("online.live.hourly_convention") else ""
-        // The escape to Shadow Ranked rides the same empty-lobby condition as the
-        // convention banner, on its own row so it never runs on from that
-        // sentence. It goes through [RichTextBlock] at [TextRole.Small] and the
-        // same ink, so it reads as a continuation of the banner — same size,
-        // same colour — with only the tab name bold. The name is written into the
-        // string rather than substituted from the tab label: a language that
-        // declines nouns inflects it to the sentence's own case, which an
-        // injected nominative label cannot survive.
-        val promoMarkup = if (hourlyConventionShown) {
+        // The escape to Shadow Ranked is shown on the empty-lobby condition:
+        // nobody else waiting. It goes through [RichTextBlock] at
+        // [TextRole.Small], with only the tab name bold. The name is written
+        // into the string rather than substituted from the tab label: a
+        // language that declines nouns inflects it to the sentence's own
+        // case, which an injected nominative label cannot survive.
+        val shadowRankedPromoShown = otherWaiting == 0
+        val promoMarkup = if (shadowRankedPromoShown) {
             L10n.get("online.live.shadow_ranked_promo")
         } else {
             ""
@@ -523,9 +503,7 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
             wrapped[LobbyRowKind.Population] =
                 HubDraw.measureWrapped(labelFont, populationLine, wrapW)
         }
-        if (hourlyConventionShown) {
-            wrapped[LobbyRowKind.HourlyConvention] =
-                HubDraw.measureWrapped(Fonts.small, hourlyConventionText, wrapW)
+        if (shadowRankedPromoShown) {
             wrapped[LobbyRowKind.ShadowRankedPromo] = promoBlock.measure(wrapW)
         }
         val content = LobbyContent(
@@ -534,7 +512,7 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
             searching = view.searching,
             seated = view.seatedAt != null,
             populationShown = populationLine.isNotEmpty(),
-            hourlyConventionShown = hourlyConventionShown,
+            shadowRankedPromoShown = shadowRankedPromoShown,
             wrappedHeights = wrapped,
             prefsFrozen = view.prefsFrozen,
             minOtherFrozen = minOtherFrozen,
@@ -548,7 +526,6 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
             noticeLine = noticeLine,
             statusLine = statusLine,
             populationLine = populationLine,
-            hourlyConventionText = hourlyConventionText,
             minOtherFrozen = minOtherFrozen,
         )
     }
@@ -595,7 +572,6 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
         Primary,
         Status,
         Population,
-        HourlyConvention,
         SettingsSlider,
         Rounds,
         Chicken,
@@ -647,7 +623,7 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
         val searching: Boolean,
         val seated: Boolean,
         val populationShown: Boolean,
-        val hourlyConventionShown: Boolean = false,
+        val shadowRankedPromoShown: Boolean = false,
         val wrappedHeights: Map<LobbyRowKind, Float> = emptyMap(),
         val prefsFrozen: Boolean,
         val minOtherFrozen: Boolean,
@@ -690,20 +666,11 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
         fun wrapped(kind: LobbyRowKind, fallback: Float): Float =
             c.wrappedHeights[kind] ?: fallback
 
-        // The banner and its Shadow Ranked escape are one block of prose; the
-        // settings below start a new kind of thing, so the boundary between them
-        // is the block gap however the two are split into rows.
-        fun hourlyConventionRows() {
-            if (!c.hourlyConventionShown) return
-            rows.add(
-                LobbyRow(
-                    kind = LobbyRowKind.HourlyConvention,
-                    height = wrapped(LobbyRowKind.HourlyConvention, m.smallLineH),
-                ),
-                height = wrapped(LobbyRowKind.HourlyConvention, m.smallLineH),
-            )
-            // Its own row, so the promo is never run on from the convention's
-            // last line by the wrapper.
+        // The Shadow Ranked escape is one block of prose; the settings below
+        // start a new kind of thing, so the boundary between them is the
+        // block gap.
+        fun shadowRankedPromoRow() {
+            if (!c.shadowRankedPromoShown) return
             rows.add(
                 LobbyRow(
                     kind = LobbyRowKind.ShadowRankedPromo,
@@ -739,7 +706,7 @@ class LiveTabPanel(private val body: OverlayBodyScroll) : Disposable, GestureSur
             return rows
         }
 
-        hourlyConventionRows()
+        shadowRankedPromoRow()
         // The settings block is always on screen, exactly as Shadow Ranked's start
         // controls are: the slider and the two cycle rows are part of the body,
         // not a drawer that a toggle reveals. Frozen prefs still gate the hit
