@@ -317,10 +317,7 @@ internal data class ScoreBreakdownLayout(
             // buttons can sit flush against any board edge.
             val avail = input.bounds
                 ?: OverlayViewport.available(input.screenW, input.screenH, marginPx = 0f)
-            // One inset for the card's sides and its bottom; the header band owns
-            // the top. The card is capped by its world (the window, or the pane
-            // it belongs to), so every dp of padding here comes straight out of
-            // the board behind it.
+            // Only the sides scale with the body. Both vertical edges use the corner inset.
             val portrait = avail.height > avail.width
             val pad = Fonts.px(if (portrait) 16f else 28f)
             val chromeSide = CloseButton.defaultSide()
@@ -570,7 +567,7 @@ internal data class ScoreBreakdownLayout(
                 // control spilling into the first row.
                 val titleBandH = max(titleH, chromeSide)
                 val headerH = chromeInset + titleBandH + scaledHeaderGap
-                val chromeH = scaledPad + headerH
+                val chromeH = chromeInset + headerH
                 val scaledResultGap = resultGap * scale
                 val scaledResultLineH = resultLineH * scale
                 val scaledDurationLineH = durationLineH * scale
@@ -843,7 +840,7 @@ internal data class ScoreBreakdownLayout(
                 placedLeft + blockW * 0.5f
             }
             val chipBottom = if (side != null) placedBottom + (blockH - side.height) * 0.5f else placedBottom
-            val bodyBottom = panelBottom + plan.pad
+            val bodyBottom = panelBottom + chromeInset
             val bodyH = (panelH - plan.chromeH).coerceAtLeast(0f)
 
             val chromeDrawSide = chromeSide.coerceAtMost((panelH - Fonts.px(4f)).coerceAtLeast(1f))
