@@ -322,7 +322,7 @@ class ShadowRankedHandsOverlay : Disposable, GestureSurface<ModalVerdict> {
         val headerGap = Fonts.px(8f)
         val footerGap = Fonts.px(6f)
 
-        val avail = OverlayViewport.available(screenW, screenH)
+        val avail = OverlayViewport.available(screenW, screenH, marginPx = 0f)
         val frame = table.frame(model, avail, pad)
 
         val shownDoc = docs.getOrNull(selected)

@@ -192,7 +192,7 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
         Fonts.ensureCreated()
 
         val model = buildModel(table, humanSeat)
-        val avail = OverlayViewport.available(screenW, screenH)
+        val avail = OverlayViewport.available(screenW, screenH, marginPx = 0f)
         val portrait = screenH > screenW
         val pad = Fonts.px(if (portrait) 14f else 20f)
         val frame = renderer.frame(model, avail, pad)
