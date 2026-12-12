@@ -542,7 +542,7 @@ class OnlineHubOverlay(
 
         /**
          * Pure shell geometry: the card hugs the taller of the two bodies up to
-         * the viewport margins, and every band inside it — header, rejoin band,
+         * the full screen height, and every band inside it — header, rejoin band,
          * tab strip, body — sits in one column, shifted by [scrollY]. The rim and
          * the bar do not move. No fonts and no GL, so `layout()` and `draw()` can
          * derive the same rects from a content height the caller measured.
@@ -572,7 +572,6 @@ class OnlineHubOverlay(
         ): OnlineHubGeometry {
             val portrait = screenH > screenW
             val marginX = if (portrait) screenW * 0.04f else screenW * 0.10f
-            val marginY = if (portrait) screenH * 0.04f else screenH * 0.08f
             // A landscape card is capped and centred so the hub reads as a card
             // rather than a full-width panel; portrait keeps the near-full width.
             val panelW = if (portrait) {
@@ -594,14 +593,14 @@ class OnlineHubOverlay(
                 (if (rejoinAvailable) rejoinH + headerGap else 0f) +
                 tabH + bodyGap + pad
             // The shared hug-height owner: the card is chrome plus body content,
-            // capped to the margin box and centered in it. The rim is outside the
+            // capped only by the screen and centered in it. The rim is outside the
             // scroll: every band clips to the inner box, so a row passing the edge
             // cannot paint over the border.
             val available = Rect(
                 left = 0f,
-                bottom = marginY,
+                bottom = 0f,
                 width = screenW.coerceAtLeast(1f),
-                height = (screenH - marginY * 2f).coerceAtLeast(1f),
+                height = screenH.coerceAtLeast(1f),
             )
             val whole = OverlayViewport.fitWholeCard(available, panelW, chromeH, bodyContentH)
             val panel = whole.panel
