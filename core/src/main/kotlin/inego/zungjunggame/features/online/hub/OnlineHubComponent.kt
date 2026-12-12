@@ -43,9 +43,8 @@ private fun primaryActionFor(view: OnlineHubView): LiveTabPanel.PrimaryAction =
  * value. The draft is stored by its effect, not here: changing it also changes
  * the pool count's key.
  *
- * The card scrolls as one column, so the viewport is the gesture region and a
- * press on a shell control has to be kept out of it ([onGesturePress]) — the
- * control's tap, not a pan, is what that press means.
+ * The panel sees every press so a drag can start on any control. Only a tap
+ * the panel did not handle falls through to the shell hit regions.
  */
 class OnlineHubComponent(
     route: Route,
@@ -66,6 +65,7 @@ class OnlineHubComponent(
             }
                 ?: OnlineHubActions.actionFor(verdict, primaryActionFor(view()))
         },
+        consumeFor = { it != HubVerdict.ShellTap },
         scrollActionFor = { offset ->
             val current = state.read() ?: DEFAULT_ONLINE_HUB_STATE
             RouteUiActions.write(OnlineHubCodec, current.withScroll(current.tab, offset))
@@ -73,12 +73,6 @@ class OnlineHubComponent(
     ),
     Component {
     override val id: ComponentId = ComponentId(route.key.value)
-
-    /**
-     * The shell controls' visible rects, from the last `layout()`. A press on one
-     * belongs to the control even though the card's viewport would otherwise pan.
-     */
-    private var pressControls: List<Rect> = emptyList()
 
     private fun currentState(): OnlineHubState = state.read() ?: DEFAULT_ONLINE_HUB_STATE
 
@@ -118,10 +112,8 @@ class OnlineHubComponent(
         // Every control is published only for the part of it the card still shows:
         // the column scrolls, so a tab or the close button can be pushed past the
         // rim, and a tap on the scrim must not hit the invisible remainder.
-        val controls = ArrayList<Rect>(6)
         fun control(rect: Rect?, action: String) {
             val visible = rect?.let { visiblePart(it, geometry.viewport) } ?: return
-            controls += visible
             regions.add(visible, ComponentAction(action), CONTROL_RANK)
         }
         control(geometry.rejoin, OnlineHubActions.REJOIN)
@@ -132,7 +124,6 @@ class OnlineHubComponent(
         // there is a value to print, so the row has no invisible target.
         if (v.eloRating != null) control(geometry.rating, OnlineHubActions.OPEN_RATING_HISTORY)
         control(geometry.close, OnlineHubActions.DISMISS)
-        pressControls = controls
 
         return Layout(
             hitRegions = regions,
@@ -140,16 +131,6 @@ class OnlineHubComponent(
             gestureRegions = listOf(geometry.viewport),
             scrollable = true,
         )
-    }
-
-    /**
-     * A press on a shell control is that control's, not the card's: decline it so
-     * the pipeline resolves the tap against [Layout.hitRegions]. Every other press
-     * inside the viewport scrolls the whole column. See [control].
-     */
-    override fun onGesturePress(x: Float, y: Float, frame: Frame): Boolean {
-        if (pressControls.any { it.contains(x, y) }) return false
-        return super.onGesturePress(x, y, frame)
     }
 
     /** [rect] intersected with [bounds], or null when none of it is still shown. */

@@ -17,11 +17,10 @@ import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.ui.FittedLabel
 import inego.zungjunggame.render.ui.InfoButton
 import inego.zungjunggame.render.ui.OverlayBodyScroll
-import inego.zungjunggame.render.ui.tapSlopPx
+import inego.zungjunggame.render.ui.GestureAxis
 import inego.zungjunggame.ui.GestureSurface
 import inego.zungjunggame.ui.HitRegions
 import inego.zungjunggame.ui.Rect
-import kotlin.math.abs
 import kotlin.math.max
 import inego.zungjunggame.render.ui.AppPalette
 
@@ -53,8 +52,7 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
 
     private var pressTarget: HubVerdict? = null
     private var pressBody = false
-    private var pressY = Float.NaN
-    private var dragged = false
+    private val axis = GestureAxis()
 
     override fun scrollOffset(): Float = body.scrollY
 
@@ -73,30 +71,25 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
 
     override fun onPointerDown(x: Float, y: Float): Boolean {
         if (!body.contains(x, y)) return false
-        val hit = regions.hitAt(x, y)
-        pressTarget = hit
-        pressBody = hit == null && beginBodyScroll(x, y)
-        pressY = y
-        dragged = false
+        axis.begin(x, y)
+        pressTarget = regions.hitAt(x, y)
+        pressBody = beginBodyScroll(x, y)
         return true
     }
 
     override fun onPointerDrag(x: Float, y: Float): HubVerdict? {
-        if (abs(y - pressY) > tapSlopPx()) dragged = true
-        if (pressBody) return HubVerdict.BodyScroll(body.dragTo(y))
-        return null
+        val owner = axis.resolve(x, y, sideAvailable = false, scrollAvailable = pressBody, scrollGrabbed = body.isScrollbarDrag)
+        return if (owner == GestureAxis.Owner.Scroll) HubVerdict.BodyScroll(body.dragTo(y)) else null
     }
 
     override fun onPointerUp(x: Float, y: Float): HubVerdict {
-        if (pressBody) {
-            val wasDrag = body.endPointer()
-            val settled = if (wasDrag) body.scrollY else null
-            clearPress()
-            return settled?.let(HubVerdict::BodyScroll) ?: HubVerdict.None
+        val resolved = when {
+            pressBody && body.endPointer() -> HubVerdict.BodyScroll(body.scrollY)
+            !axis.started || axis.moved -> HubVerdict.None
+            else -> pressTarget ?: HubVerdict.ShellTap
         }
-        val resolved = pressTarget?.takeIf { !dragged }
         clearPress()
-        return resolved ?: HubVerdict.None
+        return resolved
     }
 
     override fun cancelGesture() {
@@ -107,8 +100,7 @@ class ShadowRankedTabPanel : Disposable, GestureSurface<HubVerdict> {
     private fun clearPress() {
         pressTarget = null
         pressBody = false
-        pressY = Float.NaN
-        dragged = false
+        axis.clear()
     }
 
     /**

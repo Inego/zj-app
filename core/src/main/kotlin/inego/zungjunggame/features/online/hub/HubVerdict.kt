@@ -16,6 +16,9 @@ sealed interface HubVerdict {
     /** Where a body drag settled; null for a verdict that resolved a control. */
     val settledScrollOffset: Float? get() = null
 
+    /** An unclaimed tap for the shell's hit regions. Drags must never fall through. */
+    data object ShellTap : HubVerdict
+
     // Live tab controls.
     data object Primary : HubVerdict
     data class SetMinOtherHumans(val value: Int) : HubVerdict

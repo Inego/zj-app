@@ -235,17 +235,14 @@ class LiveTabPanel : Disposable, GestureSurface<HubVerdict> {
             clearPress()
             return value?.let(HubVerdict::SetMinOtherHumans) ?: HubVerdict.None
         }
-        val resolved = pressTarget?.takeIf { it != HubVerdict.None && !axis.moved }
-        if (pressBody) {
-            endBodyScroll()
-            // A bar tap that jumped the thumb scrolled too, though the finger
-            // never travelled: report the offset it landed on.
-            val settled = body.scrollY.takeIf { it != pressScrollStart }
-            clearPress()
-            return settled?.let(HubVerdict::BodyScroll) ?: resolved ?: HubVerdict.None
+        val scrolled = pressBody && endBodyScroll()
+        val resolved = when {
+            pressBody && body.scrollY != pressScrollStart -> HubVerdict.BodyScroll(body.scrollY)
+            scrolled || !axis.started || axis.moved -> HubVerdict.None
+            else -> pressTarget ?: HubVerdict.ShellTap
         }
         clearPress()
-        return resolved ?: HubVerdict.None
+        return resolved
     }
 
     override fun cancelGesture() {

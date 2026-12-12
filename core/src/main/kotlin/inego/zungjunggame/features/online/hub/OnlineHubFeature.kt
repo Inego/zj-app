@@ -175,7 +175,7 @@ object OnlineHubActions : RouteActions {
         HubVerdict.SetRoundsTwo -> ComponentAction(SET_ROUNDS_TWO)
         HubVerdict.ToggleChicken -> ComponentAction(TOGGLE_CHICKEN)
         HubVerdict.ToggleFastBots -> ComponentAction(TOGGLE_FAST_BOTS)
-        HubVerdict.None, is HubVerdict.BodyScroll -> null
+        HubVerdict.None, HubVerdict.ShellTap, is HubVerdict.BodyScroll -> null
     }
 
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
