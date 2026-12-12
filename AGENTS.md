@@ -127,5 +127,5 @@ thing you removed, run the suite.
 
 Tests must pin the intended design; a test that only passes because of a
 workaround is a bug — and a test that fails against the design you were asked
-for is deleted, not rewritten. One stage per change, verified green, then
-committed.
+for is deleted, not rewritten. One stage per change, verified green, committing
+only when requested by the user.
