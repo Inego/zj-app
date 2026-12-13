@@ -191,14 +191,15 @@ class BoardComponent(
         for ((rect, action, rank) in measurement.regions.sortedBy { it.rank }) {
             hitRegions.add(rect, action, rank)
         }
-        // Gesture regions are the HINT button and each measured claim button. The
+        // Study cells, HINT and individual claim buttons can be dragged. The
         // claim row's *whole-row* grab area — the gaps between buttons that
         // `ClaimActionPanel.hitsParkChrome` already treats as the row — is not
         // published, so a press in a gap starts no park yet. Exposing it needs the
         // row rect carried out of the widget; left as its own change.
         val gestureRegions = measurement.regions
             .filter {
-                it.rank == DefaultBoardMeasure.RANK_HINT ||
+                it.rank == DefaultBoardMeasure.RANK_STUDY ||
+                    it.rank == DefaultBoardMeasure.RANK_HINT ||
                     it.rank == DefaultBoardMeasure.RANK_CLAIM
             }
             .map { it.rect }
@@ -427,6 +428,7 @@ private fun HandHit.toAnchorRect(): Rect =
  */
 object DefaultBoardMeasure : BoardMeasure {
     /** Above every movable control: the menu must win an overlap on a tap. */
+    const val RANK_STUDY = -1
     const val RANK_MENU = 0
     const val RANK_HINT = 1
     const val RANK_CLAIM = 2
@@ -467,6 +469,12 @@ object DefaultBoardMeasure : BoardMeasure {
                 action = ComponentAction(BoardActions.MENU),
                 rank = RANK_MENU,
             )
+        }
+        for (cell in boxes.study) {
+            val action = if (cell.pageId != null) {
+                ComponentAction(BoardActions.PATTERN_INFO, mapOf(BoardActions.KEY_PAGE_ID to cell.pageId))
+            } else ComponentAction(BoardActions.STUDY, mapOf("action" to cell.action))
+            regions += BoardRegion(cell.rect, action, RANK_STUDY)
         }
         boxes.hint?.let { hit ->
             regions += BoardRegion(

@@ -71,6 +71,7 @@ class AppDispatcher(
             is Intent.Discard -> session.discard(intent.tileType, intent.visualId, intent.isDrawn)
             Intent.DiscardDrawnTile -> session.discardDrawnTile()
             is Intent.ApplyChoice -> session.applyChoice(intent.choice)
+            is Intent.Study -> session.study(intent.action)
             Intent.Hint -> session.hint()
             Intent.AiAssist -> session.aiAssist()
             Intent.NextHand -> session.requestNextHand()

@@ -73,6 +73,13 @@ class HintButtonOverlay(
         }
     }
 
+    val study = StudyPanel()
+
+    fun drawStudy(
+        batch: SpriteBatch, drawer: inego.zungjunggame.render.tiles.TileDrawer,
+        cells: List<StudyCell>, x: Float, y: Float,
+    ) = StudyOverlay.draw(batch, chip, drawer, cells, x, y)
+
     fun clear() {
         targetHit = null
         slideFrom = null

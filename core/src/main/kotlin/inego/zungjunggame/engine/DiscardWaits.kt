@@ -14,6 +14,16 @@ data class DiscardWait(
     val score: Int,
 )
 
+/** Full scoring projection for study. The magnifier keeps its compact value type. */
+data class ScoredWait(
+    val tileType: Int,
+    val unseen: Int,
+    val score: Int,
+    val components: List<HandScoreComponent>,
+    val claimScore: Int = score,
+    val claimComponents: List<HandScoreComponent> = components,
+)
+
 /**
  * Ready-discard table for one human discard turn: each legal discard tile type
  * that leaves a scorable wait mapped to its waits, in tile-type order. Immutable;
@@ -23,8 +33,14 @@ data class DiscardWait(
  * magnifier reads [waitsFor] for the tile under the finger / cursor.
  */
 class DiscardWaitTable internal constructor(
-    private val byDiscard: Map<Int, List<DiscardWait>>,
+    scored: Map<Int, List<ScoredWait>>,
 ) {
+    private val byDiscard = scored.mapValues { (_, waits) ->
+        waits.map { DiscardWait(it.tileType, it.unseen, it.score) }
+    }
+    private val details = scored
+    fun detailsFor(tileType: Int): List<ScoredWait> = details[tileType].orEmpty()
+
     val readyTypes: Set<Int> = byDiscard.keys
 
     fun waitsFor(tileType: Int): List<DiscardWait> = byDiscard[tileType] ?: emptyList()
@@ -51,10 +67,7 @@ class DiscardWaitTable internal constructor(
  *  3. walk the acceptance candidates ([DeficiencyFast.acceptanceTiles]) with an
  *     unseen copy, keep Y only when adding it makes the deficiency -1;
  *  4. score the finished 14-tile hand with [Scoring.computeHandScoreDetails]
- *     (the [PlayerState] overload) and keep Y only when the total is above 0. The
- *     wait is scored as if drawn from the wall, so the total is a hint rather than a
- *     promise: a tile that is later claimed and completes a pung loses its series 4.2
- *     credit, and the 9.x incidentals are never part of this figure.
+ *     for both acquisition paths. Only legal waits enter the ready table.
  *
  * The table never calls this. It is memoized so a repeat of the same decision is
  * a key compare; the per-decision deficiency and score maps are dropped when the
@@ -67,7 +80,7 @@ object DiscardWaits {
     private val scratch = PlayerState()
     private val accept = BooleanArray(NUM_TILE_TYPES)
     private val defCache = HashMap<Long, Int>()
-    private val scoreCache = HashMap<Long, Int>()
+    private val scoreCache = HashMap<Long, ScoredWait>()
 
     private var haveMemo = false
     private val memoConcealed = IntArray(NUM_TILE_TYPES)
@@ -153,7 +166,7 @@ object DiscardWaits {
     ): DiscardWaitTable {
         val meldSig = meldSignature(player)
         val seatWind = SeatWinds.tileForPlayer(playerIndex, eastSeat)
-        val byDiscard = HashMap<Int, List<DiscardWait>>()
+        val byDiscard = HashMap<Int, List<ScoredWait>>()
         for (x in discardTypes) {
             if (x !in 0 until NUM_TILE_TYPES) continue
             if (player.concealed[x] <= 0) continue
@@ -165,7 +178,7 @@ object DiscardWaits {
             if (base != 0) continue
 
             DeficiencyFast.acceptanceTiles(scratch, unseen, base, accept)
-            var waits: ArrayList<DiscardWait>? = null
+            var waits: ArrayList<ScoredWait>? = null
             for (y in 0 until NUM_TILE_TYPES) {
                 if (!accept[y]) continue
                 val avail = unseen[y]
@@ -174,18 +187,18 @@ object DiscardWaits {
                 scratch.activeConcealedTileCount = -1
                 val next = DeficiencyFast.handDeficiencyCached(scratch, defCache)
                 if (next == -1) {
-                    val score = scoreFor(
+                    val wait = scoreFor(
                         scratch,
                         playerIndex,
                         eastSeat,
                         seatWind,
                         meldSig,
                         allowChickenHands,
-                        winningTile = y,
+                        winningTile = y, unseen = avail,
                     )
-                    if (score > 0) {
+                    if (wait.score > 0) {
                         if (waits == null) waits = ArrayList()
-                        waits.add(DiscardWait(y, avail, score))
+                        waits.add(wait)
                     }
                 }
                 scratch.concealed[y]--
@@ -202,23 +215,26 @@ object DiscardWaits {
         seatWind: Int,
         meldSig: Long,
         allowChickenHands: Boolean,
-        winningTile: Int,
-    ): Int {
+        winningTile: Int, unseen: Int,
+    ): ScoredWait {
         val key = DeficiencyFast.hashConcealed(ps.concealed) xor
             meldSig xor
             (seatWind.toLong() shl 40) xor
             (winningTile.toLong() shl 48) xor
             (if (allowChickenHands) CHICKEN_SALT else 0L)
         scoreCache[key]?.let { return it }
-        val score = Scoring.computeHandScoreDetails(
-            ps,
-            playerIndex,
-            eastSeat,
-            allowChickenHands,
-            winningTile = winningTile,
-        ).totalScore
-        scoreCache[key] = score
-        return score
+        return completion(ps, playerIndex, eastSeat, allowChickenHands, winningTile, unseen)
+            .also { scoreCache[key] = it }
+    }
+
+    /** Completed shape, including zero-point shapes for the study inspector. */
+    fun completion(
+        ps: PlayerState, seat: Int, east: Int, allowPatternless: Boolean, tile: Int, unseen: Int,
+    ): ScoredWait {
+        val draw = Scoring.computeHandScoreDetails(ps, seat, east, allowPatternless, winningTile = tile)
+        val claim = if (ps.concealed[tile] < 3) draw else
+            Scoring.computeHandScoreDetails(ps, seat, east, allowPatternless, claimedDiscard = tile)
+        return ScoredWait(tile, unseen, draw.totalScore, draw.components, claim.totalScore, claim.components)
     }
 
     private fun meldSignature(player: PlayerState): Long {

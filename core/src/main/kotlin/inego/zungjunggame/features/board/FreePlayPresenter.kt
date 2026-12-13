@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import inego.zungjunggame.engine.Choice
+import inego.zungjunggame.engine.ChoiceKind
 import inego.zungjunggame.engine.ChoiceList
 import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.GameState
@@ -22,7 +23,9 @@ import inego.zungjunggame.platform.McHints
 import inego.zungjunggame.platform.SafeArea
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.handend.HandEndAction
-import inego.zungjunggame.render.hint.HintUi
+import inego.zungjunggame.render.hint.*
+import inego.zungjunggame.engine.StudyPreview
+import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.render.hint.TableHintState
 import inego.zungjunggame.render.online.LatencyLabel
 import inego.zungjunggame.render.table.HudBand
@@ -97,6 +100,97 @@ class FreePlayPresenter(
     private var neuralHintRequest: Any? = null
     var hintState: TableHintState = TableHintState.Empty
         private set
+
+    private var study = StudyState()
+    private var studyMode: HintMode? = null
+    private var decisionRevision = -1L
+    val inspecting get() = study.inspecting && studyMode == session.gameConfig.hintMode
+
+    private var selectedVisualId = -1
+
+    /** Return true to consume a preview, false to let the normal commit path handle it. */
+    fun preview(choice: Choice, visualId: Int = -1): Boolean {
+        // Threats alone annotates the board without intercepting normal moves.
+        if (!inspecting || !study.compare) return false
+        if (decisionRevision != board.revision) return true
+        if (choice in study.previews) {
+            // Only discards need to distinguish physical copies of the same tile.
+            if (choice == study.selected &&
+                (choice.kind != ChoiceKind.Discard || visualId == selectedVisualId)
+            ) return false
+            selectedVisualId = visualId
+            val pinDiscard = !study.blind && choice.kind == ChoiceKind.Discard
+            study = study.copy(selected = choice, pin = if (pinDiscard) choice else study.pin, page = 0)
+            publishStudy()
+        }
+        return true
+    }
+
+    private fun publishStudy() {
+        val visible = if (study.hidden || !study.compare) study.copy(recommendation = null) else study
+        hintState = hintState.copy(study = visible.copy(canUndo = board.canUndo))
+        requestFrame()
+    }
+
+    fun study(action: StudyAction, hand: LiveHand) {
+        val mode = session.gameConfig.hintMode
+        val state = hand.state ?: return
+        if (sessionKind() != SessionKind.FreePlay || mode == HintMode.OMNISCIENT ||
+            mode == HintMode.NONE || !TableViewState.fromGameState(state, hand.humanSeat).isHumanInteractiveTurn
+        ) return
+        when (action) {
+            StudyAction.Pin -> study = study.copy(pin = study.selected ?: return, page = 0)
+            StudyAction.Next -> study = study.copy(page = study.page + 1)
+            StudyAction.Compare, StudyAction.Threats, StudyAction.Blind -> {
+                stopMcHintSearch()
+                study = when (action) {
+                    StudyAction.Compare -> study.copy(compare = !study.compare, blind = false)
+                    StudyAction.Threats -> study.copy(threats = !study.threats)
+                    else -> study.copy(compare = true, blind = !study.blind)
+                }
+                prepareStudy(hand, state, mode)
+            }
+            else -> return
+        }
+        publishStudy()
+    }
+
+    private fun prepareStudy(hand: LiveHand, state: GameState, mode: HintMode) {
+        studyMode = mode
+        decisionRevision = board.revision
+        study = study.copy(neural = mode is HintMode.Neural)
+        if (!study.inspecting) {
+            publishStudy()
+            return
+        }
+        val seat = hand.humanSeat
+        val legal = board.allowedChoices(state)
+        if (legal.isEmpty()) return
+        val seats = List(3) { offset ->
+            val other = (seat + 1 + offset) % 4
+            val player = state.players[other]
+            val melds = List(player.meldCount) { slot ->
+                val value = player.meldValue[slot]
+                if (player.meldKind[slot] == PlayerState.MELD_CHOW) {
+                    val first = value / 7 * 9 + value % 7
+                    listOf(first, first + 1, first + 2)
+                } else List(if (player.pungsKongs[value] == PlayerState.PK_OPEN_PUNG) 3 else 4) { value }
+            }
+            PublicSeat(melds, state.discards[other].toList())
+        }
+        study = study.copy(previews = legal.associateWith { StudyPreview.forChoice(state, seat, it) }, seats = seats)
+        val choices = BoardController.toChoiceList(legal)
+        when (mode) {
+            is HintMode.Neural -> showNeuralHint(mode, hand, state, choices)
+            HintMode.NOVICE -> showEngineHint(noviceHintEngine, state, choices)
+            HintMode.BEGINNER -> showEngineHint(beginnerHintEngine, state, choices)
+            HintMode.INTERMEDIATE -> showEngineHint(intermediateHintEngine, state, choices)
+            HintMode.STRONG -> showEngineHint(strongEngine, state, choices)
+            HintMode.STANDARD_BOT -> showEngineHint(engine, state, choices)
+            else -> Unit
+        }
+        publishStudy()
+    }
 
     private val statusGlyph = GlyphLayout()
     private val ruleGlyph = GlyphLayout()
@@ -361,7 +455,7 @@ class FreePlayPresenter(
         // Hints are free-play only.
         if (sessionKind() != SessionKind.FreePlay) return
         val hintMode = session.gameConfig.hintMode
-        if (hintMode == HintMode.NONE) return
+        if (hintMode == HintMode.NONE || inspecting) return
         val state = liveHand.state ?: return
         if (!TableViewState.fromGameState(state, liveHand.humanSeat).isHumanInteractiveTurn) return
         // Hint surface follows the same gate as human commits.
@@ -398,22 +492,25 @@ class FreePlayPresenter(
 
     private fun showNeuralHint(mode: HintMode.Neural, liveHand: LiveHand, state: GameState, choices: ChoiceList) {
         val policy = neuralEngine(mode.model)
-        if (policy !is NnPlayingEngine || !policy.asynchronous) {
+        if (policy !is NnPlayingEngine) {
             showEngineHint(policy, state, choices)
             return
         }
         if (neuralHintRequest != null) return
         val request = Any()
         neuralHintRequest = request
-        policy.requestRank(state, choices) { best ->
-            if (neuralHintRequest !== request) return@requestRank
+        val revision = board.revision
+        policy.requestCoachEval(state, choices) { result ->
+            if (neuralHintRequest !== request) return@requestCoachEval
             neuralHintRequest = null
-            if (!liveHand.active || liveHand.state !== state || sessionKind() != SessionKind.FreePlay ||
+            if (revision != board.revision || !liveHand.active || liveHand.state !== state || sessionKind() != SessionKind.FreePlay ||
                 session.gameConfig.hintMode != mode ||
                 !TableViewState.fromGameState(state, liveHand.humanSeat).isHumanInteractiveTurn ||
                 board.allowedChoices(state) != choices.asList()
-            ) return@requestRank
-            publishEngineHint(choices, best ?: policy.fallbackRank(state, choices))
+            ) return@requestCoachEval
+            publishEngineHint(choices, policy.coachRank(state, choices, result))
+            hintState = hintState.copy(coach = result?.let { NeuralCoachDetails.from(it, choices.asList()) })
+            requestFrame()
         }
     }
 
@@ -427,7 +524,10 @@ class FreePlayPresenter(
         for (i in indices) {
             if (i in 0 until choices.size) best.add(choices[i])
         }
-        hintState = TableHintState(ui = TableHintState.uiFor(best))
+        if (inspecting) {
+            study = study.copy(recommendation = best.firstOrNull())
+            publishStudy()
+        } else hintState = hintState.copy(ui = TableHintState.uiFor(best))
     }
 
     private fun startMcHintSearch(liveHand: LiveHand, state: GameState, choices: ChoiceList) {
@@ -465,6 +565,9 @@ class FreePlayPresenter(
     }
 
     fun stopMcHintSearch() {
+        decisionRevision = -1L
+        selectedVisualId = -1
+        study = StudyState(compare = study.compare, blind = study.blind, threats = study.threats)
         neuralHintRequest = null
         mcHintSearch.stop()
         mcHintSearch.clearSnapshot()
@@ -518,6 +621,15 @@ class FreePlayPresenter(
         val state = liveHand.state
         val interactive = state != null && liveHand.active &&
             TableViewState.fromGameState(state, liveHand.humanSeat).isHumanInteractiveTurn
+
+        if (studyMode != hintMode || (decisionRevision >= 0 && decisionRevision != board.revision)) {
+            stopMcHintSearch()
+            if (studyMode != hintMode) study = StudyState()
+            studyMode = hintMode
+        }
+        if (interactive && hintMode != HintMode.NONE && hintMode != HintMode.OMNISCIENT &&
+            decisionRevision != board.revision
+        ) prepareStudy(liveHand, state, hintMode)
 
         if (hintMode == HintMode.NONE || !interactive) {
             if (mcHintSearch.isRunning || omniscientSearch.isRunning ||

@@ -54,9 +54,8 @@ internal class TablePointerState {
         pointerWorldX: Float,
         pointerWorldY: Float,
     ) {
+        val previousId = hoveredVisualId
         handHitsBuffer.clear()
-        hoveredHandIndex = -1
-        hoveredVisualId = -1
         for (info in board.buildHandHits()) {
             handHitsBuffer += info.toHandHit()
         }
@@ -67,27 +66,54 @@ internal class TablePointerState {
         } else {
             board.hitAt(pointerWorldX, pointerWorldY)
         }
-        // Only a selectable hand tile lifts / tints / magnifies / clicks.
-        if (hit != null && hit.selectableHand) {
-            hoveredVisualId = hit.visualId
-            hoveredHandIndex = handHitsBuffer.indexOfFirst { it.visualId == hit.visualId }
+        // Only fill empty gaps for hover. Discard hit boxes stay at their exact tile bounds.
+        hoveredHandIndex = when {
+            hit == null -> gapHoverIndex(pointerWorldX, pointerWorldY, previousId)
+            hit.selectableHand -> handHitsBuffer.indexOfFirst { it.visualId == hit.visualId }
+            else -> -1
         }
-        // The touch loupe draws that same tile's face above the finger, so the
-        // copy under the finger fades. Tied to the loupe's own conditions
-        // (selectable hand hit, found in the hit list, press-hover profile) so
-        // the source never dims without a magnified face to replace it.
-        pressedVisualId =
-            if (hit != null && hit.selectableHand && hoveredHandIndex >= 0 &&
-                InputProfile.detect().usesPressHover
-            ) {
-                hit.visualId
-            } else {
-                -1
-            }
+        hoveredVisualId = hoveredHand?.visualId ?: -1
+        // Keep the touch loupe and the faded tile underneath it in sync across gaps.
+        pressedVisualId = if (hoveredHandIndex >= 0 && InputProfile.detect().usesPressHover) {
+            hoveredVisualId
+        } else {
+            -1
+        }
         // Light every other copy of the face under the pointer — own hand, own
         // melds, opponents' open melds, every river. Soft / Win halos keep priority.
-        hoveredMatchType = hit?.tileType ?: -1
+        hoveredMatchType = hit?.tileType ?: hoveredHand?.tileType ?: -1
         if (hoveredMatchType >= 0) board.highlightMatches(hoveredMatchType)
+    }
+
+    /** Find the two facing edges in world space. Spawn order need not match hand order. */
+    private fun gapHoverIndex(x: Float, y: Float, previousId: Int): Int {
+        if (x.isNaN() || y.isNaN()) return -1
+        var left = -1
+        var right = -1
+        var leftEdge = Float.NEGATIVE_INFINITY
+        var rightEdge = Float.POSITIVE_INFINITY
+        for (i in handHitsBuffer.indices) {
+            val tile = handHitsBuffer[i]
+            if (kotlin.math.abs(y - tile.worldY) > tile.h / 2) continue
+            val end = tile.worldX + tile.w / 2
+            val start = tile.worldX - tile.w / 2
+            if (end < x && end > leftEdge) {
+                left = i
+                leftEdge = end
+            }
+            if (start > x && start < rightEdge) {
+                right = i
+                rightEdge = start
+            }
+        }
+        if (left < 0 || right < 0) return -1
+        val midpoint = (leftEdge + rightEdge) / 2
+        return when {
+            x < midpoint -> left
+            x > midpoint -> right
+            handHitsBuffer[right].visualId == previousId -> right
+            else -> left
+        }
     }
 
     fun hitAt(worldX: Float, worldY: Float, allowsHits: Boolean): HandHit? {

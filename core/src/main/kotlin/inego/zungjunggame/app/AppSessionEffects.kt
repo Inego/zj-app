@@ -1,6 +1,7 @@
 package inego.zungjunggame.app
 
 import inego.zungjunggame.engine.Choice
+import inego.zungjunggame.render.hint.StudyAction
 import inego.zungjunggame.online.OnlineCoordinator
 import inego.zungjunggame.features.board.FreePlayPresenter
 import inego.zungjunggame.features.confirm.ConfirmPrompt
@@ -76,11 +77,20 @@ internal class AppSessionEffects(
         commitChoice(choice)
     }
 
+    override fun study(action: StudyAction) {
+        if (kind != SessionKind.FreePlay) return
+        when (action) {
+            StudyAction.Undo, StudyAction.Replay -> freePlayHost.rewind(action == StudyAction.Replay)
+            else -> freePlayPresenter.study(action, hand)
+        }
+    }
+
     override fun hint() {
         freePlayPresenter.highlightEngineHint(hand)
     }
 
     override fun aiAssist() {
+        if (kind == SessionKind.FreePlay && freePlayPresenter.inspecting) return
         freePlayHost.aiAssistHuman(hand)
     }
 
@@ -236,6 +246,7 @@ internal class AppSessionEffects(
             (ownSeatView.hasDrawnTile && ownSeatView.drawnTile == tileType)
         if (!hasTile) return false
 
+        if (kind == SessionKind.FreePlay && freePlayPresenter.preview(Choice.discard(tileType), visualId)) return false
         if (visualId >= 0) table.preferVisualForNextMatch(visualId)
         if (!activePlayHost.submitDiscard(tileType, null, isDrawn)) return false
         if (onlineCoordinator.onlineHost == null) freePlayHost.onHumanBoardApplied()
@@ -247,6 +258,7 @@ internal class AppSessionEffects(
         val activePlayHost = sessionRegistry.playHost
         val view = activePlayHost.tableView ?: return false
         if (!view.isHumanInteractiveTurn) return false
+        if (kind == SessionKind.FreePlay && freePlayPresenter.preview(choice)) return false
         if (!activePlayHost.submitChoice(choice)) return false
         if (onlineCoordinator.onlineHost == null) freePlayHost.onHumanBoardApplied()
         return true

@@ -260,6 +260,12 @@ class NonHumanTurnStepper(
         reactionWindow = null
     }
 
+    fun resetStudy() {
+        clearTiming()
+        idleGate.reset()
+        pauseUntilNextIdle = true
+    }
+
     private fun clearTiming() {
         clearDecision()
         clearReactionWindow()

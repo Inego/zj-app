@@ -22,6 +22,7 @@ data class BoardHitBoxes(
     val hand: List<HandHit>,
     val claim: List<ClaimActionPanel.ButtonHit>,
     val hint: HintButtonOverlay.Hit?,
+    val study: List<inego.zungjunggame.render.hint.StudyCell> = emptyList(),
 )
 
 /**
@@ -75,13 +76,11 @@ class PlayTableView(
     )
 
     /**
-     * Board chrome the player can drag out of the way: the HINT button and the
-     * claim/action row, in tap order (the HINT button is what a tap there hits
-     * first — see the board tap handling), so a press grabs exactly the
-     * block a tap would have acted on.
+     * Board chrome the player can drag out of the way: study, HINT and the
+     * claim/action row, in tap order so the topmost block gets the press.
      */
     private val parkChrome = ParkChromeGroup(
-        listOf(hintButton, claimPanel),
+        listOf(hintButton.study, hintButton, claimPanel),
     )
 
     /** Accent outline on the live-wall marker (tutorial focus). */
@@ -247,10 +246,11 @@ class PlayTableView(
     ): BoardHitBoxes {
         applyFrom(inputs)
         val live = interact == TableInteract.Play
+        val hoverBoard = live && !hintButton.study.blocksHover(pointerX, pointerY)
         pointerState.updateFromBoard(
             board = sceneMotion.board,
-            pointerWorldX = if (live) pointerX else Float.NaN,
-            pointerWorldY = if (live) pointerY else Float.NaN,
+            pointerWorldX = if (hoverBoard) pointerX else Float.NaN,
+            pointerWorldY = if (hoverBoard) pointerY else Float.NaN,
         )
         if (view == null || !viewport.isValid) {
             return BoardHitBoxes(pointerState.handHits.toList(), emptyList(), null)
@@ -289,7 +289,10 @@ class PlayTableView(
         } else {
             null
         }
-        return BoardHitBoxes(pointerState.handHits.toList(), claim, hint)
+        val study = if (hint != null) hintButton.study.layout(
+            inputs.hints, layout, hoveredChoiceForHint(),
+        ) else emptyList()
+        return BoardHitBoxes(pointerState.handHits.toList(), claim, hint.takeUnless { inputs.hints.study?.inspecting == true }, study)
     }
 
     /** World pose of the prompted hand tile (first match), or null when none is highlighted. */
@@ -396,6 +399,7 @@ class PlayTableView(
         parkChrome.cancelPark()
         claimPanel.clear()
         hintButton.clear()
+        hintButton.study.clear()
     }
 
     /**
@@ -473,8 +477,9 @@ class PlayTableView(
         val frame = resolveFrameLayout(view, viewport, live)
         sceneMotion.ensureReconciledForRender(view, frame)
 
-        val hoverX = if (live) pointerWorldX else Float.NaN
-        val hoverY = if (live) pointerWorldY else Float.NaN
+        val hoverBoard = live && !hintButton.study.blocksHover(pointerWorldX, pointerWorldY)
+        val hoverX = if (hoverBoard) pointerWorldX else Float.NaN
+        val hoverY = if (hoverBoard) pointerWorldY else Float.NaN
         pointerState.updateFromBoard(sceneMotion.board, hoverX, hoverY)
         if (overlayLeaderActive) {
             highlightedHandAnchor()?.visualId?.takeIf { it >= 0 }?.let { preferVisualForNextMatch(it) }

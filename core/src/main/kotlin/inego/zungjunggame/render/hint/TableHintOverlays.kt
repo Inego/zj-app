@@ -13,6 +13,26 @@ import inego.zungjunggame.render.tiles.TileDrawer
  * hand labels and the hover Omniscient breakdown popup.
  */
 object TableHintOverlays {
+    fun drawThreats(batch: SpriteBatch, hints: TableHintState, hits: List<HandHit>) {
+        val danger = hints.coach?.danger ?: return
+        val font = Fonts.small
+        for (hit in hits) {
+            val tier = danger[hit.tileType] ?: continue
+            val ink = when (tier) {
+                Danger.Safe -> inego.zungjunggame.render.ui.AppPalette.inkSage
+                Danger.Low -> inego.zungjunggame.render.ui.AppPalette.infoInkSoft
+                Danger.Caution -> inego.zungjunggame.render.ui.AppPalette.warningInk
+                Danger.High -> inego.zungjunggame.render.ui.AppPalette.dangerInk
+            }
+            val width = Fonts.textWidth(font, tier.name)
+            val scale = minOf(1f, hit.w * 0.95f / width)
+            Fonts.withFaceScale(font, scale) {
+                Fonts.drawText(batch, font, tier.name, hit.worldX - width * scale / 2,
+                    hit.worldY + hit.h * 0.66f + font.capHeight, ink)
+            }
+        }
+    }
+
     /**
      * Draw MC or Omniscient per-option labels above the human hand tiles.
      */

@@ -51,6 +51,9 @@ class NnPlayingEngine(
 
     fun fallbackRank(state: GameState, choices: ChoiceList): IntArray = fallback.rank(state, choices)
 
+    fun coachRank(state: GameState, choices: ChoiceList, evaluation: NnCoachEvaluation?): IntArray =
+        rankLegal(evaluation?.policyLogits, actions(state, choices)) ?: fallbackRank(state, choices)
+
     private fun actions(state: GameState, choices: ChoiceList): IntArray =
         IntArray(choices.size) { actionIndex(state, choices[it]) }
 

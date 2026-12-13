@@ -234,6 +234,7 @@ class FreePlayHost(
             is DealResult.Dealt -> {
                 breakdown.hide()
                 stopHint()
+                board.beginStudy(session.state, session.humanSeat)
                 warmSelectedPolicies()
                 publishTableApply(
                     if (result.restored) TableHandApply.Restored else TableHandApply.Reset,
@@ -333,6 +334,20 @@ class FreePlayHost(
     }
 
     /** Shared post-apply chrome for human / assist commits. */
+    fun rewind(replay: Boolean) {
+        if (sessionKind() != SessionKind.FreePlay) return
+        val state = session.state ?: return
+        if (!TableViewState.fromGameState(state, session.humanSeat).isHumanInteractiveTurn) return
+        if (!replay && !board.canUndo) return
+        stopHint()
+        nonHumanStepper.resetStudy()
+        if (replay) applyDealResult(session.replayHand())
+        else if (board.stepBack(state)) {
+            publishTableApply(TableHandApply.Restored)
+            persist()
+        }
+    }
+
     fun onHumanBoardApplied() {
         stopHint()
         nonHumanStepper.pauseUntilNextIdle = true

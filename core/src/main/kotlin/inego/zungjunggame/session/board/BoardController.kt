@@ -4,6 +4,7 @@ import inego.zungjunggame.audio.SoundCue
 import inego.zungjunggame.engine.Choice
 import inego.zungjunggame.engine.ChoiceKind
 import inego.zungjunggame.engine.ChoiceList
+import inego.zungjunggame.engine.GameStateUndo
 import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engines.PlayingEngine
 
@@ -36,6 +37,37 @@ class BoardController(
      */
     private val emitter: LocalEventEmitter = LocalEventEmitter.headless(),
 ) {
+    private var studyHand: GameState? = null
+    private var human = -1
+    private val history = ArrayList<GameStateUndo>()
+    private val decisions = ArrayList<Int>()
+    var revision = 0L
+        private set
+
+    fun beginStudy(state: GameState?, seat: Int) {
+        revision++
+        history.clear()
+        decisions.clear()
+        emitter.clear()
+        studyHand = state
+        human = seat
+    }
+
+    val canUndo get() = decisions.isNotEmpty()
+
+    fun stepBack(state: GameState): Boolean {
+        if (state !== studyHand) return false
+        if (!canUndo) return false
+        val index = decisions.removeAt(decisions.lastIndex)
+        revision++
+        emitter.clear()
+        while (history.size > index) {
+            val delta = history.removeAt(history.lastIndex)
+            state.undoChoice(delta)
+        }
+        return true
+    }
+
     /** Engine-legal choices for the current decision (ungated). */
     fun legalChoices(state: GameState): List<Choice> =
         state.enumerateChoices().asList()
@@ -56,7 +88,14 @@ class BoardController(
      */
     private fun commit(state: GameState, choice: Choice) {
         val before = emitter.capture(state)
-        state.applyChoice(choice)
+        revision++
+        if (state === studyHand) {
+            val decision = state.currentPlayer == human &&
+                !state.isTrivialPassOnlyReaction(state.enumerateChoices())
+            val delta = state.applyChoiceWithUndo(choice)
+            history.add(delta)
+            if (decision) decisions.add(history.lastIndex)
+        } else state.applyChoice(choice)
         emitter.emit(before, choice, state)
     }
 

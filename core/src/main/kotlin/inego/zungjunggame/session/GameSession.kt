@@ -140,6 +140,16 @@ class GameSession(
      *
      * @return what the caller should do with the table / setup UI.
      */
+    fun replayHand(): DealResult {
+        val old = state ?: return DealResult.Inactive
+        if (old.isTerminal()) return DealResult.Inactive
+        choiceRng = Random(dealSeed xor CHOICE_RNG_MIX)
+        _state = GameState.generateRandom(Random(dealSeed), old.eastSeat, old.allowChickenHands)
+        syncMatchContext()
+        persist()
+        return DealResult.Dealt(restored = false)
+    }
+
     fun dealHand(): DealResult {
         if (!gameActive) return DealResult.Inactive
         if (isGameComplete()) {

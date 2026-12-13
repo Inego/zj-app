@@ -126,6 +126,8 @@ class LocalEventEmitter(
     }
 
     /** Apply at most one paced step when the board is idle. */
+    fun clear() = sequencer.clear()
+
     fun tryPresent(boardIdle: Boolean): Boolean = sequencer.tryStep(boardIdle)
 
     /** True while a queued step still has to be applied or its idle pause spent. */

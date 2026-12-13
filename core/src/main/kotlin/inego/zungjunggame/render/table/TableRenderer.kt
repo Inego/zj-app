@@ -62,8 +62,9 @@ internal class TableRenderer(
         val seats = frame.seats
         val screenW = layout.screenW
         val screenH = layout.screenH
-        val hoverX = if (live) pointerWorldX else Float.NaN
-        val hoverY = if (live) pointerWorldY else Float.NaN
+        val hoverBoard = live && !hintButton.study.blocksHover(pointerWorldX, pointerWorldY)
+        val hoverX = if (hoverBoard) pointerWorldX else Float.NaN
+        val hoverY = if (hoverBoard) pointerWorldY else Float.NaN
         val humanDiscarding = view.isHumanDiscardTurn
         val humanClaiming = view.isHumanClaimTurn
         val humanActPanel = view.isHumanActOnHandPanel
@@ -222,7 +223,7 @@ internal class TableRenderer(
             )
         }
 
-        if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn) {
+        if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn && hints.study?.inspecting != true) {
             hintButton.render(
                 batch = batch,
                 rowRightX = seats.humanRightmostTileX,
@@ -271,6 +272,16 @@ internal class TableRenderer(
                 shutdownRemainingMs = status.shutdownRemainingMs,
                 shutdownMessage = status.shutdownMessage,
             )
+        }
+        if (inputs.hintsEnabled && live && hints.study != null && view.isHumanInteractiveTurn) {
+            val hover = claimPanel.hoveredChoice() ?: pointerState.hoveredHand?.let {
+                inego.zungjunggame.engine.Choice.discard(it.tileType)
+            }
+            val cells = hintButton.study.layout(hints, layout, hover, painting = true)
+            if (hints.study.threats) TableHintOverlays.drawThreats(batch, hints, handHits)
+            hintButton.drawStudy(batch, drawer, cells, pointerWorldX, pointerWorldY)
+        } else {
+            hintButton.study.clear()
         }
     }
 

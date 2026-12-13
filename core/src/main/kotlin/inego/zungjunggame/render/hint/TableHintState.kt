@@ -14,13 +14,15 @@ import inego.zungjunggame.hints.OmniscientHintArmSnapshot
  * data without mutating hint state mid-paint.
  */
 data class TableHintState(
+    val study: StudyState? = null,
+    val coach: NeuralCoachDetails? = null,
     val ui: HintUi = HintUi.Off,
     val mcArms: List<McHintArmSnapshot> = emptyList(),
     val omniscientArms: List<OmniscientHintArmSnapshot> = emptyList(),
     val omniscientEvalsPerSec: Float = 0f,
 ) {
     val isEmpty: Boolean
-        get() = ui is HintUi.Off && mcArms.isEmpty() && omniscientArms.isEmpty()
+        get() = study == null && coach == null && ui is HintUi.Off && mcArms.isEmpty() && omniscientArms.isEmpty()
 
     val hasArms: Boolean
         get() = mcArms.isNotEmpty() || omniscientArms.isNotEmpty()
@@ -80,7 +82,7 @@ data class TableHintState(
                 }
             }
         }
-        return TableHintState(
+        return copy(
             ui = nextUi,
             mcArms = nextMc,
             omniscientArms = nextOmni,
