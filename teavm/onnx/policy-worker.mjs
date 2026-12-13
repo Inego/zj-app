@@ -69,6 +69,34 @@ async function download(url, report) {
     return bytes;
 }
 
+// See add_policy_view in export_onnx_policy.py. ORT executes unfetched
+// branches too, so load just the policy graph for ordinary play.
+function policyView(model) {
+    const tail = new TextDecoder().decode(model.subarray(-512));
+    const marker = 'ZJVIEW1:';
+    const start = tail.lastIndexOf(marker);
+    if (start < 0) return null;
+    const [hex, ...parts] = tail.slice(start + marker.length).split(':');
+    const header = Uint8Array.from(hex.match(/../g), pair => parseInt(pair, 16));
+    const runs = parts.map(part => {
+        const [i, n] = part.split(',').map(Number);
+        if (!(i >= 0 && n > 0 && i + n <= model.length)) throw new Error('Invalid policy view');
+        return model.subarray(i, i + n);
+    });
+    const size = runs.reduce((n, run) => n + run.length, header.length);
+    if (size > model.length) throw new Error('Invalid policy length');
+    const bytes = new Uint8Array(size);
+    bytes.set(header);
+    let offset = header.length;
+    for (const run of runs) {
+        bytes.set(run, offset);
+        offset += run.length;
+    }
+    return bytes;
+}
+
+const openSession = bytes => ort.InferenceSession.create(bytes, {executionProviders: ['wasm']});
+const policyOutputs = ['policy_logits'];
 const ready = (async () => {
     const sizes = await readAssetSizes();
     const modelName = decodeURIComponent(modelUrl.pathname.split('/').pop() || '');
@@ -89,27 +117,43 @@ const ready = (async () => {
     postProgress('start', done, total);
 
     ort.env.wasm.wasmBinary = wasm;
-    const session = await ort.InferenceSession.create(model, {
-        executionProviders: ['wasm'],
-    });
+    const view = policyView(model);
+    const session = await openSession(view ?? model);
+    let full;
+    const coach = view ? () => (full ??= openSession(model)) : () => session;
     console.info('Neural policy: loaded ' + modelUrl.href + ' with ONNX Runtime Web CPU');
     self.postMessage({ready: true});
-    return session;
+    return {session, coach};
 })();
 
-self.onmessage = async ({data: {id, features}}) => {
+self.onmessage = async ({data: {id, features, mode = 'policy'}}) => {
     try {
-        const session = await ready;
+        const runtime = await ready;
+        const coaching = mode === 'coach';
+        const session = coaching ? await runtime.coach() : runtime.session;
         const input = new ort.Tensor('float32', features, [1, 96, 34]);
-        const {policy_logits} = await session.run({features: input});
+        const outputs = await session.run({features: input}, coaching ? session.outputNames : policyOutputs);
+        const {policy_logits} = outputs;
         if (policy_logits.dims.length !== 2 || policy_logits.dims[0] !== 1 ||
             policy_logits.dims[1] !== 76 || policy_logits.type !== 'float32') {
             throw new Error('Invalid V2 policy output');
         }
+        if (coaching) {
+            const logits = {};
+            const buffers = new Set();
+            for (const name of session.outputNames) {
+                const tensor = outputs[name];
+                if (tensor.type !== 'float32') throw new Error('Invalid coach output ' + name);
+                logits[name] = tensor.data;
+                buffers.add(tensor.data.buffer);
+            }
+            self.postMessage({id, logits}, [...buffers]);
+            return;
+        }
         const logits = policy_logits.data;
         self.postMessage({id, logits}, [logits.buffer]);
     } catch (error) {
-        self.postMessage({id, error: String(error)});
+        self.postMessage({id, mode, error: String(error)});
     }
 };
 

@@ -26,8 +26,11 @@ final class NativeOnnxPolicy {
     @JSBody(params = "array", script = "return array.length;")
     static native int length(JSObject array);
 
-    @JSBody(params = {"transport", "features", "callback"}, script = "transport.request(features, callback);")
-    static native void request(JSObject transport, JSObject features, Complete callback);
+    @JSBody(params = {"transport", "features", "mode", "callback"}, script = "transport.request(features, mode, callback);")
+    static native void request(JSObject transport, JSObject features, String mode, Complete callback);
+
+    @JSBody(params = {"outputs", "name"}, script = "return outputs[name] || null;")
+    static native JSObject output(JSObject outputs, String name);
 
     @JSBody(params = "transport", script = "return transport.state ? transport.state() : null;")
     static native JSObject state(JSObject transport);

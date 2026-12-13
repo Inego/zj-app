@@ -32,6 +32,10 @@ class NnPlayingEngine(
     override fun selectIndex(state: GameState, choices: ChoiceList): Int =
         botIndex(state, choices, rank(state, choices))
 
+    fun requestCoachEval(state: GameState, choices: ChoiceList, done: (NnCoachEvaluation?) -> Unit) {
+        runtime.requestCoach(V2PolicyFeatures.encode(state, choices), done)
+    }
+
     fun requestRank(state: GameState, choices: ChoiceList, done: (IntArray?) -> Unit) {
         if (choices.size <= 1) {
             done(IntArray(choices.size))
