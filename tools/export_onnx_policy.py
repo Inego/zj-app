@@ -1,6 +1,7 @@
 """Export the V2 play policy and check CPU inference against PyTorch."""
 
 import argparse
+import json
 from pathlib import Path
 import sys
 
@@ -13,7 +14,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--training-dir", type=Path, required=True)
 parser.add_argument("--checkpoint", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
-parser.add_argument("--full-heads", action="store_true", help="Export v2.2 coaching outputs")
+parser.add_argument("--full-heads", action="store_true", help="Export all checkpoint heads (v2.2 through v2.4)")
+parser.add_argument("--baseline", type=Path, help="Previous schema reference for policy parity and size")
 args = parser.parse_args()
 sys.path.insert(0, str(args.training_dir))
 
@@ -34,11 +36,12 @@ OUTPUTS = {
 
 
 class PlayPolicy(torch.nn.Module):
-    def __init__(self, model, full, belief):
+    def __init__(self, model, full, belief, coach):
         super().__init__()
         self.model = model
         self.belief = belief
-        self.names = list(OUTPUTS)[:8 if belief is not None else 4 if full else 1]
+        self.coach = coach
+        self.names = list(OUTPUTS)[:None if coach is not None else 8 if belief is not None else 4 if full else 1]
 
     def forward(self, features):
         if len(self.names) == 1:
@@ -46,6 +49,9 @@ class PlayPolicy(torch.nn.Module):
         out, tokens, pools = self.model.forward_with_context(features)
         if self.belief is not None:
             out.update(self.belief(tokens, pools))
+        if self.coach is not None:
+            base = torch.cat([out["opp_tenpai_logits"], out["opp_over_25_any_logits"]], 1)
+            out.update(self.coach(tokens, pools, out["deal_in_logits"], base))
         return tuple(out[name] for name in self.names)
 
 
@@ -64,7 +70,19 @@ def compact(graph):
             concats[node.output[0], axis] = inputs
 
     names = {}
+    constants = {}
+    keep = []
+    for i, tensor in enumerate(graph.initializer):
+        names[tensor.name] = f"w{i}"
+        tensor.name = f"w{i}"
     for node in graph.node:
+        if node.op_type == "Constant":
+            key = node.attribute[0].SerializeToString()
+            if key in constants:
+                names[node.output[0]] = constants[key]
+                continue
+            constants[key] = f"t{len(names)}"
+        keep.append(node)
         node.ClearField("name")
         for i, name in enumerate(node.input):
             node.input[i] = names.get(name, name)
@@ -72,6 +90,8 @@ def compact(graph):
             if name and name not in OUTPUTS:
                 names[name] = f"t{len(names)}"
                 node.output[i] = names[name]
+    del graph.node[:]
+    graph.node.extend(keep)
 
 
 def main():
@@ -85,7 +105,28 @@ def main():
     if args.full_heads and checkpoint.get("belief_state_dict") is not None:
         belief = BeliefAuxHeads(model.arch.width)
         belief.load_state_dict(checkpoint["belief_state_dict"], strict=True)
-    policy = PlayPolicy(model, args.full_heads, belief).eval()
+    coach = None
+    props = {"zj.policy_schema": "v2.2" if args.full_heads else "v2.1"}
+    if args.full_heads and "coach_state_dict" in checkpoint:
+        from coach_heads import CoachAuxHeads
+        if belief is None or not args.baseline:
+            raise ValueError("Coach export requires belief weights and --baseline")
+        props["zj.policy_schema"] = "v2.3"
+        for key in ("self_pattern_ids", "opp_pattern_ids"):
+            props["zj." + key] = json.dumps(checkpoint[key])
+        p, q = len(checkpoint["self_pattern_ids"]), len(checkpoint["opp_pattern_ids"])
+        coach = CoachAuxHeads.from_checkpoint(model.arch.width, checkpoint)
+        OUTPUTS.update(self_pattern_uncond_logits=(1,p), self_pattern_cond_logits=(1,p),
+                       deal_in_over_25_logits=(1,34), deal_in_payment_pred=(1,34),
+                       deal_in_extra_liability_pred=(1,34), opp_pattern_logits=(1,3,q))
+        if "self_combos" in checkpoint:
+            combos = checkpoint["self_combos"]
+            if combos != json.loads((args.training_dir / "self_combos.json").read_text()):
+                raise ValueError("Combo vocabulary mismatch")
+            props["zj.policy_schema"] = "v2.4"
+            props["zj.self_combos"] = json.dumps(combos, separators=(",", ":"))
+            OUTPUTS.update(self_combo_cond_logits=(1,len(combos)), self_win_logit=(1,1))
+    policy = PlayPolicy(model, args.full_heads, belief, coach).eval()
 
     rng = np.random.default_rng(52)
     sample = rng.integers(0, 256, (1, IN_CHANNELS, NUM_TILES)).astype(np.float32) / 255
@@ -102,14 +143,22 @@ def main():
         graph = onnx.load(temporary)
         if args.full_heads:
             compact(graph.graph)
-        schema = "v2.2" if args.full_heads else "v2.1"
-        onnx.helper.set_model_props(graph, {"zj.policy_schema": schema})
+        schema = props["zj.policy_schema"]
+        onnx.helper.set_model_props(graph, props)
         onnx.checker.check_model(graph)
         onnx.save(graph, temporary)
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         session = ort.InferenceSession(str(temporary), options, providers=["CPUExecutionProvider"])
+        if coach is not None:
+            original = ort.InferenceSession(str(args.baseline), options, providers=["CPUExecutionProvider"])
+            reference = "v2.3" if schema == "v2.4" else "v2.2"
+            if original.get_modelmeta().custom_metadata_map.get("zj.policy_schema") != reference:
+                raise ValueError(f"Expected a {reference} reference")
+            delta = temporary.stat().st_size - args.baseline.stat().st_size
+            if delta >= (100000 if schema == "v2.4" else 150000):
+                raise ValueError(f"Model grew by {delta} bytes")
         max_error = dict.fromkeys(policy.names, 0.0)
         with torch.no_grad():
             for target in [None, *range(NUM_TILES)]:
@@ -118,6 +167,10 @@ def main():
                     sample[:, 73, target] = 1
                 expected = policy(torch.from_numpy(sample))
                 actual = session.run(None, {"features": sample})
+                if coach is not None:
+                    old = original.run(["policy_logits"], {"features": sample})[0]
+                    if old.tobytes() != actual[0].tobytes():
+                        raise ValueError(f"Policy bits changed for target {target}")
                 for name, ref, result in zip(policy.names, expected, actual, strict=True):
                     if result.shape != OUTPUTS[name]:
                         raise ValueError(f"{name}: unexpected shape {result.shape}")
@@ -125,6 +178,8 @@ def main():
                     if not error < 5e-5:
                         raise ValueError(f"{name} target={target}: max error {error}")
                     max_error[name] = max(max_error[name], error)
+        if coach is not None:
+            print(f"Policy bit-identical to {reference} on all 35 cases, growth {delta} bytes")
         temporary.replace(args.output)
         print(f"Exported {model.arch.name} {schema} to {args.output} ({args.output.stat().st_size} bytes)")
         for name, error in max_error.items():

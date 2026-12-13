@@ -278,7 +278,7 @@ internal class TableRenderer(
                 inego.zungjunggame.engine.Choice.discard(it.tileType)
             }
             val cells = hintButton.study.layout(hints, layout, hover, painting = true)
-            if (hints.study.threats) TableHintOverlays.drawThreats(batch, hints, handHits)
+            if (hints.study.threats || hints.study.patterns) TableHintOverlays.drawThreats(batch, hints, handHits)
             hintButton.drawStudy(batch, drawer, cells, pointerWorldX, pointerWorldY)
         } else {
             hintButton.study.clear()

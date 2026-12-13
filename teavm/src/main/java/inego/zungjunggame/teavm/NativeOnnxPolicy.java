@@ -53,5 +53,8 @@ final class NativeOnnxPolicy {
     @JSBody(params = "transport", script = "transport.close();")
     static native void close(JSObject transport);
 
+    @JSBody(params = {"outputs", "key"}, script = "return outputs[key] || null;")
+    static native String metadata(JSObject outputs, String key);
+
     private NativeOnnxPolicy() {}
 }

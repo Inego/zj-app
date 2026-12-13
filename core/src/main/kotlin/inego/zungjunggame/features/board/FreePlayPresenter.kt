@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import inego.zungjunggame.engine.Choice
+import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.ChoiceKind
 import inego.zungjunggame.engine.ChoiceList
 import inego.zungjunggame.engine.DecisionType
@@ -139,12 +140,17 @@ class FreePlayPresenter(
             mode == HintMode.NONE || !TableViewState.fromGameState(state, hand.humanSeat).isHumanInteractiveTurn
         ) return
         when (action) {
+            StudyAction.First, StudyAction.Second, StudyAction.Third, StudyAction.Fourth -> {
+                val id = study.options(hintState.coach).getOrNull(action.ordinal - StudyAction.First.ordinal) ?: return
+                study = study.copy(focus = id.takeUnless { study.focus == id }, page = 0)
+            }
             StudyAction.Pin -> study = study.copy(pin = study.selected ?: return, page = 0)
             StudyAction.Next -> study = study.copy(page = study.page + 1)
-            StudyAction.Compare, StudyAction.Threats, StudyAction.Blind -> {
+            StudyAction.Compare, StudyAction.Patterns, StudyAction.Threats, StudyAction.Blind -> {
                 stopMcHintSearch()
                 study = when (action) {
                     StudyAction.Compare -> study.copy(compare = !study.compare, blind = false)
+                    StudyAction.Patterns -> study.copy(patterns = !study.patterns, focus = null, page = 0)
                     StudyAction.Threats -> study.copy(threats = !study.threats)
                     else -> study.copy(compare = true, blind = !study.blind)
                 }
@@ -178,7 +184,24 @@ class FreePlayPresenter(
             }
             PublicSeat(melds, state.discards[other].toList())
         }
-        study = study.copy(previews = legal.associateWith { StudyPreview.forChoice(state, seat, it) }, seats = seats)
+        val player = state.players[seat]
+        val excluded = buildSet {
+            if (!state.allowChickenHands) add(PatternIds.CHICKEN_HAND)
+            val chow = player.openChows.any { it > 0 }
+            val set = player.pungsKongs.any { it != PlayerState.PK_NONE }
+            if (chow) add(PatternIds.ALL_TRIPLETS)
+            if (set) add(PatternIds.ALL_SEQUENCES)
+            if (chow || player.pungsKongs.any { it == PlayerState.PK_OPEN_PUNG || it == PlayerState.PK_OPEN_KONG })
+                add(PatternIds.CONCEALED_HAND)
+            if (chow || set) {
+                add(PatternIds.SEVEN_PAIRS)
+                add(PatternIds.NINE_GATES)
+                add(PatternIds.THIRTEEN_TERMINALS)
+            }
+        }
+        val previews = legal.associateWith { StudyPreview.forChoice(state, seat, it, study.patterns) }
+        study = study.copy(hand = player.concealed.toList(), excluded = excluded, previews = previews,
+            exactOptions = if (study.patterns) previews.values.winningOptions() else emptyList(), seats = seats)
         val choices = BoardController.toChoiceList(legal)
         when (mode) {
             is HintMode.Neural -> showNeuralHint(mode, hand, state, choices)
@@ -567,7 +590,7 @@ class FreePlayPresenter(
     fun stopMcHintSearch() {
         decisionRevision = -1L
         selectedVisualId = -1
-        study = StudyState(compare = study.compare, blind = study.blind, threats = study.threats)
+        study = StudyState(compare = study.compare, blind = study.blind, threats = study.threats, patterns = study.patterns)
         neuralHintRequest = null
         mcHintSearch.stop()
         mcHintSearch.clearSnapshot()

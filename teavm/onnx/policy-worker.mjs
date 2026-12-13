@@ -69,6 +69,47 @@ async function download(url, report) {
     return bytes;
 }
 
+// ORT Web omits custom metadata. Decode only ModelProto.metadata_props (field 14).
+function modelMetadata(bytes) {
+    const text = new TextDecoder();
+    function fields(data, visit) {
+        let pos = 0;
+        function integer() {
+            let value = 0;
+            for (let shift = 0; shift < 64 && pos < data.length; shift += 7) {
+                const byte = data[pos++];
+                value += (byte & 127) * 2 ** shift;
+                if (byte < 128) return value;
+            }
+            throw new Error('Invalid ONNX varint');
+        }
+        while (pos < data.length) {
+            const tag = integer();
+            switch (tag & 7) {
+                case 0: integer(); break;
+                case 1: pos += 8; break;
+                case 5: pos += 4; break;
+                case 2: {
+                    const length = integer();
+                    visit(tag >>> 3, data.subarray(pos, pos + length));
+                    pos += length;
+                    break;
+                }
+                default: throw new Error('Invalid ONNX field');
+            }
+        }
+    }
+    const result = {};
+    fields(bytes, (field, entry) => {
+        if (field !== 14) return;
+        const pair = [];
+        fields(entry, (index, value) => { pair[index] = text.decode(value); });
+        if (['zj.policy_schema', 'zj.self_pattern_ids', 'zj.opp_pattern_ids', 'zj.self_combos'].includes(pair[1]))
+            result[pair[1]] = pair[2];
+    });
+    return result;
+}
+
 const policyOutputs = ['policy_logits'];
 const ready = (async () => {
     const sizes = await readAssetSizes();
@@ -89,16 +130,19 @@ const ready = (async () => {
     done += model.byteLength;
     postProgress('start', done, total);
 
+    const metadata = modelMetadata(model);
+    if (!['v2.1', 'v2.2', 'v2.3', 'v2.4'].includes(metadata['zj.policy_schema']))
+        throw new Error('Unsupported V2 policy schema');
     ort.env.wasm.wasmBinary = wasm;
     const session = await ort.InferenceSession.create(model, {executionProviders: ['wasm']});
     console.info('Neural policy: loaded ' + modelUrl.href + ' with ONNX Runtime Web CPU');
     self.postMessage({ready: true});
-    return session;
+    return {session, metadata};
 })();
 
 self.onmessage = async ({data: {id, features, mode = 'policy'}}) => {
     try {
-        const session = await ready;
+        const {session, metadata} = await ready;
         const coaching = mode === 'coach';
         const input = new ort.Tensor('float32', features, [1, 96, 34]);
         const outputs = await session.run({features: input}, coaching ? session.outputNames : policyOutputs);
@@ -108,7 +152,7 @@ self.onmessage = async ({data: {id, features, mode = 'policy'}}) => {
             throw new Error('Invalid V2 policy output');
         }
         if (coaching) {
-            const logits = {};
+            const logits = {...metadata};
             const buffers = new Set();
             for (const name of session.outputNames) {
                 const tensor = outputs[name];

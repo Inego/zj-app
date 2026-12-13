@@ -6,14 +6,16 @@ data class StudyPreview(
     val improving: Map<Int, Int> = emptyMap(),
     val waits: List<ScoredWait> = emptyList(),
     val followUp: Int? = null,
+    val lines: List<Line> = emptyList(),
     val win: HandScoreDetails? = null,
 ) {
+    data class Line(val draw: Int, val drawUnseen: Int, val discard: Int, val wait: ScoredWait)
     val unseen = improving.values.sum()
     val patterns = (waits.flatMap { it.components + it.claimComponents } + win?.components.orEmpty())
         .distinctBy { it.id }
 
     companion object {
-        fun forChoice(state: GameState, seat: Int, choice: Choice): StudyPreview {
+        fun forChoice(state: GameState, seat: Int, choice: Choice, explore: Boolean = false): StudyPreview {
             val hand = state.players[seat].copy()
             val unseen = state.unknownTileCountsByPlayer[seat]
             val x = choice.payload
@@ -54,7 +56,32 @@ data class StudyPreview(
                     }
                     hand.concealed[tile]--
                 }
-                return StudyPreview(base, improvements, waits, discard)
+                val lines = mutableListOf<Line>()
+                if (explore && base == 1) for (draw in improvements.keys) {
+                    hand.concealed[draw]++
+                    for (drop in hand.concealed.indices) {
+                        if (drop == draw || hand.concealed[drop] == 0) continue
+                        hand.concealed[drop]--
+                        hand.activeConcealedTileCount = -1
+                        if (DeficiencyFast.handDeficiencyFast(hand) == 0) {
+                            for (last in unseen.indices) {
+                                val left = unseen[last] - if (last == draw) 1 else 0
+                                if (left <= 0) continue
+                                hand.concealed[last]++
+                                hand.activeConcealedTileCount = -1
+                                if (DeficiencyFast.handDeficiencyFast(hand) == -1) {
+                                    val wait = DiscardWaits.completion(hand, seat, state.eastSeat,
+                                        state.allowChickenHands, last, left)
+                                    if (wait.score > 0) lines += Line(draw, unseen[draw], drop, wait)
+                                }
+                                hand.concealed[last]--
+                            }
+                        }
+                        hand.concealed[drop]++
+                    }
+                    hand.concealed[draw]--
+                }
+                return StudyPreview(base, improvements, waits, discard, lines)
             }
             if (choice.kind !in listOf(ChoiceKind.Chow, ChoiceKind.Pung, ChoiceKind.Keep)) return assess(null)
             return hand.concealed.indices.filter { hand.concealed[it] > 0 }.map {

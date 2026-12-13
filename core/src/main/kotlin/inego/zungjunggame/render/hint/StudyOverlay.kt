@@ -189,6 +189,11 @@ object StudyOverlay {
             add(Row("Relative readiness · " + order.joinToString(" > ") { sides[it] }, ink = AppPalette.inkMuted))
         }
         val t = pick?.takeIf { it.kind == ChoiceKind.Discard }?.tile()
+        if (t != null && coach?.severe?.contains(t) == true)
+            add(Row("Higher potential cost", ink = AppPalette.warningInk))
+        coach?.suspected?.forEachIndexed { i, ids ->
+            if (ids.isNotEmpty()) add(Row(sides[i] + " · possible " + ids.joinToString(" / ") { HandsTableText.patternName(it) }))
+        }
         val order = coach?.wants?.get(t)
         if (order == null) {
             if (coach?.wants?.isNotEmpty() == true) add(Row("Hover or hold a discard to rank seats"))
@@ -209,6 +214,61 @@ object StudyOverlay {
         add(Row("Safe means very low immediate risk, never a guarantee.", ink = AppPalette.inkMuted))
     }
 
+    private fun patternRows(s: StudyState, candidate: Choice?, empty: Boolean, exact: Boolean) = buildList<Row> {
+        val selected = s.focus
+        if (empty) add(Row("No scoring combinations available yet"))
+        else if (selected == null) add(Row(if (exact) "Choose a combination to see winning tiles" else
+            "Ranked among wins · choose a prospect to see supporting tiles"))
+        else if (selected.ids.isEmpty()) add(Row("Other combinations have varying point totals"))
+        else {
+            val ids = selected.ids
+            for (move in candidate?.let { listOf(it) } ?: s.previews.keys) {
+                val preview = s.previews[move] ?: continue
+                val title = heading("", move, null)
+                val start = size
+                fun show(wait: ScoredWait, line: StudyPreview.Line?) {
+                    val draw = wait.components.combo(wait.score) == selected
+                    val claim = wait.claimComponents.combo(wait.claimScore) == selected
+                    if (!draw && !claim) return
+                    val how = when {
+                        !claim -> "draw only"
+                        !draw -> "claim only"
+                        else -> "win"
+                    }
+                    val steps = buildList {
+                        addAll(title.faces)
+                        preview.followUp?.let { add(StudyFaces(emptyList(), "discard")); add(StudyFaces(listOf(it))) }
+                        if (line != null) {
+                            add(StudyFaces(emptyList(), "draw"))
+                            add(StudyFaces(listOf(line.draw), "×${line.drawUnseen} · discard"))
+                            add(StudyFaces(listOf(line.discard)))
+                        }
+                        add(StudyFaces(emptyList(), how))
+                        add(StudyFaces(listOf(wait.tileType), "×${wait.unseen} unseen"))
+                    }
+                    add(Row(title.text.trimStart(' ', '·'), faces = steps))
+                }
+                preview.waits.forEach { show(it, null) }
+                preview.lines.forEach { show(it.wait, it) }
+                if (size > start) continue
+                val open = move.kind in listOf(ChoiceKind.Chow, ChoiceKind.Pung, ChoiceKind.Kong, ChoiceKind.PromoteKong)
+                val note = when {
+                    preview.win != null -> if (preview.win.components.combo(preview.win.totalScore) == selected)
+                        "Scores now" else "Absent"
+                    open && ids.any { it in listOf(PatternIds.CONCEALED_HAND, PatternIds.SEVEN_PAIRS,
+                        PatternIds.NINE_GATES, PatternIds.THIRTEEN_TERMINALS) } -> "Breaks combination"
+                    move.kind == ChoiceKind.Chow && PatternIds.ALL_TRIPLETS in ids -> "Breaks combination"
+                    open && move.kind != ChoiceKind.Chow && PatternIds.ALL_SEQUENCES in ids -> "Breaks combination"
+                    exact -> "Leaves this winning line"
+                    move.kind == ChoiceKind.Discard && move.tile() in s.contributors() -> "Drops a supporting tile"
+                    else -> continue
+                }
+                add(title.copy(text = note + title.text, ink = AppPalette.warningInk))
+            }
+            if (isEmpty()) add(Row("Supporting tiles marked below · no exact line yet"))
+        }
+    }
+
     fun layout(hints: TableHintState, table: TableLayout, hover: Choice?): List<StudyCell> {
         val s = hints.study ?: return emptyList()
         val bounds = table.parkBounds
@@ -220,6 +280,7 @@ object StudyOverlay {
         val buttons = buildList {
             add(StudyAction.Compare to if (s.compare) "Exit Compare" else "Compare")
             add(StudyAction.Blind to "Blind Practice")
+            add(StudyAction.Patterns to "Patterns")
             if (s.neural) add(StudyAction.Threats to "Threats")
             if (s.compare && s.selected != null && s.selected != s.pin &&
                 (s.blind || s.selected.kind != ChoiceKind.Discard)
@@ -234,6 +295,7 @@ object StudyOverlay {
             val active = when (action) {
                 StudyAction.Compare -> s.compare
                 StudyAction.Blind -> s.blind
+                StudyAction.Patterns -> s.patterns
                 StudyAction.Threats -> s.threats
                 else -> false
             }
@@ -260,8 +322,10 @@ object StudyOverlay {
         val pages = mutableListOf<Pair<List<Row>, List<Row>>>()
         fun Row.hasTiles() = tiles.isNotEmpty() || faces.isNotEmpty()
         fun height(a: Row?, b: Row?) = if (a?.hasTiles() == true || b?.hasTiles() == true) tileLine else line
+        val options = if (s.patterns && !s.hidden) s.options(hints.coach) else emptyList()
+        var reserve = if (options.isEmpty()) 0f else line * (options.size + 1)
         fun paginate(first: List<Row>, second: List<Row> = emptyList()) {
-            val limit = (y - table.humanRowTopY - table.handH * 1.8f - h).coerceIn(tileLine * 2, line * 12)
+            val limit = (y - reserve - table.humanRowTopY - table.handH * 1.8f - h).coerceIn(tileLine * 2, line * 12)
             var start = 0
             var used = 0f
             for (i in 0 until maxOf(first.size, second.size)) {
@@ -308,8 +372,30 @@ object StudyOverlay {
         if (s.threats) {
             paginate(threats(s, hints.coach, candidate))
         }
+        val patternStart = pages.size
+        if (s.patterns && !s.hidden) {
+            val actions = listOf(StudyAction.First, StudyAction.Second, StudyAction.Third, StudyAction.Fourth)
+            val exact = s.previews.values.any { it.shanten <= 1 }
+            val selected = s.focus
+            options.forEachIndexed { i, combo ->
+                val name = combo.ids.joinToString(" + ") { id ->
+                    HandsTableText.patternName(id, combo.honors.coerceAtLeast(1))
+                }.ifEmpty { "Other combinations" }
+                val points = if (combo.score > 0) " · ${combo.score} pts" else ""
+                val prob = hints.coach?.prospects?.get(combo)
+                val label = name + points + if (prob.isNullOrEmpty()) "" else " · $prob"
+                cells += StudyCell(Rect(x, y - line, width, line), label, actions[i], selected == combo)
+                y -= line
+            }
+            selected?.ids?.forEachIndexed { i, id ->
+                row(Row("Reference · " + HandsTableText.patternName(id), id), i, selected.ids.size)
+            }
+            if (!selected?.ids.isNullOrEmpty()) y -= line
+            reserve = 0f
+            paginate(patternRows(s, candidate, options.isEmpty(), exact))
+        }
         if (pages.isEmpty()) return cells
-        val page = s.page % pages.size
+        val page = (s.page + if (s.focus != null) patternStart else 0) % pages.size
         val (first, second) = pages[page]
         val columns = if (page < comparisonPages) 2 else 1
         for (i in 0 until maxOf(first.size, second.size)) {

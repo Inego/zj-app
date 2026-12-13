@@ -36,7 +36,7 @@ internal class WebOrtInference private constructor(private val transport: JSObje
 
     override fun requestCoach(features: FloatArray, done: (NnCoachEvaluation?) -> Unit) {
         submit(features, "coach", done) { outputs ->
-            NnCoachEvaluation.read { name -> NativeOnnxPolicy.output(outputs, name)?.let(::floats) }
+            NnCoachEvaluation.read({ NativeOnnxPolicy.metadata(outputs, it) }) { name -> NativeOnnxPolicy.output(outputs, name)?.let(::floats) }
         }
     }
 

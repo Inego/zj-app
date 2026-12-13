@@ -355,7 +355,9 @@ internal object ClaimScenarioStates {
         repeat(2) { stock.take(staleTile) }
         you[staleTile] = 2
 
-        val singles = (0 until NUM_TILE_TYPES).filter { it != staleTile }.shuffled(rng)
+        // Reserve the pending honor before the singles can consume every honor type.
+        val freshTile = stock.take((NUM_SUITED_TILES until NUM_TILE_TYPES).filter { it != staleTile }.random(rng))
+        val singles = (0 until NUM_TILE_TYPES).filter { it != staleTile && it != freshTile }.shuffled(rng)
         repeat(11) { i ->
             val tile = singles[i]
             stock.take(tile)
@@ -363,13 +365,6 @@ internal object ClaimScenarioStates {
         }
 
         stock.take(staleTile)
-
-        val honorOptions = ArrayList<Int>(7)
-        for (t in NUM_SUITED_TILES until NUM_TILE_TYPES) {
-            if (you[t] == 0 && t != staleTile && stock.remaining(t) > 0) honorOptions += t
-        }
-        check(honorOptions.isNotEmpty()) { "no free honor for pending discard" }
-        val freshTile = stock.take(honorOptions[rng.nextInt(honorOptions.size)])
 
         val avoidRivers = you.copyOf().also { it[freshTile] = 1 }
         val youRiver = stock.takeRandom(avoid = avoidRivers)

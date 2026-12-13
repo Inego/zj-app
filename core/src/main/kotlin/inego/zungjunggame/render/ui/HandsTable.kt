@@ -88,6 +88,13 @@ object HandsTableText {
         }
     }
 
+    fun patternName(id: String, honors: Int = 1): String =
+        when (id) {
+            "pattern-3.1" -> L10n.format(id, honors)
+            "scoring-chicken-hand" -> "Patternless hands"
+            else -> L10n.get(id)
+        }
+
     /** The localized name of one scoring component. */
     fun componentName(c: HandScoreComponent): String =
         if (c.formatArgs.isEmpty()) L10n.get(c.id) else L10n.format(c.id, *c.formatArgs.toTypedArray())

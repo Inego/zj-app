@@ -14,20 +14,29 @@ import inego.zungjunggame.render.tiles.TileDrawer
  */
 object TableHintOverlays {
     fun drawThreats(batch: SpriteBatch, hints: TableHintState, hits: List<HandHit>) {
-        val danger = hints.coach?.danger ?: return
+        val study = hints.study ?: return
+        val danger = hints.coach?.danger.orEmpty()
+        val support = study.contributors()
         val font = Fonts.small
         for (hit in hits) {
+            if (hit.tileType in support) {
+                val mark = "+"
+                Fonts.drawText(batch, font, mark, hit.worldX - Fonts.textWidth(font, mark) / 2,
+                    hit.worldY + hit.h * 0.62f, inego.zungjunggame.render.ui.AppPalette.accent)
+            }
+            if (!study.threats) continue
             val tier = danger[hit.tileType] ?: continue
+            val label = tier.name + if (hit.tileType in hints.coach?.severe.orEmpty()) " !" else ""
             val ink = when (tier) {
                 Danger.Safe -> inego.zungjunggame.render.ui.AppPalette.inkSage
                 Danger.Low -> inego.zungjunggame.render.ui.AppPalette.infoInkSoft
                 Danger.Caution -> inego.zungjunggame.render.ui.AppPalette.warningInk
                 Danger.High -> inego.zungjunggame.render.ui.AppPalette.dangerInk
             }
-            val width = Fonts.textWidth(font, tier.name)
+            val width = Fonts.textWidth(font, label)
             val scale = minOf(1f, hit.w * 0.95f / width)
             Fonts.withFaceScale(font, scale) {
-                Fonts.drawText(batch, font, tier.name, hit.worldX - width * scale / 2,
+                Fonts.drawText(batch, font, label, hit.worldX - width * scale / 2,
                     hit.worldY + hit.h * 0.66f + font.capHeight, ink)
             }
         }
