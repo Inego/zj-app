@@ -69,33 +69,6 @@ async function download(url, report) {
     return bytes;
 }
 
-// See add_policy_view in export_onnx_policy.py. ORT executes unfetched
-// branches too, so load just the policy graph for ordinary play.
-function policyView(model) {
-    const tail = new TextDecoder().decode(model.subarray(-512));
-    const marker = 'ZJVIEW1:';
-    const start = tail.lastIndexOf(marker);
-    if (start < 0) return null;
-    const [hex, ...parts] = tail.slice(start + marker.length).split(':');
-    const header = Uint8Array.from(hex.match(/../g), pair => parseInt(pair, 16));
-    const runs = parts.map(part => {
-        const [i, n] = part.split(',').map(Number);
-        if (!(i >= 0 && n > 0 && i + n <= model.length)) throw new Error('Invalid policy view');
-        return model.subarray(i, i + n);
-    });
-    const size = runs.reduce((n, run) => n + run.length, header.length);
-    if (size > model.length) throw new Error('Invalid policy length');
-    const bytes = new Uint8Array(size);
-    bytes.set(header);
-    let offset = header.length;
-    for (const run of runs) {
-        bytes.set(run, offset);
-        offset += run.length;
-    }
-    return bytes;
-}
-
-const openSession = bytes => ort.InferenceSession.create(bytes, {executionProviders: ['wasm']});
 const policyOutputs = ['policy_logits'];
 const ready = (async () => {
     const sizes = await readAssetSizes();
@@ -117,20 +90,16 @@ const ready = (async () => {
     postProgress('start', done, total);
 
     ort.env.wasm.wasmBinary = wasm;
-    const view = policyView(model);
-    const session = await openSession(view ?? model);
-    let full;
-    const coach = view ? () => (full ??= openSession(model)) : () => session;
+    const session = await ort.InferenceSession.create(model, {executionProviders: ['wasm']});
     console.info('Neural policy: loaded ' + modelUrl.href + ' with ONNX Runtime Web CPU');
     self.postMessage({ready: true});
-    return {session, coach};
+    return session;
 })();
 
 self.onmessage = async ({data: {id, features, mode = 'policy'}}) => {
     try {
-        const runtime = await ready;
+        const session = await ready;
         const coaching = mode === 'coach';
-        const session = coaching ? await runtime.coach() : runtime.session;
         const input = new ort.Tensor('float32', features, [1, 96, 34]);
         const outputs = await session.run({features: input}, coaching ? session.outputNames : policyOutputs);
         const {policy_logits} = outputs;

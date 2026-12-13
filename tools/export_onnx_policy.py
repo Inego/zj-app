@@ -74,56 +74,6 @@ def compact(graph):
                 node.output[i] = names[name]
 
 
-def add_policy_view(model):
-    """Describe the policy subgraph as byte runs in the same ONNX file.
-
-    A fetch list alone still runs auxiliary kernels in ORT. Keep the ONNX
-    protobuf standard and store a small gather plan as the last metadata
-    value. Only the protobuf header (different graph length) is new.
-    """
-    graph = model.graph
-    needed = {"policy_logits"}
-    for node in reversed(graph.node):
-        if needed.intersection(node.output):
-            needed.update(node.input)
-    view = onnx.ModelProto()
-    view.CopyFrom(model)
-    g = view.graph
-    del g.output[1:]
-    del g.node[:]
-    del g.initializer[:]
-    g.node.extend(n for n in graph.node if needed.intersection(n.output))
-    g.initializer.extend(t for t in graph.initializer if t.name in needed)
-    onnx.checker.check_model(view)
-
-    full = model.SerializeToString()
-    policy = view.SerializeToString()
-    # Individual protobuf fields are independent of their containing message.
-    # Coalesce adjacent fields so clients copy just a few contiguous runs.
-    fields = [onnx.GraphProto(node=[n]) for n in g.node]
-    fields.append(onnx.GraphProto(name=g.name))
-    fields.extend(onnx.GraphProto(initializer=[t]) for t in g.initializer)
-    fields.append(onnx.GraphProto(input=g.input, output=g.output))
-    header, body, tail = policy.partition(g.SerializeToString())
-    assert body
-    runs = []
-    cursor = 0
-    for block in [f.SerializeToString() for f in fields] + [tail]:
-        start = full.index(block, cursor)
-        if runs and start == cursor:
-            runs[-1][1] += len(block)
-        else:
-            runs.append([start, len(block)])
-        cursor = start + len(block)
-    spec = "ZJVIEW1:" + header.hex() + ":" + ":".join(f"{i},{n}" for i, n in runs)
-    model.metadata_props.add(key="zj.policy_view", value=spec)
-    data = model.SerializeToString()
-    if len(spec) > 512 or not data.endswith(spec.encode()) or (
-            header + b"".join(data[i:i+n] for i, n in runs) != policy):
-        raise ValueError("Could not encode policy view")
-    return policy
-
-
 def main():
     if FEATURE_SCHEMA != 1 or (IN_CHANNELS, NUM_TILES) != (96, 34):
         raise ValueError("The app requires V2 feature schema 1 (96 × 34)")
@@ -154,14 +104,12 @@ def main():
             compact(graph.graph)
         schema = "v2.2" if args.full_heads else "v2.1"
         onnx.helper.set_model_props(graph, {"zj.policy_schema": schema})
-        view = add_policy_view(graph) if args.full_heads else None
         onnx.checker.check_model(graph)
         onnx.save(graph, temporary)
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         session = ort.InferenceSession(str(temporary), options, providers=["CPUExecutionProvider"])
-        bot = ort.InferenceSession(view, options, providers=["CPUExecutionProvider"]) if view else None
         max_error = dict.fromkeys(policy.names, 0.0)
         with torch.no_grad():
             for target in [None, *range(NUM_TILES)]:
@@ -170,8 +118,6 @@ def main():
                     sample[:, 73, target] = 1
                 expected = policy(torch.from_numpy(sample))
                 actual = session.run(None, {"features": sample})
-                if bot is not None:
-                    np.testing.assert_array_equal(bot.run(["policy_logits"], {"features": sample})[0], actual[0])
                 for name, ref, result in zip(policy.names, expected, actual, strict=True):
                     if result.shape != OUTPUTS[name]:
                         raise ValueError(f"{name}: unexpected shape {result.shape}")
