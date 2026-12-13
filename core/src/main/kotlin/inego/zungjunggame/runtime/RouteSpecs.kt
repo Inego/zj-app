@@ -152,6 +152,7 @@ object RouteSpecs {
         RouteIds.SHADOW_RANKED_ATTEMPTS to RouteScrollCodec,
         RouteIds.SHADOW_RANKED_HANDS to RouteScrollCodec,
         RouteIds.NOTICES to NoticesCodec,
+        RouteIds.NOTICE_POPUP to NoticesCodec,
         RouteIds.LANGUAGE_PICKER to RouteScrollCodec,
         // The settings card's body scroll.
         RouteIds.SETTINGS to RouteScrollCodec,

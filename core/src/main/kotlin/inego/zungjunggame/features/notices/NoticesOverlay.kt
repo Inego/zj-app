@@ -125,7 +125,7 @@ class NoticesOverlay(
             PressTarget.Content -> {
                 val result = view.onPointerUp()
                 ModalVerdict(
-                    selectedId = result.linkHref?.takeIf { !compact && it == NoticeMarkup.LOAD_MORE },
+                    selectedId = result.linkHref?.takeUnless { compact && it == NoticeMarkup.LOAD_MORE },
                     settledScrollOffset = if (result.wasDrag) view.scrollY else null,
                 )
             }

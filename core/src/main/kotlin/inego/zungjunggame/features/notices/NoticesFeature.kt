@@ -84,6 +84,7 @@ object NoticesFeature {
                     overlay = popupOverlay(),
                     renderInput = popupInput,
                     camera = camera,
+                    state = routeUi.port(registered.key, NoticesCodec),
                 )
             },
             spec = RouteSpecs.specFor(popupRoute),
@@ -93,18 +94,23 @@ object NoticesFeature {
 }
 
 /**
- * Maps the notices card's close control to [Intent.Back], and the card's declared
- * back to the intent that takes its route down.
+ * Both cards open challenge links above the notice and dismiss through their own back policy.
  */
 object NoticesActions : RouteActions {
+    private const val OPEN_HANDS = "notices.openHands"
+    private const val PUBLIC_ID = "publicId"
     const val DISMISS = "notices.dismiss"
 
     /** Maps the control a completed press on the card resolved to its action. */
     fun actionFor(verdict: ModalVerdict): ComponentAction? =
-        if (verdict.close) ComponentAction(DISMISS) else null
+        if (verdict.close) ComponentAction(DISMISS)
+        else verdict.selectedId?.let(NoticeMarkup::handsId)?.let { publicId ->
+            ComponentAction(OPEN_HANDS, mapOf(PUBLIC_ID to publicId))
+        }
 
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
         DISMISS -> Intent.Back
+        OPEN_HANDS -> (action.payload[PUBLIC_ID] as? String)?.let { Intent.OpenShadowRankedHands(it) }
         else -> null
     }
 
