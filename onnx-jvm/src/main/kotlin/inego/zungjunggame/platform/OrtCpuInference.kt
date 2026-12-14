@@ -96,9 +96,9 @@ class OrtCpuInference private constructor(
         private val INPUT_SHAPE = longArrayOf(1, NnInference.CHANNELS.toLong(), NnInference.TILES.toLong())
         private val OUTPUT_SHAPE = longArrayOf(1, NnInference.ACTIONS.toLong())
 
-        private fun create(environment: OrtEnvironment, bytes: ByteArray): OrtSession {
+        private fun create(environment: OrtEnvironment, bytes: ByteArray, threads: Int): OrtSession {
             val session = OrtSession.SessionOptions().use { options ->
-                options.setIntraOpNumThreads(1)
+                options.setIntraOpNumThreads(threads)
                 environment.createSession(bytes, options)
             }
             try {
@@ -107,7 +107,7 @@ class OrtCpuInference private constructor(
                 require(session.inputNames == setOf(NnInference.FEATURES))
                 require(input?.type == OnnxJavaType.FLOAT && input.shape.contentEquals(INPUT_SHAPE))
                 require(output?.type == OnnxJavaType.FLOAT && output.shape.contentEquals(OUTPUT_SHAPE))
-                require(session.metadata.customMetadata["zj.policy_schema"] in setOf("v2.1", "v2.2", "v2.3", "v2.4"))
+                require(session.metadata.customMetadata["zj.policy_schema"] in setOf("v2.1", "v2.2", "v2.3", "v2.4", "v2.5"))
                 return session
             } catch (error: Exception) {
                 session.close()
@@ -117,17 +117,18 @@ class OrtCpuInference private constructor(
 
         @JvmStatic
         @JvmOverloads
-        fun install(logDecisionTime: Boolean = false, diagnosticsDir: File? = null) {
-            NnInference.open = { path -> open(path, logDecisionTime, diagnosticsDir) }
+        fun install(logDecisionTime: Boolean = false, diagnosticsDir: File? = null, gen540Threads: Int = 1) {
+            NnInference.open = { path -> open(path, logDecisionTime, diagnosticsDir, gen540Threads) }
         }
 
-        private fun open(path: String, logDecisionTime: Boolean, diagnosticsDir: File?): NnInference? {
+        private fun open(path: String, logDecisionTime: Boolean, diagnosticsDir: File?, gen540Threads: Int): NnInference? {
             val asset = Gdx.files.internal(path)
             if (!asset.exists()) return null
 
             return try {
                 val environment = OrtEnvironment.getEnvironment()
-                val session = create(environment, asset.readBytes())
+                val threads = if (path.substringAfterLast('/') == "v2-large-gen540.onnx") gen540Threads else 1
+                val session = create(environment, asset.readBytes(), threads)
                 try {
                     Gdx.app.log("Neural policy", "Loaded $path with ONNX Runtime CPU")
                     val model = path.substringAfterLast('/')

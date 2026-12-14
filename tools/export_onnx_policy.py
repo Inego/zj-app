@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--training-dir", type=Path, required=True)
 parser.add_argument("--checkpoint", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
-parser.add_argument("--full-heads", action="store_true", help="Export all checkpoint heads (v2.2 through v2.4)")
+parser.add_argument("--full-heads", action="store_true", help="Export all checkpoint heads (v2.2 through v2.5)")
 parser.add_argument("--baseline", type=Path, help="Previous schema reference for policy parity and size")
 args = parser.parse_args()
 sys.path.insert(0, str(args.training_dir))
@@ -36,11 +36,12 @@ OUTPUTS = {
 
 
 class PlayPolicy(torch.nn.Module):
-    def __init__(self, model, full, belief, coach):
+    def __init__(self, model, full, belief, coach, phase3):
         super().__init__()
         self.model = model
         self.belief = belief
         self.coach = coach
+        self.phase3 = phase3
         self.names = list(OUTPUTS)[:None if coach is not None else 8 if belief is not None else 4 if full else 1]
 
     def forward(self, features):
@@ -52,6 +53,12 @@ class PlayPolicy(torch.nn.Module):
         if self.coach is not None:
             base = torch.cat([out["opp_tenpai_logits"], out["opp_over_25_any_logits"]], 1)
             out.update(self.coach(tokens, pools, out["deal_in_logits"], base))
+        if self.phase3 is not None:
+            out.update(self.phase3.opponent(pools))
+            out.update(self.phase3.actions(tokens, pools, self.model.target_context(features, tokens),
+                                           out["self_combo_cond_logits"], frozen=out))
+            # Emit in training units to bound FP32 differences on large logits.
+            out["q_value"] = out["q_value"] / 25.0
         return tuple(out[name] for name in self.names)
 
 
@@ -126,7 +133,21 @@ def main():
             props["zj.policy_schema"] = "v2.4"
             props["zj.self_combos"] = json.dumps(combos, separators=(",", ":"))
             OUTPUTS.update(self_combo_cond_logits=(1,len(combos)), self_win_logit=(1,1))
-    policy = PlayPolicy(model, args.full_heads, belief, coach).eval()
+    phase3 = None
+    if args.full_heads and "ev_variant" in checkpoint:
+        from phase3_heads import Phase3Heads, OUTCOMES
+        if props["zj.policy_schema"] != "v2.4" or tuple(checkpoint["phase3_outcomes"]) != OUTCOMES:
+            raise ValueError("Expected Phase 2C and matching outcome order")
+        phase3 = Phase3Heads.from_checkpoint(model.arch, checkpoint)
+        OUTPUTS.update(q_value=(1,76), q_outcomes_logits=(1,76,3), q_combo_delta=(1,76,161),
+                       q_combo_cond_logits=(1,76,161), opp_win_logit=(1,3),
+                       opp_combo_cond_logits=(1,3,161))
+        props.update({"zj.policy_schema": "v2.5", "zj.q_outcomes": json.dumps(OUTCOMES),
+                      "zj.q_variant": checkpoint["ev_variant"], "zj.q_units": "25 points", "zj.q_point_scale": "25",
+                      "zj.q_noise_floor": "null", "zj.q_rollout_noise_p90": "37.5",
+                      "zj.q_rollout_worlds": "4", "zj.opp_seats": "[1,2,3]",
+                      "zj.phase3_outputs": json.dumps(list(OUTPUTS)[-6:])})
+    policy = PlayPolicy(model, args.full_heads, belief, coach, phase3).eval()
 
     rng = np.random.default_rng(52)
     sample = rng.integers(0, 256, (1, IN_CHANNELS, NUM_TILES)).astype(np.float32) / 255
@@ -153,11 +174,15 @@ def main():
         session = ort.InferenceSession(str(temporary), options, providers=["CPUExecutionProvider"])
         if coach is not None:
             original = ort.InferenceSession(str(args.baseline), options, providers=["CPUExecutionProvider"])
-            reference = "v2.3" if schema == "v2.4" else "v2.2"
+            reference = "v2.4" if phase3 else "v2.3" if schema == "v2.4" else "v2.2"
             if original.get_modelmeta().custom_metadata_map.get("zj.policy_schema") != reference:
                 raise ValueError(f"Expected a {reference} reference")
+            if phase3:
+                for key, value in original.get_modelmeta().custom_metadata_map.items():
+                    if key != "zj.policy_schema" and props.get(key) != value:
+                        raise ValueError(f"Changed metadata {key}")
             delta = temporary.stat().st_size - args.baseline.stat().st_size
-            if delta >= (100000 if schema == "v2.4" else 150000):
+            if phase3 is None and delta >= (100000 if schema == "v2.4" else 150000):
                 raise ValueError(f"Model grew by {delta} bytes")
         max_error = dict.fromkeys(policy.names, 0.0)
         with torch.no_grad():
