@@ -19,6 +19,7 @@ import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.hint.McHintLabels
 import inego.zungjunggame.render.hint.OmniscientHintLabels
+import inego.zungjunggame.render.hint.OptionGrade
 import inego.zungjunggame.render.table.ConnectorCurveDrawer
 import inego.zungjunggame.render.table.TurnStatusBanner
 import inego.zungjunggame.render.tiles.TileDrawer
@@ -208,6 +209,7 @@ class ClaimActionPanel(
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
         recommended: Collection<Choice> = emptyList(),
+        optionGrades: Map<Choice, OptionGrade> = emptyMap(),
         mcHintArms: List<McHintArmSnapshot> = emptyList(),
         omniscientHintArms: List<OmniscientHintArmSnapshot> = emptyList(),
         discardedTileX: Float = Float.NaN,
@@ -232,6 +234,7 @@ class ClaimActionPanel(
             pointerWorldX = pointerWorldX,
             pointerWorldY = pointerWorldY,
             recommended = recommended,
+            optionGrades = optionGrades,
             mcHintArms = mcHintArms,
             omniscientHintArms = omniscientHintArms,
             discardedTileX = discardedTileX,
@@ -257,6 +260,7 @@ class ClaimActionPanel(
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
         recommended: Collection<Choice> = emptyList(),
+        optionGrades: Map<Choice, OptionGrade> = emptyMap(),
         mcHintArms: List<McHintArmSnapshot> = emptyList(),
         omniscientHintArms: List<OmniscientHintArmSnapshot> = emptyList(),
         discardedTileX: Float = Float.NaN,
@@ -288,6 +292,7 @@ class ClaimActionPanel(
             pointerWorldX = pointerWorldX,
             pointerWorldY = pointerWorldY,
             recommended = recommended,
+            optionGrades = optionGrades,
             mcHintArms = mcHintArms,
             omniscientHintArms = omniscientHintArms,
             discardedTileX = discardedTileX,
@@ -452,6 +457,7 @@ class ClaimActionPanel(
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
         recommended: Collection<Choice> = emptyList(),
+        optionGrades: Map<Choice, OptionGrade> = emptyMap(),
         mcHintArms: List<McHintArmSnapshot> = emptyList(),
         omniscientHintArms: List<OmniscientHintArmSnapshot> = emptyList(),
         discardedTileX: Float = Float.NaN,
@@ -542,6 +548,7 @@ class ClaimActionPanel(
                 batch, hit, row.tileW, tileH, row.tileGap, row.padY, row.height,
                 hovered = hovered,
                 recommended = isRecommended,
+                grade = optionGrades[choice],
             )
             val omniArm = omniByChoice[choiceKey(choice)]
             if (omniArm != null) {
@@ -674,6 +681,7 @@ class ClaimActionPanel(
         buttonH: Float,
         hovered: Boolean,
         recommended: Boolean,
+        grade: OptionGrade? = null,
     ) {
         val left = hit.cx - hit.w * 0.5f
         val bottom = hit.cy - buttonH * 0.5f
@@ -733,6 +741,21 @@ class ClaimActionPanel(
             else -> t
         }
         UiPlate.drawPlate(batch, whitePixel, left, bottom, hit.w, buttonH, bg, border, borderT)
+        if (!recommended && grade != null) {
+            val barColor = when (grade) {
+                OptionGrade.Close -> AppPalette.infoInkSoft
+                OptionGrade.Caution -> AppPalette.warningInk
+                OptionGrade.Avoid -> AppPalette.danger
+                OptionGrade.Recommended, OptionGrade.Neutral -> null
+            }
+            if (barColor != null) {
+                val barH = max(Fonts.px(3.5f), borderT * 1.4f)
+                val barW = (hit.w - borderT * 2f).coerceAtLeast(0f)
+                batch.setColor(barColor)
+                batch.draw(whitePixel, left + borderT, bottom + buttonH - borderT - barH, barW, barH)
+                batch.setColor(Color.WHITE)
+            }
+        }
 
         val tilesBlockH = tileH * 1.12f
 

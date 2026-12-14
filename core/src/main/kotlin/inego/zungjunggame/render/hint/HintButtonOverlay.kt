@@ -80,6 +80,20 @@ class HintButtonOverlay(
         cells: List<StudyCell>, x: Float, y: Float,
     ) = StudyOverlay.draw(batch, chip, drawer, cells, x, y)
 
+    fun drawOptionBars(
+        batch: SpriteBatch,
+        grades: Map<inego.zungjunggame.engine.Choice, OptionGrade>,
+        hits: List<inego.zungjunggame.render.table.HandHit>,
+        pressedVisualId: Int,
+        hoveredVisualId: Int,
+        recommendedDiscardTypes: Set<Int>,
+        hoverLiftFraction: Float,
+        hoverScale: Float,
+    ) = TableHintOverlays.drawOptionBars(
+        batch, chip, grades, hits, pressedVisualId, hoveredVisualId,
+        recommendedDiscardTypes, hoverLiftFraction, hoverScale,
+    )
+
     fun clear() {
         targetHit = null
         slideFrom = null

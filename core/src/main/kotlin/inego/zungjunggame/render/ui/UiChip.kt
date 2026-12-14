@@ -76,6 +76,27 @@ class UiChip : Disposable {
         batch.setColor(Color.WHITE)
     }
 
+    /** Draw a crisp solid bar (with a 1px dark shadow underneath) using the chip texture's solid center. */
+    fun drawBar(
+        batch: SpriteBatch,
+        left: Float,
+        bottom: Float,
+        w: Float,
+        h: Float,
+        color: Color,
+    ) {
+        if (w <= 0f || h <= 0f) return
+        val tex = patch.texture
+        val cx = tex.width / 2
+        val cy = tex.height / 2
+        val shadowOffset = max(1f, h * 0.25f)
+        batch.setColor(0f, 0f, 0f, 0.45f)
+        batch.draw(tex, left, bottom - shadowOffset, w, h, cx, cy, 1, 1, false, false)
+        batch.setColor(color)
+        batch.draw(tex, left, bottom, w, h, cx, cy, 1, 1, false, false)
+        batch.setColor(Color.WHITE)
+    }
+
     override fun dispose() {
         patch.texture.dispose()
     }

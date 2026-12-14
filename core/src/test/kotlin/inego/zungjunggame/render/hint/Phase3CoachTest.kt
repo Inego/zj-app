@@ -1,8 +1,11 @@
 package inego.zungjunggame.render.hint
 
 import inego.zungjunggame.engine.Choice
+import inego.zungjunggame.engine.GameState
+import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.StudyPreview
 import inego.zungjunggame.engines.nn.NnCoachEvaluation
+import inego.zungjunggame.engines.nn.WinningCombo
 import inego.zungjunggame.engines.nn.actionIndex
 import inego.zungjunggame.render.table.TableLayout
 import inego.zungjunggame.render.table.TableLayoutEnv
@@ -260,13 +263,14 @@ class Phase3CoachTest {
     }
 
     @Test
-    fun stickyHoverKeepsHoveredLinksClickableUntilPointerLeavesBar() {
+    fun stickyHoverKeepsLastHoveredOptionUntilAnotherChoiceIsHovered() {
         val rec = Choice.discard(3)
         val risky = Choice.discard(5)
-        val legal = listOf(rec, risky)
+        val close = Choice.discard(6)
+        val legal = listOf(rec, risky, close)
         val baseCoach = NeuralCoachDetails.from(model("v2.5"), legal, 4)
         val coach = baseCoach.copy(
-            danger = mapOf(3 to Danger.Safe, 5 to Danger.Caution),
+            danger = mapOf(3 to Danger.Safe, 5 to Danger.Caution, 6 to Danger.Safe),
             wants = mapOf(5 to listOf(0, 1, 2)),
         )
         val study = StudyState(recommendation = rec, neural = true, previews = legal.associateWith { StudyPreview(2) })
@@ -275,33 +279,110 @@ class Phase3CoachTest {
         val hintHit = HintButtonOverlay.Hit(1100f, 180f, 80f, 36f)
         val panel = StudyPanel()
 
-        // 1. Hover risky tile at bottom of screen -> bar shows opponent threat links.
-        val onTile = panel.layout(hints, table, risky, painting = true, hintHit = hintHit, pointerX = 640f, pointerY = 90f) { 7f * it.length }
-        val linkCell = assertNotNull(onTile.firstOrNull { it.pageId == firstPattern })
+        // 1. Hover risky tile -> stays shown even when cursor moves anywhere on the board.
+        val onRisky = panel.layout(hints, table, risky, painting = true, hintHit = hintHit, pointerX = 640f, pointerY = 90f) { 7f * it.length }
+        assertNotNull(onRisky.firstOrNull { it.pageId == firstPattern })
+        val awayFromRisky = panel.layout(hints, table, null, painting = true, hintHit = hintHit, pointerX = 100f, pointerY = 300f) { 7f * it.length }
+        assertTrue(awayFromRisky.any { it.pageId == firstPattern })
 
-        // 2. Move cursor up through empty felt toward the bar (hover is now null) -> link stays alive.
-        val midAir = panel.layout(hints, table, null, painting = true, hintHit = hintHit, pointerX = 640f, pointerY = 350f) { 7f * it.length }
-        assertTrue(midAir.any { it.pageId == firstPattern })
+        // 2. Hover a linkless close alternative -> also stays shown when cursor moves onto empty felt.
+        val onClose = panel.layout(hints, table, close, painting = true, hintHit = hintHit, pointerX = 700f, pointerY = 90f) { 7f * it.length }
+        assertTrue(onClose.any { it.faces.any { f -> f.after.contains("close alternative") } })
+        val awayFromClose = panel.layout(hints, table, null, painting = true, hintHit = hintHit, pointerX = 200f, pointerY = 400f) { 7f * it.length }
+        assertTrue(awayFromClose.any { it.faces.any { f -> f.after.contains("close alternative") } })
 
-        // 3. Arrive on the link in the bar -> link stays clickable.
-        val onLink = panel.layout(
-            hints, table, null, painting = true, hintHit = hintHit,
-            pointerX = linkCell.rect.centerX, pointerY = linkCell.rect.centerY,
-        ) { 7f * it.length }
-        assertTrue(onLink.any { it.pageId == firstPattern })
-
-        // 4. Leave the bar without clicking -> reverts to resting recommendation.
-        val afterLeave = panel.layout(hints, table, null, painting = true, hintHit = hintHit, pointerX = 100f, pointerY = 300f) { 7f * it.length }
-        assertFalse(afterLeave.any { it.pageId == firstPattern })
-
-        // 5. Re-hover risky tile, tap a pattern link, move cursor away (e.g. to close Reference) -> info stays on risky tile until another tile is hovered.
-        val reHovered = panel.layout(hints, table, risky, painting = true, hintHit = hintHit, pointerX = 640f, pointerY = 90f) { 7f * it.length }
-        val link = assertNotNull(reHovered.firstOrNull { it.pageId == firstPattern })
-        assertTrue(panel.onParkPointerDown(link.rect.centerX, link.rect.centerY))
-        panel.onParkPointerUp(link.rect.centerX, link.rect.centerY)
-        val afterRefClose = panel.layout(hints, table, null, painting = true, hintHit = hintHit, pointerX = 1240f, pointerY = 690f) { 7f * it.length }
-        assertTrue(afterRefClose.any { it.pageId == firstPattern })
+        // 3. Hover recommended tile -> returns to recommended option's info.
         val hoverRec = panel.layout(hints, table, rec, painting = true, hintHit = hintHit, pointerX = 500f, pointerY = 90f) { 7f * it.length }
-        assertFalse(hoverRec.any { it.pageId == firstPattern })
+        assertFalse(hoverRec.any { it.faces.any { f -> f.after.contains("close alternative") } })
+    }
+
+    @Test
+    fun optionGradesMarksCloseDangerAndHidesInBlindMode() {
+        val rec = Choice.discard(0)
+        val close = Choice.discard(1)
+        val caution = Choice.discard(2)
+        val high = Choice.discard(3)
+        val quiet = Choice.discard(4)
+        val shantenDrop = Choice.discard(5)
+        val legal = listOf(rec, close, caution, high, quiet, shantenDrop)
+        val forecast = DecisionForecast(
+            actions = mapOf(
+                rec to ActionForecast(0.0f, CoachOutcomes(30, 50, 2), 2.0f, 0),
+                close to ActionForecast(-0.02f, CoachOutcomes(29, 51, 2), 1.5f, 1),
+                caution to ActionForecast(-0.04f, CoachOutcomes(28, 50, 2), 0.5f, 2),
+                high to ActionForecast(-0.20f, CoachOutcomes(20, 40, 10), -1.0f, 3),
+                quiet to ActionForecast(-0.04f, CoachOutcomes(28, 52, 2), -2.0f, 4),
+                shantenDrop to ActionForecast(-0.10f, CoachOutcomes(22, 50, 5), -2.5f, 5),
+            ),
+            pointScale = 25f,
+        )
+        val coach = NeuralCoachDetails(
+            danger = mapOf(
+                0 to Danger.Safe, 1 to Danger.Safe, 2 to Danger.Caution,
+                3 to Danger.High, 4 to Danger.Safe, 5 to Danger.Safe,
+            ),
+            readiness = null, wants = emptyMap(), prospects = emptyMap(), severe = emptySet(), wall = null,
+            forecast = forecast,
+        )
+        val previews = legal.associateWith { if (it == shantenDrop) StudyPreview(3) else StudyPreview(2) }
+        val study = StudyState(recommendation = rec, neural = true, previews = previews)
+        val hints = TableHintState(study = study, coach = coach, ui = TableHintState.uiFor(listOf(rec)))
+
+        val grades = StudyOverlay.optionGrades(hints)
+        assertEquals(OptionGrade.Recommended, grades[rec])
+        assertEquals(OptionGrade.Close, grades[close])
+        assertEquals(OptionGrade.Caution, grades[caution])
+        assertEquals(OptionGrade.Avoid, grades[high])
+        assertEquals(OptionGrade.Neutral, grades[quiet])
+        // Safe unready discard that drops shanten (+ indirect largeLoss bump) must NOT get an amber bar.
+        assertEquals(OptionGrade.Neutral, grades[shantenDrop])
+
+        // 1-to-1 agreement between Close bar and "close alternative" hover text.
+        val table = TableLayout.compute(TableViewport(1280f, 720f), env = TableLayoutEnv(false, { it }, 16f) { _, _, _ -> 1f })
+        val closeCells = StudyOverlay.layout(hints, table, close) { 7f * it.length }
+        val quietCells = StudyOverlay.layout(hints, table, quiet) { 7f * it.length }
+        assertTrue(closeCells.any { it.faces.any { f -> f.after.contains("close alternative") } })
+        assertFalse(quietCells.any { it.faces.any { f -> f.after.contains("close alternative") } })
+
+        // Blind practice hides all grades until the user picks.
+        val blindHints = hints.copy(study = study.copy(blind = true))
+        assertTrue(StudyOverlay.optionGrades(blindHints).isEmpty())
+    }
+
+    @Test
+    fun opponentCombosRejectsPatternsImpossibleGivenPublicMelds() {
+        val state = GameState()
+        state.currentPlayer = 1 // South (You); Left is seat 0 ((1 + 3) % 4)
+        state.allowChickenHands = true
+        // Left has two open 3m-4m-5m chows (chow index 2: 3m-4m-5m), guaranteeing Two Identical Sequences.
+        state.players[0].openChows[2] = 2
+
+        val patternless = WinningCombo(listOf(PatternIds.CHICKEN_HAND), 1, 0)
+        val pureOneSuitOnly = WinningCombo(listOf(PatternIds.PURE_ONE_SUIT), 80, 0)
+        val allTriplets = WinningCombo(listOf(PatternIds.ALL_TRIPLETS), 30, 0)
+        val twoIdentical = WinningCombo(listOf(PatternIds.TWO_IDENTICAL_SEQUENCES), 10, 0)
+        val other = WinningCombo(emptyList(), 0, 0)
+        val combos = listOf(patternless, pureOneSuitOnly, allTriplets, twoIdentical, other)
+
+        // Neural head mistakenly puts Patternless Hand highest for Left (offset 2).
+        val oppLogits = FloatArray(3 * combos.size)
+        val leftBase = 2 * combos.size
+        oppLogits[leftBase + 0] = 5.0f  // Patternless Hand (impossible!)
+        oppLogits[leftBase + 1] = 4.0f  // Pure One-Suit without Two Identical Sequences (impossible!)
+        oppLogits[leftBase + 2] = 3.0f  // All Triplets (impossible with open chows!)
+        oppLogits[leftBase + 3] = 1.0f  // Two Identical Sequences (legal!)
+        oppLogits[leftBase + 4] = 0.0f  // Other
+
+        val eval = NnCoachEvaluation(
+            policyLogits = FloatArray(inego.zungjunggame.engines.nn.NnInference.ACTIONS),
+            selfCombos = combos,
+            oppComboCondLogits = oppLogits,
+        )
+        val details = NeuralCoachDetails.from(eval, state, listOf(Choice.discard(0)))
+        val leftCombos = details.opponentCombos!![2]
+        assertTrue(leftCombos.none { PatternIds.CHICKEN_HAND in it.combo.ids })
+        assertTrue(leftCombos.none { it.combo == pureOneSuitOnly })
+        assertTrue(leftCombos.none { it.combo == allTriplets })
+        assertEquals(twoIdentical, leftCombos.first { it.combo.ids.isNotEmpty() }.combo)
     }
 }

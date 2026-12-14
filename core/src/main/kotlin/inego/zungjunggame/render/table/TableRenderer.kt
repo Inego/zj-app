@@ -152,6 +152,11 @@ internal class TableRenderer(
 
         drawSeatLabels(batch, view, layout, seats, inputs)
 
+        val optionGrades = if (inputs.hintsEnabled && live && hints.study != null && view.isHumanInteractiveTurn) {
+            inego.zungjunggame.render.hint.StudyOverlay.optionGrades(hints)
+        } else {
+            emptyMap()
+        }
         val parkArea = layout.parkBounds
         if (humanChoices != null) {
             claimPanel.render(
@@ -166,6 +171,7 @@ internal class TableRenderer(
                 pointerWorldX = hoverX,
                 pointerWorldY = hoverY,
                 recommended = recChoices,
+                optionGrades = optionGrades,
                 mcHintArms = hints.mcArms,
                 omniscientHintArms = hints.omniscientArms,
                 discardedTileX = Float.NaN,
@@ -290,6 +296,18 @@ internal class TableRenderer(
                 hints, layout, hover, painting = true, hintHit = hintHit,
                 pointerX = pointerWorldX, pointerY = pointerWorldY,
             )
+            if (optionGrades.isNotEmpty() && !hints.hasArms) {
+                hintButton.drawOptionBars(
+                    batch = batch,
+                    grades = optionGrades,
+                    hits = handHits,
+                    pressedVisualId = pointerState.pressedVisualId,
+                    hoveredVisualId = pointerState.hoveredVisualId,
+                    recommendedDiscardTypes = recDiscardTypes,
+                    hoverLiftFraction = hoverLiftFraction,
+                    hoverScale = hoverScale,
+                )
+            }
             if (hints.study.threats || hints.study.patterns) TableHintOverlays.drawThreats(batch, hints, handHits)
             hintButton.drawStudy(batch, drawer, cells, pointerWorldX, pointerWorldY)
         } else {

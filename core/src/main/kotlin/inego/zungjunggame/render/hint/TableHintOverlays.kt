@@ -2,17 +2,59 @@ package inego.zungjunggame.render.hint
 
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
+import inego.zungjunggame.engine.Choice
 import inego.zungjunggame.engine.ChoiceKind
 import inego.zungjunggame.render.claim.ClaimActionPanel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.table.HandHit
 import inego.zungjunggame.render.tiles.TileDrawer
+import inego.zungjunggame.render.ui.AppPalette
+import inego.zungjunggame.render.ui.UiChip
 
 /**
  * Stateless renderer for table-level hint overlays: per-tile MC / Omniscient
  * hand labels and the hover Omniscient breakdown popup.
  */
 object TableHintOverlays {
+    /**
+     * Draw slim top-edge indicator bars above hand tiles for close alternatives
+     * and caution/avoid discards, leaving ordinary keepers unmarked.
+     */
+    fun drawOptionBars(
+        batch: SpriteBatch,
+        chip: UiChip,
+        grades: Map<Choice, OptionGrade>,
+        hits: List<HandHit>,
+        pressedVisualId: Int,
+        hoveredVisualId: Int,
+        recommendedDiscardTypes: Set<Int>,
+        hoverLiftFraction: Float,
+        hoverScale: Float,
+    ) {
+        if (grades.isEmpty()) return
+        val barH = Fonts.px(4f)
+        val gap = Fonts.px(4f)
+        for (hit in hits) {
+            val grade = grades[Choice.discard(hit.tileType)] ?: continue
+            val color = when (grade) {
+                OptionGrade.Close -> AppPalette.infoInkSoft
+                OptionGrade.Caution -> AppPalette.warningInk
+                OptionGrade.Avoid -> AppPalette.danger
+                OptionGrade.Recommended, OptionGrade.Neutral -> continue
+            }
+            val topY = when {
+                hit.visualId == pressedVisualId -> hit.worldY + hit.h * 0.5f
+                hit.visualId == hoveredVisualId ->
+                    hit.worldY + hit.h * (hoverLiftFraction + 0.5f * hoverScale)
+                hit.tileType in recommendedDiscardTypes ->
+                    hit.worldY + hit.h * (hoverLiftFraction * 0.85f + 0.5f * 1.05f)
+                else -> hit.worldY + hit.h * 0.5f
+            }
+            val barW = hit.w * 0.58f
+            chip.drawBar(batch, hit.worldX - barW * 0.5f, topY + gap, barW, barH, color)
+        }
+    }
+
     fun drawThreats(batch: SpriteBatch, hints: TableHintState, hits: List<HandHit>) {
         val study = hints.study ?: return
         val danger = hints.coach?.danger.orEmpty()

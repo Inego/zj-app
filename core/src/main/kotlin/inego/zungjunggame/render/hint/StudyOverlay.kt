@@ -40,34 +40,24 @@ data class StudyCell(
 class StudyPanel : ParkableChrome {
     private val park = ParkDrag()
     private var visible = emptyList<StudyCell>()
+    private var parkableVisible = emptyList<StudyCell>()
     private var stickyHover: Choice? = null
     private var stickyKey: Choice? = null
-    private var stickyTileX: Float = Float.NaN
-    private var stickyTileY: Float = Float.NaN
-    private var stickyVisitedBar: Boolean = false
-    private var stickyPinnedByLink: Boolean = false
-    private var stickyHasLinks: Boolean = false
-    private var stickyBarRect: Rect? = null
     override val parkChromeLabel = "study-panel"
 
     private fun clearSticky() {
         stickyHover = null
         stickyKey = null
-        stickyTileX = Float.NaN
-        stickyTileY = Float.NaN
-        stickyVisitedBar = false
-        stickyPinnedByLink = false
-        stickyHasLinks = false
-        stickyBarRect = null
     }
 
     fun clear() {
         visible = emptyList()
+        parkableVisible = emptyList()
         clearSticky()
         park.cancel()
     }
 
-    private fun resolveHover(hints: TableHintState, hover: Choice?, px: Float, py: Float): Choice? {
+    private fun resolveHover(hints: TableHintState, hover: Choice?): Choice? {
         val study = hints.study
         if (study == null || study.expanded || study.inspecting || hints.ui is HintUi.Off) {
             clearSticky()
@@ -83,43 +73,10 @@ class StudyPanel : ParkableChrome {
             } else {
                 stickyHover = hover
                 stickyKey = rec
-                stickyVisitedBar = false
-                stickyPinnedByLink = false
-                if (!px.isNaN() && !py.isNaN()) {
-                    stickyTileX = px
-                    stickyTileY = py
-                }
             }
             return hover
         }
-        val held = stickyHover ?: return null
-        if (stickyPinnedByLink) return held
-        val bar = stickyBarRect
-        if (!stickyHasLinks || bar == null) {
-            clearSticky()
-            return null
-        }
-        if (px.isNaN() || py.isNaN()) return held
-        val barMargin = if (stickyVisitedBar) Fonts.px(12f) else 0f
-        if (px in (bar.left - barMargin)..(bar.right + barMargin) &&
-            py in (bar.bottom - barMargin)..(bar.top + barMargin)
-        ) {
-            stickyVisitedBar = true
-            return held
-        }
-        if (stickyVisitedBar) {
-            clearSticky()
-            return null
-        }
-        if (stickyTileX.isNaN() || stickyTileY.isNaN()) return held
-        val pad = Fonts.px(64f)
-        val minX = minOf(bar.left, stickyTileX) - pad
-        val maxX = maxOf(bar.right, stickyTileX) + pad
-        val minY = minOf(bar.bottom, stickyTileY) - pad
-        val maxY = maxOf(bar.top, stickyTileY) + pad
-        if (px in minX..maxX && py in minY..maxY) return held
-        clearSticky()
-        return null
+        return stickyHover
     }
 
     fun layout(
@@ -132,7 +89,7 @@ class StudyPanel : ParkableChrome {
         hintHit: HintButtonOverlay.Hit? = null, pointerX: Float = Float.NaN, pointerY: Float = Float.NaN,
         measureLabel: (String) -> Float,
     ): List<StudyCell> {
-        val effectiveHover = resolveHover(hints, hover, pointerX, pointerY)
+        val effectiveHover = resolveHover(hints, hover)
         val cells = StudyOverlay.layout(hints, table, effectiveHover, hintHit = hintHit, measureLabel = measureLabel)
         if (cells.isEmpty()) {
             if (painting) clear()
@@ -140,15 +97,15 @@ class StudyPanel : ParkableChrome {
         }
         val anchoredMore = hints.study?.let { !it.expanded && !it.inspecting } == true && hintHit != null
         val (fixed, parkable) = if (anchoredMore) cells.partition { it.action == StudyAction.More } else emptyList<StudyCell>() to cells
-        val shifted = if (parkable.isEmpty()) {
-            fixed
+        val moved = if (parkable.isEmpty()) {
+            emptyList()
         } else {
             val left = parkable.minOf { it.rect.left }
             val bottom = parkable.minOf { it.rect.bottom }
             val width = parkable.maxOf { it.rect.right } - left
             val height = parkable.maxOf { it.rect.top } - bottom
             val placed = ParkGeometry.place(left, bottom, width, height, park.parkX, park.parkY, table.parkBounds)
-            val moved = if (placed.parkX == 0f && placed.parkY == 0f) parkable else parkable.map { cell ->
+            val result = if (placed.parkX == 0f && placed.parkY == 0f) parkable else parkable.map { cell ->
                 val r = cell.rect
                 cell.copy(rect = r.copy(left = r.left + placed.parkX, bottom = r.bottom + placed.parkY))
             }
@@ -156,25 +113,20 @@ class StudyPanel : ParkableChrome {
                 park.setGeometry(left, bottom, width, height, table.parkBounds)
                 park.setPark(placed.parkX, placed.parkY)
             }
-            fixed + moved
+            result
         }
-        if (effectiveHover != null && effectiveHover == stickyHover) {
-            val bars = shifted.filter { it.action == StudyAction.None && !it.transparent }
-            stickyBarRect = if (bars.isEmpty()) null else {
-                val l = bars.minOf { it.rect.left }
-                val b = bars.minOf { it.rect.bottom }
-                Rect(l, b, bars.maxOf { it.rect.right } - l, bars.maxOf { it.rect.top } - b)
-            }
-            stickyHasLinks = shifted.any { it.pageId != null }
+        val shifted = fixed + moved
+        if (painting) {
+            visible = shifted
+            parkableVisible = moved
         }
-        if (painting) visible = shifted
         return shifted
     }
 
-    fun blocksHover(x: Float, y: Float) = park.active || hitsParkChrome(x, y)
+    fun blocksHover(x: Float, y: Float) = park.active || visible.any { it.rect.contains(x, y) }
 
     override fun hitsParkChrome(worldX: Float, worldY: Float) =
-        visible.any { it.rect.contains(worldX, worldY) }
+        parkableVisible.any { it.rect.contains(worldX, worldY) }
 
     override fun onParkPointerDown(worldX: Float, worldY: Float): Boolean {
         if (!hitsParkChrome(worldX, worldY)) return false
@@ -184,13 +136,8 @@ class StudyPanel : ParkableChrome {
 
     override fun onParkPointerDrag(worldX: Float, worldY: Float) = park.drag(worldX, worldY)
 
-    override fun onParkPointerUp(worldX: Float, worldY: Float): ParkRelease {
-        if (park.release().moved) return ParkRelease.Consumed
-        if (stickyHover != null && visible.any { it.pageId != null && it.rect.contains(worldX, worldY) }) {
-            stickyPinnedByLink = true
-        }
-        return ParkRelease.Tap
-    }
+    override fun onParkPointerUp(worldX: Float, worldY: Float): ParkRelease =
+        if (park.release().moved) ParkRelease.Consumed else ParkRelease.Tap
 
     override fun cancelPark() = park.cancel()
 }
@@ -368,7 +315,7 @@ object StudyOverlay {
             ?: coach?.opponentThreats?.indexOfFirst { it == RelativeThreat.Higher }?.takeIf { it >= 0 }
             ?: coach?.readiness?.firstOrNull()
         val who = seatIdx?.let { sides[it] }
-        val oppCombo = seatIdx?.let { coach?.opponentCombos?.getOrNull(it)?.firstOrNull()?.combo }
+        val oppCombo = seatIdx?.let { coach?.opponentCombos?.getOrNull(it)?.firstOrNull { oc -> oc.combo.ids.isNotEmpty() }?.combo }
         val oppLinks = oppCombo?.ids.orEmpty().map { id ->
             HandsTableText.patternName(id, oppCombo!!.honors.coerceAtLeast(1)) to id
         }
@@ -394,7 +341,8 @@ object StudyOverlay {
         }
         val alt = hover?.takeIf { it != rec && it in s.previews }
         if (alt != null) {
-            return listOf(gentleHoverRow(s, coach, alt, rec, recPreview, topCombo))
+            val grade = gradeOptions(s, coach)[alt] ?: OptionGrade.Neutral
+            return listOf(gentleHoverRow(s, coach, alt, rec, recPreview, topCombo, grade))
         }
         return buildList {
             val patternLinks = topCombo?.ids.orEmpty().map { id ->
@@ -435,7 +383,7 @@ object StudyOverlay {
 
     private fun gentleHoverRow(
         s: StudyState, coach: NeuralCoachDetails?, alt: Choice, rec: Choice,
-        recPreview: StudyPreview?, topCombo: WinningCombo?,
+        recPreview: StudyPreview?, topCombo: WinningCombo?, grade: OptionGrade,
     ): Row {
             val altPreview = s.previews[alt]
             val delta = coach?.forecast?.points(alt, rec)
@@ -576,9 +524,119 @@ object StudyOverlay {
                     "more draws, but lower-scoring"
                 delta != null && delta <= -1.5 ->
                     "leads to a lower-scoring hand"
-                else -> "close alternative"
+                grade == OptionGrade.Close ->
+                    "close alternative"
+                alt.kind == ChoiceKind.Discard ->
+                    "less preferred discard"
+                else ->
+                    "less preferred option"
             }
             return inlineRow(head, "— $reason")
+    }
+
+    /**
+     * Classify each legal choice into a scannable [OptionGrade] using the exact
+     * same signals as [gentleHoverRow], keeping ordinary keeper discards quiet.
+     */
+    fun optionGrades(hints: TableHintState): Map<Choice, OptionGrade> {
+        val s = hints.study ?: return emptyMap()
+        if (s.hidden || hints.ui is HintUi.Off) return emptyMap()
+        return gradeOptions(s, hints.coach)
+    }
+
+    private fun gradeOptions(s: StudyState, coach: NeuralCoachDetails?): Map<Choice, OptionGrade> {
+        val rec = s.recommendation ?: return emptyMap()
+        val recPreview = s.previews[rec]
+        val topCombo = when {
+            recPreview?.win != null -> recPreview.win.components.combo(recPreview.win.totalScore)
+            recPreview?.waits?.isNotEmpty() == true -> recPreview.waits
+                .filter { it.score > 0 }
+                .maxByOrNull { it.unseen }
+                ?.let { it.components.combo(it.score) }
+            else -> coach?.prospects?.keys?.firstOrNull { it.ids.isNotEmpty() && it.ids.none(s.excluded::contains) }
+        }
+        val recOut = coach?.forecast?.actions?.get(rec)?.outcomes
+        val recLogit = coach?.forecast?.actions?.get(rec)?.policyLogit
+        val recDanger = if (rec.kind == ChoiceKind.Discard) coach?.danger?.get(rec.tile()) else null
+        val isClaimDecision = rec.kind != ChoiceKind.Discard
+        val out = LinkedHashMap<Choice, OptionGrade>(s.previews.size)
+        val closeCandidates = ArrayList<Pair<Choice, Float>>()
+        for (choice in s.previews.keys) {
+            if (choice == rec) {
+                out[choice] = OptionGrade.Recommended
+                continue
+            }
+            val altPreview = s.previews[choice]
+            val delta = coach?.forecast?.points(choice, rec)
+            val altOut = coach?.forecast?.actions?.get(choice)?.outcomes
+            val altLogit = coach?.forecast?.actions?.get(choice)?.policyLogit
+            val altDanger = if (choice.kind == ChoiceKind.Discard) coach?.danger?.get(choice.tile()) else null
+
+            // 1. High danger or skipping a winning Hu -> Avoid (red)
+            if (altDanger == Danger.High || recPreview?.win != null) {
+                out[choice] = OptionGrade.Avoid
+                continue
+            }
+            // 2. Direct Caution danger -> Caution (amber)
+            if (altDanger == Danger.Caution) {
+                out[choice] = OptionGrade.Caution
+                continue
+            }
+            val broken = brokenPattern(s, choice, rec, recPreview, altPreview, topCombo)
+            val shape = brokenShape(s, choice)
+            val largeLossJump = altOut != null && recOut != null && altOut.largeLoss - recOut.largeLoss >= 2
+            // 3. Non-obvious offensive traps (claims + tenpai ready-wait traps only;
+            // unready keeper discards stay quiet so similar hand-breaking tiles match).
+            if (isClaimDecision) {
+                val badClaim = broken != null || largeLossJump ||
+                    (choice.kind == ChoiceKind.Pass && rec.kind in openKinds) ||
+                    (choice.kind in openKinds && rec.kind == ChoiceKind.Pass && delta != null && delta <= -1.5)
+                if (badClaim) {
+                    out[choice] = OptionGrade.Caution
+                    continue
+                }
+            } else if (recPreview != null && altPreview != null && recPreview.shanten == 0 && altPreview.shanten == 0) {
+                val recMax = recPreview.waits.maxOfOrNull { it.score } ?: 0
+                val altMax = altPreview.waits.maxOfOrNull { it.score } ?: 0
+                val readyTrap = (recPreview.unseen > 0 && altPreview.unseen == 0) ||
+                    broken != null ||
+                    (recMax - altMax >= 5)
+                if (readyTrap) {
+                    out[choice] = OptionGrade.Caution
+                    continue
+                }
+            }
+            // 4. Close alternative check (1-to-1 with gentleHoverRow)
+            val worsensShanten = recPreview != null && altPreview != null && altPreview.shanten > recPreview.shanten
+            val losesReadyWaits = recPreview != null && altPreview != null &&
+                recPreview.shanten == 0 && altPreview.shanten == 0 && altPreview.unseen < recPreview.unseen
+            val losesDraws = recPreview != null && altPreview != null &&
+                altPreview.shanten == recPreview.shanten && altPreview.unseen < recPreview.unseen
+            val lowerWin = altOut != null && recOut != null && recOut.win - altOut.win >= 3
+            val slightRisk = altDanger == Danger.Low && recDanger == Danger.Safe && (delta == null || delta <= -1.0)
+            val lowerScore = delta != null && delta <= -1.5
+            val fasterButLower = altPreview != null && recPreview != null &&
+                (altPreview.shanten < recPreview.shanten || altPreview.unseen > recPreview.unseen) &&
+                delta != null && delta <= -1.0
+            val takesEarlyWin = altPreview?.win != null
+            val policySupported = recLogit == null || altLogit == null ||
+                kotlin.math.exp((altLogit - recLogit).toDouble()) >= 0.10
+
+            if (!worsensShanten && !losesReadyWaits && !losesDraws && !lowerWin && !slightRisk &&
+                !lowerScore && !fasterButLower && !largeLossJump && !takesEarlyWin &&
+                broken == null && shape == null && policySupported
+            ) {
+                closeCandidates += choice to (altLogit ?: 0f)
+            } else {
+                out[choice] = OptionGrade.Neutral
+            }
+        }
+        // Cap close alternatives to the top 3 by policy logit so the hand stays scannable.
+        closeCandidates.sortByDescending { it.second }
+        closeCandidates.forEachIndexed { idx, (choice, _) ->
+            out[choice] = if (idx < 3) OptionGrade.Close else OptionGrade.Neutral
+        }
+        return out
     }
 
     private data class Row(
