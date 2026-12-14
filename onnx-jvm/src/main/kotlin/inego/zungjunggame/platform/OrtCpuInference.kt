@@ -107,7 +107,7 @@ class OrtCpuInference private constructor(
                 require(session.inputNames == setOf(NnInference.FEATURES))
                 require(input?.type == OnnxJavaType.FLOAT && input.shape.contentEquals(INPUT_SHAPE))
                 require(output?.type == OnnxJavaType.FLOAT && output.shape.contentEquals(OUTPUT_SHAPE))
-                require(session.metadata.customMetadata["zj.policy_schema"] in setOf("v2.1", "v2.2", "v2.3", "v2.4", "v2.5"))
+                require(session.metadata.customMetadata["zj.policy_schema"] in setOf("v2.1", "v2.5"))
                 return session
             } catch (error: Exception) {
                 session.close()

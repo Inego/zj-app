@@ -26,6 +26,7 @@ object TableHintOverlays {
             }
             if (!study.threats) continue
             val tier = danger[hit.tileType] ?: continue
+            if (!study.advanced && tier != Danger.Caution && tier != Danger.High) continue
             val label = tier.name + if (hit.tileType in hints.coach?.severe.orEmpty()) " !" else ""
             val ink = when (tier) {
                 Danger.Safe -> inego.zungjunggame.render.ui.AppPalette.inkSage

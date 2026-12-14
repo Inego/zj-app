@@ -290,7 +290,7 @@ class PlayTableView(
             null
         }
         val study = if (hint != null) hintButton.study.layout(
-            inputs.hints, layout, hoveredChoiceForHint(),
+            inputs.hints, layout, hoveredChoiceForHint(), hintHit = hint, pointerX = pointerX, pointerY = pointerY,
         ) else emptyList()
         return BoardHitBoxes(pointerState.handHits.toList(), claim, hint.takeUnless { inputs.hints.study?.inspecting == true }, study)
     }

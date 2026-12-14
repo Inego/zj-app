@@ -104,7 +104,8 @@ function modelMetadata(bytes) {
         if (field !== 14) return;
         const pair = [];
         fields(entry, (index, value) => { pair[index] = text.decode(value); });
-        if (['zj.policy_schema', 'zj.self_pattern_ids', 'zj.opp_pattern_ids', 'zj.self_combos'].includes(pair[1]))
+        if (['zj.policy_schema', 'zj.self_combos', 'zj.q_point_scale', 'zj.q_outcomes',
+            'zj.q_noise_floor', 'zj.opp_seats'].includes(pair[1]))
             result[pair[1]] = pair[2];
     });
     return result;
@@ -131,7 +132,7 @@ const ready = (async () => {
     postProgress('start', done, total);
 
     const metadata = modelMetadata(model);
-    if (!['v2.1', 'v2.2', 'v2.3', 'v2.4'].includes(metadata['zj.policy_schema']))
+    if (!['v2.1', 'v2.5'].includes(metadata['zj.policy_schema']))
         throw new Error('Unsupported V2 policy schema');
     ort.env.wasm.wasmBinary = wasm;
     const session = await ort.InferenceSession.create(model, {executionProviders: ['wasm']});

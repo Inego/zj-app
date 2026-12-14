@@ -27,10 +27,10 @@ data class TableHintState(
     val hasArms: Boolean
         get() = mcArms.isNotEmpty() || omniscientArms.isNotEmpty()
 
-    fun highlightedChoices(): List<Choice> = ui.highlightedChoices()
+    fun highlightedChoices(): List<Choice> = if (study?.hidden == true) emptyList() else ui.highlightedChoices()
 
     fun recommendedDiscardTypes(): Set<Int> {
-        val choices = ui.highlightedChoices()
+        val choices = highlightedChoices()
         if (choices.isEmpty()) return emptySet()
         val types = HashSet<Int>(choices.size)
         for (c in choices) {

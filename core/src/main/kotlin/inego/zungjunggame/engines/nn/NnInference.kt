@@ -32,29 +32,50 @@ class NnCoachEvaluation(
     val oppWaitLogits: FloatArray? = null,
     val oppOver25AnyLogits: FloatArray? = null,
     val oppOwnerLogits: FloatArray? = null,
-    val selfPatternUncondLogits: FloatArray? = null,
-    val selfPatternCondLogits: FloatArray? = null,
     val dealInOver25Logits: FloatArray? = null,
     val dealInPaymentPred: FloatArray? = null,
     val dealInExtraLiabilityPred: FloatArray? = null,
-    val oppPatternLogits: FloatArray? = null,
-    val selfPatternIds: List<String> = emptyList(),
-    val oppPatternIds: List<String> = emptyList(),
     val selfCombos: List<WinningCombo> = emptyList(),
     val selfComboCondLogits: FloatArray? = null,
     val selfWinLogit: FloatArray? = null,
+    val qValue: FloatArray? = null,
+    val qOutcomeLogits: FloatArray? = null,
+    val qComboDelta: FloatArray? = null,
+    val qComboCondLogits: FloatArray? = null,
+    val oppWinLogit: FloatArray? = null,
+    val oppComboCondLogits: FloatArray? = null,
+    val qPointScale: Float = 25f,
+    val qNoiseFloor: Float? = null,
 ) {
     companion object {
+        private val outcomes = listOf("win", "draw", "large_loss")
+
         fun read(metadata: (String) -> String? = { null }, output: (String) -> FloatArray?): NnCoachEvaluation? {
-            fun ids(key: String) = metadata(key)?.removeSurrounding("[", "]")?.split(',')
-                ?.map { it.trim().trim('"') }?.takeIf { list ->
-                    list.distinct().size == list.size && list.all { it.startsWith("pattern-") || it == "scoring-chicken-hand" }
-                }.orEmpty()
             val combos = WinningCombo.decode(metadata("zj.self_combos"))
-            val own = ids("zj.self_pattern_ids")
-            val opp = ids("zj.opp_pattern_ids")
             fun head(name: String, size: Int) =
                 output(name)?.takeIf { it.size == size && it.all(Float::isFinite) }
+            val actions = NnInference.ACTIONS
+            val comboCount = combos.size
+            fun positive(key: String) = metadata(key)?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
+            val channels = metadata("zj.q_outcomes")?.let { json ->
+                runCatching { JsonReader().parse(json).asStringArray().toList() }.getOrNull()
+            } ?: outcomes.takeIf { metadata("zj.q_outcomes") == null }
+            val outcomeLogits = if (channels?.size == outcomes.size && channels.toSet() == outcomes.toSet()) {
+                head("q_outcomes_logits", actions * outcomes.size)?.let { raw ->
+                    val index = outcomes.map(channels::indexOf)
+                    FloatArray(raw.size) { i -> raw[i / outcomes.size * outcomes.size + index[i % outcomes.size]] }
+                }
+            } else null
+            val relativeSeats = listOf(1, 2, 3)
+            val seats = metadata("zj.opp_seats")?.let { json ->
+                runCatching { JsonReader().parse(json).asIntArray().toList() }.getOrNull()
+            } ?: relativeSeats.takeIf { metadata("zj.opp_seats") == null }
+            fun opponentHead(name: String, width: Int): FloatArray? {
+                if (seats?.size != 3 || seats.toSet() != relativeSeats.toSet()) return null
+                val raw = head(name, 3 * width) ?: return null
+                val order = relativeSeats.map(seats::indexOf)
+                return FloatArray(raw.size) { raw[order[it / width] * width + it % width] }
+            }
             return NnCoachEvaluation(
                 head(NnInference.LOGITS, NnInference.ACTIONS) ?: return null,
                 head("value_logits", 53),
@@ -64,13 +85,18 @@ class NnCoachEvaluation(
                 head("opp_wait_logits", 3 * 34),
                 head("opp_over_25_any_logits", 3),
                 head("opp_owner_logits", 34 * 4),
-                head("self_pattern_uncond_logits", own.size),
-                head("self_pattern_cond_logits", own.size),
                 head("deal_in_over_25_logits", 34),
                 head("deal_in_payment_pred", 34),
                 head("deal_in_extra_liability_pred", 34),
-                head("opp_pattern_logits", 3 * opp.size),
-                own, opp, combos, head("self_combo_cond_logits", combos.size), head("self_win_logit", 1),
+                combos, head("self_combo_cond_logits", combos.size), head("self_win_logit", 1),
+                qValue = head("q_value", actions),
+                qOutcomeLogits = outcomeLogits,
+                qComboDelta = if (comboCount > 0) head("q_combo_delta", actions * comboCount) else null,
+                qComboCondLogits = if (comboCount > 0) head("q_combo_cond_logits", actions * comboCount) else null,
+                oppWinLogit = opponentHead("opp_win_logit", 1),
+                oppComboCondLogits = if (comboCount > 0) opponentHead("opp_combo_cond_logits", comboCount) else null,
+                qPointScale = positive("zj.q_point_scale") ?: 25f,
+                qNoiseFloor = positive("zj.q_noise_floor"),
             )
         }
     }

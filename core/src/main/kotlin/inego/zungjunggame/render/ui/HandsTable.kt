@@ -91,7 +91,7 @@ object HandsTableText {
     fun patternName(id: String, honors: Int = 1): String =
         when (id) {
             "pattern-3.1" -> L10n.format(id, honors)
-            "scoring-chicken-hand" -> "Patternless hands"
+            "scoring-chicken-hand" -> "Patternless Hand"
             else -> L10n.get(id)
         }
 

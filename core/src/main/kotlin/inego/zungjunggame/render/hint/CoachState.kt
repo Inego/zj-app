@@ -3,10 +3,11 @@ package inego.zungjunggame.render.hint
 import inego.zungjunggame.engine.*
 import inego.zungjunggame.engines.nn.NnCoachEvaluation
 import inego.zungjunggame.engines.nn.WinningCombo
+import inego.zungjunggame.engines.nn.actionIndex
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-enum class StudyAction { Compare, Blind, Threats, Patterns, First, Second, Third, Fourth, Pin, Next, Undo, Replay, None }
+enum class StudyAction { More, Advanced, Compare, Blind, Threats, Patterns, First, Second, Third, Fourth, Pin, Next, Undo, Replay, None }
 
 enum class Danger {
     Safe, Low, Caution, High;
@@ -26,18 +27,81 @@ enum class Danger {
 
 data class PublicSeat(val melds: List<List<Int>>, val discards: List<Int>)
 
-/** Only qualitative, audited signals cross the presentation boundary. */
+data class CoachOutcomes(val win: Int, val draw: Int, val largeLoss: Int)
+data class OpponentCombo(val combo: WinningCombo, val shareOfWins: Int)
+enum class RelativeThreat { Lower, Moderate, Higher }
+
+data class ActionForecast(val value: Float?, val outcomes: CoachOutcomes?, val policyLogit: Float, val index: Int)
+
+/** Forecasts for the legal choices of one decision. */
+data class DecisionForecast(val actions: Map<Choice, ActionForecast>, val pointScale: Float) {
+    fun points(move: Choice, reference: Choice): Double? {
+        val value = actions[move]?.value ?: return null
+        val baseline = actions[reference]?.value ?: return null
+        return (value.toDouble() - baseline.toDouble()) * pointScale
+    }
+
+    fun bestAlternative(reference: Choice): Choice? = actions.entries
+        .filter { it.key != reference && it.value.value != null }
+        .maxWithOrNull(compareBy<Map.Entry<Choice, ActionForecast>> { it.value.value }
+            .thenBy { it.value.policyLogit }.thenBy { -it.value.index })?.key
+}
+
+/** Only audited signals cross the presentation boundary. */
 data class NeuralCoachDetails(
     val danger: Map<Int, Danger>,
     val readiness: List<Int>?,
     val wants: Map<Int, List<Int>>,
     val prospects: Map<WinningCombo, String>,
-    val suspected: List<List<String>>,
     val severe: Set<Int>,
     val wall: List<Double>?,
+    val forecast: DecisionForecast? = null,
+    val opponentCombos: List<List<OpponentCombo>>? = null,
+    val opponentThreats: List<RelativeThreat>? = null,
 ) {
     companion object {
-        fun from(result: NnCoachEvaluation, legal: List<Choice>): NeuralCoachDetails {
+        fun from(result: NnCoachEvaluation, state: GameState, legal: List<Choice>): NeuralCoachDetails =
+            from(result, legal, state.lastDiscarded)
+
+        internal fun from(result: NnCoachEvaluation, legal: List<Choice>, lastDiscarded: Int): NeuralCoachDetails {
+            fun sigmoidPercent(logit: Float) = (100.0 / (1.0 + exp(-logit.toDouble()))).roundToInt()
+            val forecast = if (result.qValue != null || result.qOutcomeLogits != null) {
+                DecisionForecast(legal.associateWith { move ->
+                    val index = actionIndex(move, lastDiscarded)
+                    val outcomes = result.qOutcomeLogits?.let { logits ->
+                        val base = index * 3
+                        CoachOutcomes(sigmoidPercent(logits[base]), sigmoidPercent(logits[base + 1]),
+                            sigmoidPercent(logits[base + 2]))
+                    }
+                    ActionForecast(result.qValue?.get(index), outcomes, result.policyLogits[index], index)
+                }, result.qPointScale)
+            } else null
+            val opponentCombos = result.oppComboCondLogits?.let { logits ->
+                val size = result.selfCombos.size
+                List(3) { seat ->
+                    val offset = seat * size
+                    val order = result.selfCombos.indices.sortedByDescending { logits[offset + it] }
+                    val peak = logits[offset + order.first()].toDouble()
+                    val total = order.sumOf { exp(logits[offset + it] - peak) }
+                    order.filter { result.selfCombos[it].ids.isNotEmpty() || it == order.first() }
+                        .take(2).map { index ->
+                            OpponentCombo(result.selfCombos[index],
+                                (100.0 * exp(logits[offset + index] - peak) / total).roundToInt())
+                        }
+                }
+            }
+            val opponentThreats = result.oppWinLogit?.let { win ->
+                // Combine relative win and readiness ranks without assigning probability bands.
+                fun rank(logits: FloatArray, seat: Int) = logits.count { it < logits[seat] } - logits.count { it > logits[seat] }
+                val scores = List(3) { seat -> rank(win, seat) + (result.oppTenpaiLogits?.let { rank(it, seat) } ?: 0) }
+                scores.map { score ->
+                    when {
+                        score == scores.minOrNull() && score < scores.max() -> RelativeThreat.Lower
+                        score == scores.max() && score > scores.min() -> RelativeThreat.Higher
+                        else -> RelativeThreat.Moderate
+                    }
+                }
+            }
             val tiles = legal.filter { it.kind == ChoiceKind.Discard }.map { it.tile() }
             val danger = result.dealInLogits?.let { logits ->
                 tiles.associateWith { Danger.fromLogit(logits[it]) }
@@ -52,8 +116,6 @@ data class NeuralCoachDetails(
                     1.0 / (0..3).sumOf { exp((z[i + it] - z[i + 3]).toDouble()) }
                 }
             }
-            val cond = result.selfPatternCondLogits
-            val overall = result.selfPatternUncondLogits
             val prospects = linkedMapOf<WinningCombo, String>()
             fun pct(p: Double) = if (p < 0.005) "<1%" else "${(p * 100.0).roundToInt()}%"
             val joint = result.selfComboCondLogits
@@ -71,21 +133,6 @@ data class NeuralCoachDetails(
                         "${pct(mix)} of wins"
                     }
                 }
-            } else if (cond != null && overall != null) {
-                for (i in cond.indices.sortedByDescending { cond[it] }) {
-                    if (cond[i] < -4.6f) continue
-                    val c = 1.0 / (1.0 + exp(-cond[i].toDouble()))
-                    val u = 1.0 / (1.0 + exp(-overall[i].toDouble()))
-                    prospects[WinningCombo(listOf(result.selfPatternIds[i]), 0)] =
-                        "${pct(u)} (${pct(c)} of wins)"
-                }
-            }
-            val suspected = List(3) { seat ->
-                val ids = result.oppPatternIds
-                val scores = result.oppPatternLogits ?: return@List emptyList<String>()
-                val offset = seat * ids.size
-                ids.indices.filter { scores[offset + it] >= -3f }
-                    .sortedByDescending { scores[offset + it] }.take(2).map { ids[it] }
             }
             val extra = result.dealInExtraLiabilityPred
             val high = result.dealInOver25Logits
@@ -95,12 +142,15 @@ data class NeuralCoachDetails(
                 tiles.filter { danger[it] in listOf(Danger.Caution, Danger.High) &&
                     extra[it] > 1.5 * mean && high[it] > typical }.toSet()
             }
-            return NeuralCoachDetails(danger, ready, wants, prospects, suspected, severe, wall)
+            return NeuralCoachDetails(danger, ready, wants, prospects, severe, wall,
+                forecast, opponentCombos, opponentThreats)
         }
     }
 }
 
 data class StudyState(
+    val expanded: Boolean = false,
+    val advanced: Boolean = false,
     val compare: Boolean = false,
     val blind: Boolean = false,
     val patterns: Boolean = false,
@@ -156,7 +206,7 @@ internal fun StudyState.contributors(): Set<Int> {
     return specific.flatMap { contributors(it) }.toSet()
 }
 
-private fun StudyState.contributors(id: String): Set<Int> {
+internal fun StudyState.contributors(id: String): Set<Int> {
     val suit = (0..2).maxBy { s -> (0..8).sumOf { hand[s * 9 + it] } }
     return hand.indices.filter { t ->
         val terminal = t >= 27 || t % 9 in listOf(0, 8)

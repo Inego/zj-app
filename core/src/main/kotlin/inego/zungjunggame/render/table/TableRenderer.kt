@@ -277,7 +277,19 @@ internal class TableRenderer(
             val hover = claimPanel.hoveredChoice() ?: pointerState.hoveredHand?.let {
                 inego.zungjunggame.engine.Choice.discard(it.tileType)
             }
-            val cells = hintButton.study.layout(hints, layout, hover, painting = true)
+            val hintHit = if (hints.study.inspecting) null else hintButton.hitBox(
+                rowRightX = seats.humanRightmostTileX,
+                rowCenterY = seats.humanRowCenterY,
+                handH = layout.humanMetrics.handTileH,
+                screenW = screenW,
+                screenH = screenH,
+                edgeInsetBottom = layout.humanEdgeInsetBottom,
+                bounds = parkArea,
+            )
+            val cells = hintButton.study.layout(
+                hints, layout, hover, painting = true, hintHit = hintHit,
+                pointerX = pointerWorldX, pointerY = pointerWorldY,
+            )
             if (hints.study.threats || hints.study.patterns) TableHintOverlays.drawThreats(batch, hints, handHits)
             hintButton.drawStudy(batch, drawer, cells, pointerWorldX, pointerWorldY)
         } else {

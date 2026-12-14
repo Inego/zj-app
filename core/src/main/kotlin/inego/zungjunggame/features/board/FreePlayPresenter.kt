@@ -128,7 +128,7 @@ class FreePlayPresenter(
     }
 
     private fun publishStudy() {
-        val visible = if (study.hidden || !study.compare) study.copy(recommendation = null) else study
+        val visible = if (study.hidden) study.copy(recommendation = null) else study
         hintState = hintState.copy(study = visible.copy(canUndo = board.canUndo))
         requestFrame()
     }
@@ -140,6 +140,18 @@ class FreePlayPresenter(
             mode == HintMode.NONE || !TableViewState.fromGameState(state, hand.humanSeat).isHumanInteractiveTurn
         ) return
         when (action) {
+            StudyAction.More -> {
+                if (study.expanded) {
+                    study = study.copy(
+                        expanded = false, compare = false, patterns = false, threats = false,
+                        blind = false, focus = null, selected = null, pin = null, page = 0,
+                    )
+                } else {
+                    study = study.copy(expanded = true, page = 0)
+                    prepareStudy(hand, state, mode)
+                }
+            }
+            StudyAction.Advanced -> study = study.copy(advanced = !study.advanced, page = 0)
             StudyAction.First, StudyAction.Second, StudyAction.Third, StudyAction.Fourth -> {
                 val id = study.options(hintState.coach).getOrNull(action.ordinal - StudyAction.First.ordinal) ?: return
                 study = study.copy(focus = id.takeUnless { study.focus == id }, page = 0)
@@ -149,16 +161,35 @@ class FreePlayPresenter(
             StudyAction.Compare, StudyAction.Patterns, StudyAction.Threats, StudyAction.Blind -> {
                 stopMcHintSearch()
                 study = when (action) {
-                    StudyAction.Compare -> study.copy(compare = !study.compare, blind = false)
-                    StudyAction.Patterns -> study.copy(patterns = !study.patterns, focus = null, page = 0)
-                    StudyAction.Threats -> study.copy(threats = !study.threats)
-                    else -> study.copy(compare = true, blind = !study.blind)
+                    StudyAction.Compare -> study.copy(expanded = true, compare = !study.compare, blind = false)
+                    StudyAction.Patterns -> study.copy(expanded = true, patterns = !study.patterns, focus = null, page = 0)
+                    StudyAction.Threats -> study.copy(expanded = true, threats = !study.threats)
+                    else -> {
+                        val entering = !study.blind
+                        if (entering) hintState = hintState.copy(ui = HintUi.Off)
+                        study.copy(expanded = true, compare = true, blind = entering, selected = null, pin = null, page = 0)
+                    }
                 }
                 prepareStudy(hand, state, mode)
             }
             else -> return
         }
         publishStudy()
+    }
+
+    private fun excludedPatterns(state: GameState, player: PlayerState): Set<String> = buildSet {
+        if (!state.allowChickenHands) add(PatternIds.CHICKEN_HAND)
+        val chow = player.openChows.any { it > 0 }
+        val set = player.pungsKongs.any { it != PlayerState.PK_NONE }
+        if (chow) add(PatternIds.ALL_TRIPLETS)
+        if (set) add(PatternIds.ALL_SEQUENCES)
+        if (chow || player.pungsKongs.any { it == PlayerState.PK_OPEN_PUNG || it == PlayerState.PK_OPEN_KONG })
+            add(PatternIds.CONCEALED_HAND)
+        if (chow || set) {
+            add(PatternIds.SEVEN_PAIRS)
+            add(PatternIds.NINE_GATES)
+            add(PatternIds.THIRTEEN_TERMINALS)
+        }
     }
 
     private fun prepareStudy(hand: LiveHand, state: GameState, mode: HintMode) {
@@ -185,20 +216,7 @@ class FreePlayPresenter(
             PublicSeat(melds, state.discards[other].toList())
         }
         val player = state.players[seat]
-        val excluded = buildSet {
-            if (!state.allowChickenHands) add(PatternIds.CHICKEN_HAND)
-            val chow = player.openChows.any { it > 0 }
-            val set = player.pungsKongs.any { it != PlayerState.PK_NONE }
-            if (chow) add(PatternIds.ALL_TRIPLETS)
-            if (set) add(PatternIds.ALL_SEQUENCES)
-            if (chow || player.pungsKongs.any { it == PlayerState.PK_OPEN_PUNG || it == PlayerState.PK_OPEN_KONG })
-                add(PatternIds.CONCEALED_HAND)
-            if (chow || set) {
-                add(PatternIds.SEVEN_PAIRS)
-                add(PatternIds.NINE_GATES)
-                add(PatternIds.THIRTEEN_TERMINALS)
-            }
-        }
+        val excluded = excludedPatterns(state, player)
         val previews = legal.associateWith { StudyPreview.forChoice(state, seat, it, study.patterns) }
         study = study.copy(hand = player.concealed.toList(), excluded = excluded, previews = previews,
             exactOptions = if (study.patterns) previews.values.winningOptions() else emptyList(), seats = seats)
@@ -495,6 +513,18 @@ class FreePlayPresenter(
                 }
             }
             HintUi.Off -> {
+                if (hintMode != HintMode.NONE && hintMode != HintMode.OMNISCIENT &&
+                    (study.previews.isEmpty() || study.hand.isEmpty())
+                ) {
+                    val player = state.players[liveHand.humanSeat]
+                    val previews = allowed.associateWith { StudyPreview.forChoice(state, liveHand.humanSeat, it, false) }
+                    study = study.copy(
+                        neural = hintMode is HintMode.Neural,
+                        hand = player.concealed.toList(),
+                        excluded = excludedPatterns(state, player),
+                        previews = previews,
+                    )
+                }
                 when (hintMode) {
                     HintMode.NOVICE -> showEngineHint(noviceHintEngine, state, allowedList)
                     HintMode.BEGINNER -> showEngineHint(beginnerHintEngine, state, allowedList)
@@ -531,8 +561,10 @@ class FreePlayPresenter(
                 !TableViewState.fromGameState(state, liveHand.humanSeat).isHumanInteractiveTurn ||
                 board.allowedChoices(state) != choices.asList()
             ) return@requestCoachEval
-            publishEngineHint(choices, policy.coachRank(state, choices, result))
-            hintState = hintState.copy(coach = result?.let { NeuralCoachDetails.from(it, choices.asList()) })
+            val best = policy.coachRank(state, choices, result)
+            val recommendation = best.takeIf { it.isNotEmpty() }?.let { choices[policy.botIndex(state, choices, it)] }
+            hintState = hintState.copy(coach = result?.let { NeuralCoachDetails.from(it, state, choices.asList()) })
+            publishEngineHint(choices, best, recommendation)
             requestFrame()
         }
     }
@@ -542,15 +574,14 @@ class FreePlayPresenter(
     }
 
     /** Publish the co-best legal choices as the current hint. */
-    private fun publishEngineHint(choices: ChoiceList, indices: IntArray) {
+    private fun publishEngineHint(choices: ChoiceList, indices: IntArray, recommendation: Choice? = null) {
         val best = ArrayList<Choice>(indices.size)
         for (i in indices) {
             if (i in 0 until choices.size) best.add(choices[i])
         }
-        if (inspecting) {
-            study = study.copy(recommendation = best.firstOrNull())
-            publishStudy()
-        } else hintState = hintState.copy(ui = TableHintState.uiFor(best))
+        study = study.copy(recommendation = recommendation ?: best.firstOrNull())
+        if (!inspecting) hintState = hintState.copy(ui = TableHintState.uiFor(best))
+        publishStudy()
     }
 
     private fun startMcHintSearch(liveHand: LiveHand, state: GameState, choices: ChoiceList) {
@@ -590,7 +621,10 @@ class FreePlayPresenter(
     fun stopMcHintSearch() {
         decisionRevision = -1L
         selectedVisualId = -1
-        study = StudyState(compare = study.compare, blind = study.blind, threats = study.threats, patterns = study.patterns)
+        study = StudyState(
+            expanded = study.expanded, advanced = study.advanced,
+            compare = study.compare, blind = study.blind, threats = study.threats, patterns = study.patterns,
+        )
         neuralHintRequest = null
         mcHintSearch.stop()
         mcHintSearch.clearSnapshot()

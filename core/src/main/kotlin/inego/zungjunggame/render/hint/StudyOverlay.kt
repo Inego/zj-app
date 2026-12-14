@@ -3,6 +3,8 @@ package inego.zungjunggame.render.hint
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import inego.zungjunggame.engine.*
+import inego.zungjunggame.engines.nn.WinningCombo
+import inego.zungjunggame.platform.UiCursor
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.table.TableLayout
 import inego.zungjunggame.render.tiles.TileDrawer
@@ -14,10 +16,11 @@ import inego.zungjunggame.render.ui.ParkGeometry
 import inego.zungjunggame.render.ui.ParkRelease
 import inego.zungjunggame.render.ui.ParkableChrome
 import inego.zungjunggame.ui.Rect
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** One contiguous group of faces followed by optional text. */
-data class StudyFaces(val tiles: List<Int>, val after: String = "")
+/** One contiguous group of faces followed by optional text (and optional inline reference link). */
+data class StudyFaces(val tiles: List<Int>, val after: String = "", val pageId: String? = null)
 
 /** The same measured rows drive taps and painting, including reference links. */
 data class StudyCell(
@@ -30,41 +33,141 @@ data class StudyCell(
     val tileCounts: List<Int> = emptyList(),
     val faces: List<StudyFaces> = emptyList(),
     val ink: Color = AppPalette.ink,
+    val transparent: Boolean = false,
 )
 
 /** Per-board position shared by the toolbar and all expanded study rows. */
 class StudyPanel : ParkableChrome {
     private val park = ParkDrag()
     private var visible = emptyList<StudyCell>()
+    private var stickyHover: Choice? = null
+    private var stickyKey: Choice? = null
+    private var stickyTileX: Float = Float.NaN
+    private var stickyTileY: Float = Float.NaN
+    private var stickyVisitedBar: Boolean = false
+    private var stickyPinnedByLink: Boolean = false
+    private var stickyHasLinks: Boolean = false
+    private var stickyBarRect: Rect? = null
     override val parkChromeLabel = "study-panel"
+
+    private fun clearSticky() {
+        stickyHover = null
+        stickyKey = null
+        stickyTileX = Float.NaN
+        stickyTileY = Float.NaN
+        stickyVisitedBar = false
+        stickyPinnedByLink = false
+        stickyHasLinks = false
+        stickyBarRect = null
+    }
 
     fun clear() {
         visible = emptyList()
+        clearSticky()
         park.cancel()
+    }
+
+    private fun resolveHover(hints: TableHintState, hover: Choice?, px: Float, py: Float): Choice? {
+        val study = hints.study
+        if (study == null || study.expanded || study.inspecting || hints.ui is HintUi.Off) {
+            clearSticky()
+            return hover
+        }
+        val rec = study.recommendation
+        if (rec != stickyKey || (stickyHover != null && stickyHover !in study.previews)) {
+            clearSticky()
+        }
+        if (hover != null) {
+            if (hover == rec) {
+                clearSticky()
+            } else {
+                stickyHover = hover
+                stickyKey = rec
+                stickyVisitedBar = false
+                stickyPinnedByLink = false
+                if (!px.isNaN() && !py.isNaN()) {
+                    stickyTileX = px
+                    stickyTileY = py
+                }
+            }
+            return hover
+        }
+        val held = stickyHover ?: return null
+        if (stickyPinnedByLink) return held
+        val bar = stickyBarRect
+        if (!stickyHasLinks || bar == null) {
+            clearSticky()
+            return null
+        }
+        if (px.isNaN() || py.isNaN()) return held
+        val barMargin = if (stickyVisitedBar) Fonts.px(12f) else 0f
+        if (px in (bar.left - barMargin)..(bar.right + barMargin) &&
+            py in (bar.bottom - barMargin)..(bar.top + barMargin)
+        ) {
+            stickyVisitedBar = true
+            return held
+        }
+        if (stickyVisitedBar) {
+            clearSticky()
+            return null
+        }
+        if (stickyTileX.isNaN() || stickyTileY.isNaN()) return held
+        val pad = Fonts.px(64f)
+        val minX = minOf(bar.left, stickyTileX) - pad
+        val maxX = maxOf(bar.right, stickyTileX) + pad
+        val minY = minOf(bar.bottom, stickyTileY) - pad
+        val maxY = maxOf(bar.top, stickyTileY) + pad
+        if (px in minX..maxX && py in minY..maxY) return held
+        clearSticky()
+        return null
     }
 
     fun layout(
         hints: TableHintState, table: TableLayout, hover: Choice?, painting: Boolean = false,
+        hintHit: HintButtonOverlay.Hit? = null, pointerX: Float = Float.NaN, pointerY: Float = Float.NaN,
+    ): List<StudyCell> = layout(hints, table, hover, painting, hintHit, pointerX, pointerY) { Fonts.textWidth(Fonts.small, it) }
+
+    internal fun layout(
+        hints: TableHintState, table: TableLayout, hover: Choice?, painting: Boolean = false,
+        hintHit: HintButtonOverlay.Hit? = null, pointerX: Float = Float.NaN, pointerY: Float = Float.NaN,
+        measureLabel: (String) -> Float,
     ): List<StudyCell> {
-        val cells = StudyOverlay.layout(hints, table, hover)
+        val effectiveHover = resolveHover(hints, hover, pointerX, pointerY)
+        val cells = StudyOverlay.layout(hints, table, effectiveHover, hintHit = hintHit, measureLabel = measureLabel)
         if (cells.isEmpty()) {
             if (painting) clear()
             return cells
         }
-        val left = cells.minOf { it.rect.left }
-        val bottom = cells.minOf { it.rect.bottom }
-        val width = cells.maxOf { it.rect.right } - left
-        val height = cells.maxOf { it.rect.top } - bottom
-        val placed = ParkGeometry.place(left, bottom, width, height, park.parkX, park.parkY, table.parkBounds)
-        val shifted = if (placed.parkX == 0f && placed.parkY == 0f) cells else cells.map { cell ->
-            val r = cell.rect
-            cell.copy(rect = r.copy(left = r.left + placed.parkX, bottom = r.bottom + placed.parkY))
+        val anchoredMore = hints.study?.let { !it.expanded && !it.inspecting } == true && hintHit != null
+        val (fixed, parkable) = if (anchoredMore) cells.partition { it.action == StudyAction.More } else emptyList<StudyCell>() to cells
+        val shifted = if (parkable.isEmpty()) {
+            fixed
+        } else {
+            val left = parkable.minOf { it.rect.left }
+            val bottom = parkable.minOf { it.rect.bottom }
+            val width = parkable.maxOf { it.rect.right } - left
+            val height = parkable.maxOf { it.rect.top } - bottom
+            val placed = ParkGeometry.place(left, bottom, width, height, park.parkX, park.parkY, table.parkBounds)
+            val moved = if (placed.parkX == 0f && placed.parkY == 0f) parkable else parkable.map { cell ->
+                val r = cell.rect
+                cell.copy(rect = r.copy(left = r.left + placed.parkX, bottom = r.bottom + placed.parkY))
+            }
+            if (painting) {
+                park.setGeometry(left, bottom, width, height, table.parkBounds)
+                park.setPark(placed.parkX, placed.parkY)
+            }
+            fixed + moved
         }
-        if (painting) {
-            visible = shifted
-            park.setGeometry(left, bottom, width, height, table.parkBounds)
-            park.setPark(placed.parkX, placed.parkY)
+        if (effectiveHover != null && effectiveHover == stickyHover) {
+            val bars = shifted.filter { it.action == StudyAction.None && !it.transparent }
+            stickyBarRect = if (bars.isEmpty()) null else {
+                val l = bars.minOf { it.rect.left }
+                val b = bars.minOf { it.rect.bottom }
+                Rect(l, b, bars.maxOf { it.rect.right } - l, bars.maxOf { it.rect.top } - b)
+            }
+            stickyHasLinks = shifted.any { it.pageId != null }
         }
+        if (painting) visible = shifted
         return shifted
     }
 
@@ -81,21 +184,28 @@ class StudyPanel : ParkableChrome {
 
     override fun onParkPointerDrag(worldX: Float, worldY: Float) = park.drag(worldX, worldY)
 
-    override fun onParkPointerUp(worldX: Float, worldY: Float) =
-        if (park.release().moved) ParkRelease.Consumed else ParkRelease.Tap
+    override fun onParkPointerUp(worldX: Float, worldY: Float): ParkRelease {
+        if (park.release().moved) return ParkRelease.Consumed
+        if (stickyHover != null && visible.any { it.pageId != null && it.rect.contains(worldX, worldY) }) {
+            stickyPinnedByLink = true
+        }
+        return ParkRelease.Tap
+    }
 
     override fun cancelPark() = park.cancel()
 }
 
 object StudyOverlay {
     private val sides = listOf("Right", "Opposite", "Left")
-    private fun heading(label: String, c: Choice, coach: NeuralCoachDetails?): Row {
+    private fun heading(
+        label: String, c: Choice, coach: NeuralCoachDetails?, advanced: Boolean = false, showDanger: Boolean = true,
+    ): Row {
         val action = when (c.kind) {
             ChoiceKind.PromoteKong -> "Add kong"
             ChoiceKind.ConcealedKong -> "Concealed kong"
             else -> c.kind.name
         }
-        val text = "$label · $action"
+        val text = if (label.isEmpty()) action else "$label · $action"
         val tiles = when (c.kind) {
             ChoiceKind.Hu, ChoiceKind.Pass -> return Row(text)
             ChoiceKind.Chow -> List(3) { c.chowFirstTile() + it }
@@ -103,8 +213,372 @@ object StudyOverlay {
             ChoiceKind.Kong, ChoiceKind.PromoteKong, ChoiceKind.ConcealedKong -> List(4) { c.tile() }
             else -> listOf(c.tile())
         }
-        val tier = if (c.kind == ChoiceKind.Discard) coach?.danger?.get(c.tile()) else null
-        return Row(text, faces = listOf(StudyFaces(tiles, tier?.let { "· $it" }.orEmpty())))
+        val tier = if (showDanger && c.kind == ChoiceKind.Discard) coach?.danger?.get(c.tile()) else null
+        val showTier = tier != null && (advanced || tier == Danger.Caution || tier == Danger.High)
+        val tierLabel = when (tier) {
+            Danger.Safe -> "Safe"
+            Danger.Low -> "Low risk"
+            Danger.Caution -> "Caution"
+            Danger.High -> "High risk"
+            null -> ""
+        }
+        return Row(text, faces = listOf(StudyFaces(tiles, if (showTier) "· $tierLabel" else "")))
+    }
+
+    private val openKinds = setOf(ChoiceKind.Chow, ChoiceKind.Pung, ChoiceKind.Kong, ChoiceKind.PromoteKong)
+
+    private fun tileWord(n: Int) = if (n == 1) "tile" else "tiles"
+    private fun pts(n: Int) = if (n == 1) "1 pt" else "$n pts"
+
+    private fun inlineRow(
+        head: Row, prefix: String, links: List<Pair<String, String>> = emptyList(),
+        suffix: String = "", ink: Color = AppPalette.ink,
+    ): Row {
+        if (links.isEmpty()) {
+            val full = listOf(prefix, suffix).filter { it.isNotEmpty() }.joinToString(" ")
+            return if (head.faces.isNotEmpty()) {
+                val last = head.faces.last()
+                head.copy(
+                    faces = head.faces.dropLast(1) + last.copy(after = if (last.after.isEmpty()) full else "${last.after} $full"),
+                    ink = ink,
+                )
+            } else {
+                Row(if (full.isEmpty()) head.text else "${head.text} $full", ink = ink)
+            }
+        }
+        val inlineFaces = buildList {
+            if (head.faces.isNotEmpty()) {
+                addAll(head.faces.dropLast(1))
+                val last = head.faces.last()
+                add(last.copy(after = if (last.after.isEmpty()) prefix else "${last.after} $prefix"))
+            } else {
+                add(StudyFaces(emptyList(), prefix))
+            }
+            links.forEachIndexed { i, (name, id) ->
+                if (i > 0) add(StudyFaces(emptyList(), "+"))
+                add(StudyFaces(emptyList(), name, pageId = id))
+            }
+            if (suffix.isNotEmpty()) add(StudyFaces(emptyList(), suffix))
+        }
+        return Row(head.text, faces = inlineFaces, ink = ink)
+    }
+
+    private fun brokenShape(s: StudyState, alt: Choice): String? {
+        if (alt.kind != ChoiceKind.Discard || s.hand.size != NUM_TILE_TYPES) return null
+        val t = alt.tile()
+        val c = s.hand[t]
+        if (c == 3) return "breaks a triplet"
+        if (c == 1 && t < 27) {
+            val suit = t / 9
+            val r = t % 9
+            fun has(rank: Int) = rank in 0..8 && s.hand[suit * 9 + rank] > 0
+            val leftSeq = has(r - 2) && has(r - 1) && !has(r - 3)
+            val midSeq = has(r - 1) && has(r + 1) && !(has(r - 3) && has(r - 2)) && !(has(r + 2) && has(r + 3))
+            val rightSeq = has(r + 1) && has(r + 2) && !has(r + 3)
+            if (leftSeq || midSeq || rightSeq) return "breaks a sequence"
+        }
+        if (c == 2) {
+            val partOfSeq = t < 27 && run {
+                val suit = t / 9
+                val r = t % 9
+                fun has(rank: Int) = rank in 0..8 && s.hand[suit * 9 + rank] > 0
+                (has(r - 2) && has(r - 1)) || (has(r - 1) && has(r + 1)) || (has(r + 1) && has(r + 2))
+            }
+            if (!partOfSeq) {
+                val otherPair = s.hand.indices.any { it != t && s.hand[it] >= 2 }
+                return if (otherPair) "breaks a pair" else "breaks your only pair"
+            }
+        }
+        return null
+    }
+
+    private fun isNearTile(a: Int, b: Int): Boolean =
+        a == b || (a < 27 && b < 27 && a / 9 == b / 9 && kotlin.math.abs(a % 9 - b % 9) <= 2)
+
+    private fun splitAdjacent(s: StudyState, choice: Choice): List<Int>? {
+        if (choice.kind != ChoiceKind.Discard || s.hand.size != NUM_TILE_TYPES) return null
+        val t = choice.tile()
+        if (t >= 27 || s.hand[t] != 1) return null
+        val suit = t / 9
+        val r = t % 9
+        val hasLeft = r > 0 && s.hand[suit * 9 + r - 1] > 0 &&
+            !(r >= 3 && s.hand[suit * 9 + r - 2] > 0 && s.hand[suit * 9 + r - 3] > 0)
+        val hasRight = r < 8 && s.hand[suit * 9 + r + 1] > 0 &&
+            !(r <= 5 && s.hand[suit * 9 + r + 2] > 0 && s.hand[suit * 9 + r + 3] > 0)
+        return when {
+            hasLeft && !hasRight -> listOf(t - 1, t)
+            hasRight && !hasLeft -> listOf(t, t + 1)
+            else -> null
+        }
+    }
+
+    private fun lostDrawsRow(head: Row, prefix: String, tiles: List<Int>, suffix: String): Row {
+        val inlineFaces = buildList {
+            if (head.faces.isNotEmpty()) {
+                addAll(head.faces.dropLast(1))
+                val last = head.faces.last()
+                add(last.copy(after = if (last.after.isEmpty()) prefix else "${last.after} $prefix"))
+            } else {
+                add(StudyFaces(emptyList(), prefix))
+            }
+            add(StudyFaces(tiles, suffix))
+        }
+        return Row(head.text, faces = inlineFaces, ink = head.ink)
+    }
+
+    private fun brokenPattern(
+        s: StudyState, alt: Choice, rec: Choice, recPreview: StudyPreview?, altPreview: StudyPreview?,
+        topCombo: WinningCombo?,
+    ): Pair<String, String>? {
+        if (recPreview != null && altPreview != null && recPreview.shanten == 0 && altPreview.shanten == 0) {
+            val lost = recPreview.patterns
+                .filter { rp -> altPreview.patterns.none { it.id == rp.id } }
+                .maxByOrNull { it.points }
+            if (lost != null) return HandsTableText.componentName(lost) to lost.id
+        }
+        val ids = topCombo?.ids.orEmpty()
+        if (ids.isEmpty()) return null
+        if (alt.kind in openKinds) {
+            val ordered = ids.filterNot { it == PatternIds.CONCEALED_HAND } + ids.filter { it == PatternIds.CONCEALED_HAND }
+            val broken = ordered.firstOrNull { id ->
+                id in listOf(PatternIds.CONCEALED_HAND, PatternIds.SEVEN_PAIRS, PatternIds.NINE_GATES, PatternIds.THIRTEEN_TERMINALS) ||
+                    (alt.kind == ChoiceKind.Chow && id == PatternIds.ALL_TRIPLETS) ||
+                    (alt.kind != ChoiceKind.Chow && id == PatternIds.ALL_SEQUENCES)
+            }
+            if (broken != null) return HandsTableText.patternName(broken, topCombo!!.honors.coerceAtLeast(1)) to broken
+        }
+        if (alt.kind == ChoiceKind.Discard && rec.kind == ChoiceKind.Discard && s.hand.size == NUM_TILE_TYPES) {
+            val specific = ids.filterNot { it == PatternIds.CONCEALED_HAND || it == PatternIds.CHICKEN_HAND }
+            val ordered = specific.filterNot { it == PatternIds.ALL_SEQUENCES } + specific.filter { it == PatternIds.ALL_SEQUENCES }
+            val hurt = ordered.firstOrNull { id ->
+                val tiles = s.contributors(id)
+                alt.tile() in tiles && rec.tile() !in tiles
+            }
+            if (hurt != null) return HandsTableText.patternName(hurt, topCombo!!.honors.coerceAtLeast(1)) to hurt
+        }
+        return null
+    }
+
+    private fun opponentThreatRow(
+        head: Row, coach: NeuralCoachDetails?, tile: Int?,
+        withCombo: (String) -> String, withoutCombo: (String) -> String, fallback: String,
+        ink: Color = AppPalette.ink,
+    ): Row {
+        val seatIdx = tile?.let { coach?.wants?.get(it)?.firstOrNull() }
+            ?: coach?.opponentThreats?.indexOfFirst { it == RelativeThreat.Higher }?.takeIf { it >= 0 }
+            ?: coach?.readiness?.firstOrNull()
+        val who = seatIdx?.let { sides[it] }
+        val oppCombo = seatIdx?.let { coach?.opponentCombos?.getOrNull(it)?.firstOrNull()?.combo }
+        val oppLinks = oppCombo?.ids.orEmpty().map { id ->
+            HandsTableText.patternName(id, oppCombo!!.honors.coerceAtLeast(1)) to id
+        }
+        val oppPts = oppCombo?.score?.takeIf { it > 0 }?.let { "(${pts(it)})" }.orEmpty()
+        val prefix = when {
+            who != null && oppLinks.isNotEmpty() -> withCombo(who)
+            who != null -> withoutCombo(who)
+            else -> fallback
+        }
+        return inlineRow(head, prefix, oppLinks, oppPts, ink)
+    }
+
+    private fun gentleSummary(s: StudyState, coach: NeuralCoachDetails?, hover: Choice?): List<Row> {
+        val rec = s.recommendation ?: return emptyList()
+        val recPreview = s.previews[rec]
+        val topCombo = when {
+            recPreview?.win != null -> recPreview.win.components.combo(recPreview.win.totalScore)
+            recPreview?.waits?.isNotEmpty() == true -> recPreview.waits
+                .filter { it.score > 0 }
+                .maxByOrNull { it.unseen }
+                ?.let { it.components.combo(it.score) }
+            else -> coach?.prospects?.keys?.firstOrNull { it.ids.isNotEmpty() && it.ids.none(s.excluded::contains) }
+        }
+        val alt = hover?.takeIf { it != rec && it in s.previews }
+        if (alt != null) {
+            return listOf(gentleHoverRow(s, coach, alt, rec, recPreview, topCombo))
+        }
+        return buildList {
+            val patternLinks = topCombo?.ids.orEmpty().map { id ->
+                HandsTableText.patternName(id, topCombo!!.honors.coerceAtLeast(1)) to id
+            }
+            val ptsLabel = topCombo?.score?.takeIf { it > 0 }?.let { "(${pts(it)})" }.orEmpty()
+            val head = heading("", rec, coach, advanced = false, showDanger = false)
+            if (patternLinks.isNotEmpty()) {
+                val prefix = when {
+                    recPreview?.win != null -> "—"
+                    recPreview != null && recPreview.shanten == 0 -> "— ready for"
+                    else -> "— aiming for"
+                }
+                add(inlineRow(head, prefix, patternLinks, ptsLabel, AppPalette.accent))
+            } else {
+                val note = when {
+                    recPreview?.win != null -> pts(recPreview.win.totalScore)
+                    recPreview != null && recPreview.shanten == 0 -> "ready · ${recPreview.unseen} winning ${tileWord(recPreview.unseen)}"
+                    recPreview != null && recPreview.shanten > 0 -> readiness(recPreview)
+                    rec.kind == ChoiceKind.Pass -> "keeps your hand flexible"
+                    else -> "recommended"
+                }
+                add(inlineRow(head, "— $note", ink = AppPalette.accent))
+            }
+            val recDanger = if (rec.kind == ChoiceKind.Discard) coach?.danger?.get(rec.tile()) else null
+            if (recDanger == Danger.Caution || recDanger == Danger.High) {
+                val tag = if (recDanger == Danger.High) "High risk:" else "Caution:"
+                add(opponentThreatRow(
+                    Row(tag), coach, rec.tile(),
+                    withCombo = { "$it may want this for" },
+                    withoutCombo = { "$it may want this" },
+                    fallback = "an opponent may want this tile",
+                    ink = AppPalette.warningInk,
+                ))
+            }
+        }
+    }
+
+    private fun gentleHoverRow(
+        s: StudyState, coach: NeuralCoachDetails?, alt: Choice, rec: Choice,
+        recPreview: StudyPreview?, topCombo: WinningCombo?,
+    ): Row {
+            val altPreview = s.previews[alt]
+            val delta = coach?.forecast?.points(alt, rec)
+            val altDanger = if (alt.kind == ChoiceKind.Discard) coach?.danger?.get(alt.tile()) else null
+            val head = heading("", alt, coach, advanced = false)
+            if (altDanger == Danger.High || altDanger == Danger.Caution) {
+                return opponentThreatRow(
+                    head, coach, alt.tile(),
+                    withCombo = { "— $it may want this for" },
+                    withoutCombo = { "— $it may want this" },
+                    fallback = "— risky discard",
+                    ink = AppPalette.warningInk,
+                )
+            }
+            if (recPreview?.win != null) {
+                return inlineRow(head, "— skips a ${recPreview.win.totalScore}-pt win", ink = AppPalette.warningInk)
+            }
+            if (altPreview?.win != null) {
+                return inlineRow(head, "— takes ${altPreview.win.totalScore} pts now, passing aims higher")
+            }
+            val broken = brokenPattern(s, alt, rec, recPreview, altPreview, topCombo)
+            val shape = brokenShape(s, alt)
+            if (recPreview != null && altPreview != null && altPreview.shanten > recPreview.shanten) {
+                val base = if (recPreview.shanten == 0) "breaks your ready hand"
+                else "${steps(altPreview.shanten - recPreview.shanten)} farther from ready"
+                return when {
+                    broken != null -> inlineRow(head, "— $base · hurts", listOf(broken))
+                    shape != null && recPreview.shanten > 0 -> inlineRow(head, "— $shape · $base")
+                    else -> inlineRow(head, "— $base")
+                }
+            }
+            if (recPreview != null && altPreview != null && recPreview.shanten == 0 && altPreview.shanten == 0) {
+                if (recPreview.unseen > 0 && altPreview.unseen == 0) {
+                    return inlineRow(head, "— leaves no scoring winning tiles")
+                }
+                val fewer = recPreview.unseen - altPreview.unseen
+                if (broken != null) {
+                    val suffix = if (fewer > 0) "· $fewer fewer winning ${tileWord(fewer)}" else ""
+                    return inlineRow(head, "— gives up", listOf(broken), suffix)
+                }
+                val recMax = recPreview.waits.maxOfOrNull { it.score } ?: 0
+                val altMax = altPreview.waits.maxOfOrNull { it.score } ?: 0
+                if (fewer > 0 && altMax < recMax) {
+                    return inlineRow(head, "— $fewer fewer winning ${tileWord(fewer)} · lower score")
+                }
+                if (fewer > 0) {
+                    val lostWaits = recPreview.improving.keys.filter { it !in altPreview.improving }
+                    val pureSubset = altPreview.improving.keys.all { it in recPreview.improving }
+                    if (pureSubset && lostWaits.size in 1..3) {
+                        return lostDrawsRow(head, "— gives up winning on", lostWaits, "")
+                    }
+                    return inlineRow(head, "— $fewer fewer winning ${tileWord(fewer)}")
+                }
+                if (altMax < recMax) {
+                    return inlineRow(head, "— lower-scoring waits ($altMax vs $recMax pts)")
+                }
+            }
+            if (recPreview != null && altPreview != null && altPreview.shanten == recPreview.shanten && altPreview.unseen < recPreview.unseen) {
+                val fewer = recPreview.unseen - altPreview.unseen
+                val goal = if (recPreview.shanten == 1) "to become ready" else "to build sets"
+                val ratio = fewer.toFloat() / recPreview.unseen.coerceAtLeast(1)
+                val pace = when {
+                    fewer >= 12 || ratio >= 0.35f -> "far fewer draws $goal"
+                    fewer >= 5 || ratio >= 0.15f -> "fewer draws $goal"
+                    else -> "slightly fewer draws $goal"
+                }
+                val lostTypes = recPreview.improving.keys
+                    .filter { it !in altPreview.improving }
+                    .sortedByDescending { recPreview.improving[it] ?: 0 }
+                val allDirect = alt.kind == ChoiceKind.Discard && lostTypes.isNotEmpty() &&
+                    lostTypes.all { isNearTile(it, alt.tile()) }
+                val split = if (rec.kind == ChoiceKind.Discard && splitAdjacent(s, rec) == null) {
+                    splitAdjacent(s, alt)
+                } else null
+                return when {
+                    shape != null && broken != null -> inlineRow(head, "— $shape · hurts", listOf(broken))
+                    shape != null -> inlineRow(head, "— $shape · $pace")
+                    broken != null -> inlineRow(head, "— hurts", listOf(broken), "· $pace")
+                    allDirect && lostTypes.size in 1..3 -> {
+                        val drawWord = if (lostTypes.size == 1) "draw" else "draws"
+                        lostDrawsRow(head, "— loses $drawWord", lostTypes, goal)
+                    }
+                    split != null -> lostDrawsRow(head, "— breaks", split, "· $pace")
+                    else -> inlineRow(head, "— $pace")
+                }
+            }
+            if (broken != null) {
+                val verb = if (alt.kind in openKinds) "breaks" else "hurts"
+                return inlineRow(head, "— $verb", listOf(broken))
+            }
+            val altOut = coach?.forecast?.actions?.get(alt)?.outcomes
+            val recOut = coach?.forecast?.actions?.get(rec)?.outcomes
+            val recDanger = if (rec.kind == ChoiceKind.Discard) coach?.danger?.get(rec.tile()) else null
+            val tile = alt.takeIf { it.kind == ChoiceKind.Discard }?.tile()
+            if (altOut != null && recOut != null && altOut.largeLoss - recOut.largeLoss >= 2) {
+                return opponentThreatRow(
+                    head, coach, tile,
+                    withCombo = { "— riskier: $it may aim for" },
+                    withoutCombo = { "— riskier against $it" },
+                    fallback = "— riskier move",
+                )
+            }
+            if (altDanger == Danger.Low && recDanger == Danger.Safe && (delta == null || delta <= -1.0)) {
+                return opponentThreatRow(
+                    head, coach, tile,
+                    withCombo = { "— slightly riskier: $it may want this for" },
+                    withoutCombo = { "— slightly riskier against $it" },
+                    fallback = "— slightly riskier discard",
+                )
+            }
+            val reason = when {
+                altOut != null && recOut != null && recOut.win - altOut.win >= 3 ->
+                    "lower chance to win"
+                alt.kind in openKinds && rec.kind == ChoiceKind.Pass -> {
+                    val alreadyOpen = PatternIds.CONCEALED_HAND in s.excluded
+                    val faster = altPreview != null && recPreview != null && altPreview.shanten < recPreview.shanten
+                    val breaksOnlyPair = alt.kind == ChoiceKind.Chow && s.hand.size == NUM_TILE_TYPES && run {
+                        val f = alt.chowFirstTile()
+                        val onlyPair = s.hand.indices.singleOrNull { s.hand[it] >= 2 }
+                        onlyPair != null && onlyPair in f..(f + 2) && s.hand[onlyPair] == 2 && (f..(f + 2)).any { s.hand[it] == 0 }
+                    }
+                    when {
+                        faster && breaksOnlyPair -> "completes a set, but breaks your only pair"
+                        faster && !alreadyOpen -> "completes a set, but gives up a concealed hand"
+                        faster && delta != null && delta <= -1.5 -> "completes a set, but locks your hand for less"
+                        faster -> "completes a set, but leaves fewer tiles to maneuver"
+                        alreadyOpen -> "locks in a set without moving closer"
+                        else -> "opens your hand without moving closer"
+                    }
+                }
+                alt.kind == ChoiceKind.Pass && rec.kind in openKinds ->
+                    "misses a useful claim"
+                altPreview != null && recPreview != null && altPreview.shanten < recPreview.shanten &&
+                    delta != null && delta <= -1.0 ->
+                    "closer to ready, but lower-scoring"
+                altPreview != null && recPreview != null && altPreview.unseen > recPreview.unseen &&
+                    delta != null && delta <= -1.0 ->
+                    "more draws, but lower-scoring"
+                delta != null && delta <= -1.5 ->
+                    "leads to a lower-scoring hand"
+                else -> "close alternative"
+            }
+            return inlineRow(head, "— $reason")
     }
 
     private data class Row(
@@ -124,7 +598,7 @@ object StudyOverlay {
         else -> "${steps(p.shanten)} from ready"
     }
 
-    private fun comparison(pin: StudyPreview, preview: StudyPreview): String {
+    private fun comparison(pin: StudyPreview, preview: StudyPreview, advanced: Boolean): String {
         val distance = pin.shanten - preview.shanten
         val tiles = preview.unseen - pin.unseen
         val progress = when {
@@ -132,16 +606,30 @@ object StudyOverlay {
             distance < 0 -> "${steps(-distance)} farther"
             else -> "Same distance"
         }
-        val availability = when (tiles) {
-            0 -> "Same unseen count"
-            1 -> "1 more unseen tile"
-            -1 -> "1 fewer unseen tile"
-            else -> if (tiles > 0) "$tiles more unseen tiles" else "${-tiles} fewer unseen tiles"
+        val availability = when {
+            advanced -> when (tiles) {
+                0 -> "Same unseen count"
+                1 -> "1 more unseen tile"
+                -1 -> "1 fewer unseen tile"
+                else -> if (tiles > 0) "$tiles more unseen tiles" else "${-tiles} fewer unseen tiles"
+            }
+            preview.shanten == 0 && pin.shanten == 0 -> when (tiles) {
+                0 -> "Same winning draws"
+                1 -> "1 more winning draw"
+                -1 -> "1 fewer winning draw"
+                else -> if (tiles > 0) "$tiles more winning draws" else "${-tiles} fewer winning draws"
+            }
+            else -> when (tiles) {
+                0 -> "Same useful draws"
+                1 -> "1 more useful draw"
+                -1 -> "1 fewer useful draw"
+                else -> if (tiles > 0) "$tiles more useful draws" else "${-tiles} fewer useful draws"
+            }
         }
         return "Right vs left · $progress · $availability"
     }
 
-    private fun rows(c: Choice, p: StudyPreview, other: StudyPreview?, coach: NeuralCoachDetails?) = buildList {
+    private fun rows(c: Choice, p: StudyPreview, other: StudyPreview?, coach: NeuralCoachDetails?, advanced: Boolean) = buildList {
         fun patterns(parts: List<HandScoreComponent>, prefix: String = "") {
             for (part in parts) add(Row("$prefix${HandsTableText.componentName(part)} +${part.points}", part.id))
         }
@@ -152,13 +640,24 @@ object StudyOverlay {
             p.followUp?.let { add(Row("Then discard", faces = listOf(StudyFaces(listOf(it), "· closest to ready, then most unseen")))) }
             if (c.kind in listOf(ChoiceKind.Kong, ChoiceKind.ConcealedKong, ChoiceKind.PromoteKong))
                 add(Row("Before replacement draw"))
-            val wall = coach?.wall?.let { probabilities ->
+            val wall = if (advanced) coach?.wall?.let { probabilities ->
                 val n = p.improving.entries.sumOf { (t, count) -> count * probabilities[t] }
                 " · est. wall ${(n * 10).roundToInt() / 10.0}"
-            }.orEmpty()
-            add(Row("${readiness(p)} · ${p.unseen} unseen$wall"))
+            }.orEmpty() else ""
+            val countLabel = when {
+                advanced -> "${p.unseen} unseen"
+                p.shanten == 0 -> "${p.unseen} winning ${if (p.unseen == 1) "draw" else "draws"}"
+                p.shanten == 1 -> "${p.unseen} ${if (p.unseen == 1) "draw" else "draws"} to be ready"
+                else -> "${p.unseen} useful ${if (p.unseen == 1) "draw" else "draws"}"
+            }
+            add(Row("${readiness(p)} · $countLabel$wall"))
+            val drawLabel = when {
+                advanced -> "Improves"
+                p.shanten == 0 -> "Wins on"
+                else -> "Useful draws"
+            }
             for (group in p.improving.entries.chunked(6)) {
-                add(Row("Improves", tiles = group.map { it.key }, tileCounts = group.map { it.value }))
+                add(Row(drawLabel, tiles = group.map { it.key }, tileCounts = group.map { it.value }))
             }
             if (p.shanten == 0 && p.improving.isEmpty()) add(Row("No unseen scoring waits"))
             for (w in p.waits) {
@@ -182,25 +681,21 @@ object StudyOverlay {
     }
 
     private fun threats(study: StudyState, coach: NeuralCoachDetails?, pick: Choice?) = buildList {
+        val adv = study.advanced
         if (coach == null || coach.danger.isEmpty()) {
             add(Row("No discard estimates available for this decision"))
         }
-        coach?.readiness?.let { order ->
+        if (adv) coach?.readiness?.let { order ->
             add(Row("Relative readiness · " + order.joinToString(" > ") { sides[it] }, ink = AppPalette.inkMuted))
         }
         val t = pick?.takeIf { it.kind == ChoiceKind.Discard }?.tile()
         if (t != null && coach?.severe?.contains(t) == true)
             add(Row("Higher potential cost", ink = AppPalette.warningInk))
-        coach?.suspected?.forEachIndexed { i, ids ->
-            if (ids.isNotEmpty()) add(Row(sides[i] + " · possible " + ids.joinToString(" / ") { HandsTableText.patternName(it) }))
-        }
         val order = coach?.wants?.get(t)
-        if (order == null) {
-            if (coach?.wants?.isNotEmpty() == true) add(Row("Hover or hold a discard to rank seats"))
-        } else {
-            add(Row("Who wants", faces = listOf(StudyFaces(listOf(requireNotNull(t)), "? · relative ranking"))))
+        if (order != null) {
+            add(Row("Who wants", faces = listOf(StudyFaces(listOf(requireNotNull(t)), if (adv) "? · relative ranking" else "?"))))
             for ((rank, i) in order.withIndex()) {
-                val seat = study.seats[i]
+                val seat = study.seats.getOrNull(i) ?: continue
                 val river = seat.discards.takeLast(4)
                 val faces = buildList {
                     for (meld in seat.melds) add(StudyFaces(meld))
@@ -209,9 +704,53 @@ object StudyOverlay {
                 }
                 val melds = if (seat.melds.isEmpty()) "melds none" else "melds"
                 add(Row("${rank + 1}. ${sides[i]} · $melds", faces = faces))
+                val topCombo = coach.opponentCombos?.getOrNull(i)?.firstOrNull()
+                if (topCombo != null) {
+                    val names = topCombo.combo.ids.map { HandsTableText.patternName(it, topCombo.combo.honors.coerceAtLeast(1)) }
+                    val title = names.joinToString(" + ").ifEmpty { "Other combinations" }
+                    val points = if (topCombo.combo.ids.isEmpty()) "" else " · ${topCombo.combo.score} pts"
+                    val share = if (adv) " · ${topCombo.shareOfWins}% of their wins" else ""
+                    val link = topCombo.combo.ids.firstOrNull { it != PatternIds.CONCEALED_HAND } ?: topCombo.combo.ids.firstOrNull()
+                    add(Row("Likely · $title$points$share", link, ink = AppPalette.accent))
+                }
+            }
+        } else {
+            if (coach != null) {
+                val seatIndices = if (adv) listOf(0, 1, 2) else {
+                    val threats = coach.opponentThreats
+                    val active = (0..2).filter { threats == null || threats[it] != RelativeThreat.Lower }
+                    active.ifEmpty { listOf(0) }
+                }
+                for (seat in seatIndices) {
+                    val side = sides[seat]
+                    val combos = coach.opponentCombos?.get(seat)
+                    val tier = coach.opponentThreats?.get(seat)
+                    if (combos != null || tier != null) {
+                        val cue = when {
+                            tier == null -> ""
+                            adv -> " · ${tier.name} relative threat"
+                            tier == RelativeThreat.Higher -> " · Highest threat"
+                            tier == RelativeThreat.Moderate -> " · Watch out"
+                            else -> ""
+                        }
+                        add(Row(side + cue, ink = AppPalette.accent))
+                    }
+                    val shown = if (adv) combos else combos?.take(1)
+                    if (shown != null) for ((combo, share) in shown) {
+                        val names = combo.ids.map { HandsTableText.patternName(it, combo.honors.coerceAtLeast(1)) }
+                        val title = names.joinToString(" + ").ifEmpty { "Other combinations" }
+                        val points = if (combo.ids.isEmpty()) "" else " · ${combo.score} pts"
+                        val shareText = if (adv) " · $share% of their wins" else ""
+                        val link = combo.ids.firstOrNull { it != PatternIds.CONCEALED_HAND } ?: combo.ids.firstOrNull()
+                        add(Row("$title$points$shareText", link))
+                    }
+                }
+            }
+            if (coach?.wants?.isNotEmpty() == true) {
+                add(Row("Hover or hold a discard to see who wants it"))
             }
         }
-        add(Row("Safe means very low immediate risk, never a guarantee.", ink = AppPalette.inkMuted))
+        if (adv) add(Row("Safe means very low immediate risk, never a guarantee.", ink = AppPalette.inkMuted))
     }
 
     private fun patternRows(s: StudyState, candidate: Choice?, empty: Boolean, exact: Boolean) = buildList<Row> {
@@ -269,7 +808,15 @@ object StudyOverlay {
         }
     }
 
-    fun layout(hints: TableHintState, table: TableLayout, hover: Choice?): List<StudyCell> {
+    fun layout(
+        hints: TableHintState, table: TableLayout, hover: Choice?, hintHit: HintButtonOverlay.Hit? = null,
+    ): List<StudyCell> =
+        layout(hints, table, hover, hintHit) { Fonts.textWidth(Fonts.small, it) }
+
+    internal fun layout(
+        hints: TableHintState, table: TableLayout, hover: Choice?, hintHit: HintButtonOverlay.Hit? = null,
+        measureLabel: (String) -> Float,
+    ): List<StudyCell> {
         val s = hints.study ?: return emptyList()
         val bounds = table.parkBounds
         val width = minOf(bounds.width * 0.94f, Fonts.px(720f))
@@ -277,18 +824,81 @@ object StudyOverlay {
         val h = minOf(Fonts.px(36f), bounds.height * 0.09f)
         val top = bounds.top - minOf(bounds.height * 0.13f, table.edgeInsetOpposite + table.handH)
         val cells = mutableListOf<StudyCell>()
+        if (!s.expanded && !s.inspecting) {
+            if (hints.ui is HintUi.Off) return emptyList()
+            val moreLabel = "More"
+            val moreW = measureLabel(moreLabel) + Fonts.px(20f)
+            val gap = Fonts.px(8f)
+            val moreRect = if (hintHit != null) {
+                val mh = hintHit.h
+                val ml = (hintHit.cx - hintHit.w * 0.5f - gap - moreW).coerceAtLeast(bounds.left)
+                val mb = (hintHit.cy - mh * 0.5f).coerceIn(bounds.bottom, bounds.top - mh)
+                Rect(ml, mb, moreW, mh)
+            } else {
+                Rect(bounds.centerX - moreW / 2, top - h, moreW, h)
+            }
+            cells += StudyCell(moreRect, moreLabel, StudyAction.More)
+            val cardW = minOf(width, Fonts.px(640f))
+            val cardX = bounds.centerX - cardW / 2
+            var curTop = top
+            for (summary in gentleSummary(s, hints.coach, hover)) {
+                val hasTileSprites = summary.tiles.isNotEmpty() || summary.faces.any { it.tiles.isNotEmpty() }
+                val rowH = if (hasTileSprites) {
+                    minOf(Fonts.px(40f), bounds.height * 0.095f)
+                } else {
+                    minOf(Fonts.px(28f), bounds.height * 0.065f)
+                }
+                val cardRect = Rect(cardX, curTop - rowH, cardW, rowH)
+                curTop -= rowH
+                val barCell = StudyCell(
+                    cardRect, summary.text, pageId = summary.link, tiles = summary.tiles,
+                    tileCounts = summary.tileCounts, faces = summary.faces, ink = summary.ink,
+                )
+                if (summary.faces.any { it.pageId != null }) {
+                    val segGap = Fonts.px(5f)
+                    val tileH = cardRect.height * 0.84f
+                    val tileW = tileH * 0.75f
+                    val labelW = measureLabel(barCell.label)
+                    var totalW = labelW
+                    for (group in barCell.faces) {
+                        if (group.tiles.isNotEmpty()) totalW += segGap + tileW * group.tiles.size
+                        if (group.after.isNotEmpty()) totalW += segGap + measureLabel(group.after)
+                    }
+                    val scale = minOf(1f, cardRect.width * 0.96f / totalW.coerceAtLeast(1f))
+                    var cursor = cardRect.centerX - totalW * scale / 2 + labelW * scale
+                    for (group in barCell.faces) {
+                        if (group.tiles.isNotEmpty()) cursor += (segGap + tileW * group.tiles.size) * scale
+                        if (group.after.isNotEmpty()) {
+                            cursor += segGap * scale
+                            val segW = measureLabel(group.after) * scale
+                            if (group.pageId != null) {
+                                cells += StudyCell(
+                                    Rect(cursor, cardRect.bottom, segW, cardRect.height),
+                                    group.after, pageId = group.pageId, transparent = true,
+                                )
+                            }
+                            cursor += segW
+                        }
+                    }
+                }
+                cells += barCell
+            }
+            return cells
+        }
         val buttons = buildList {
             add(StudyAction.Compare to if (s.compare) "Exit Compare" else "Compare")
-            add(StudyAction.Blind to "Blind Practice")
-            add(StudyAction.Patterns to "Patterns")
-            if (s.neural) add(StudyAction.Threats to "Threats")
-            if (s.compare && s.selected != null && s.selected != s.pin &&
+            add(StudyAction.Patterns to "Goals")
+            if (s.neural) add(StudyAction.Threats to "Danger")
+            add(StudyAction.Blind to "Practice")
+            if (s.inspecting) add(StudyAction.Advanced to "Stats")
+            if (s.advanced && s.compare && s.selected != null && s.selected != s.pin &&
                 (s.blind || s.selected.kind != ChoiceKind.Discard)
             ) add(StudyAction.Pin to "Pin pick")
             if (s.canUndo) add(StudyAction.Undo to "Undo")
-            add(StudyAction.Replay to "Replay Same Hand")
+            add(StudyAction.Replay to "Replay")
+            add(StudyAction.More to "Less")
         }
-        val widths = buttons.map { Fonts.textWidth(Fonts.small, it.second) + Fonts.px(22f) }
+        val widths = buttons.map { measureLabel(it.second) + Fonts.px(20f) }
         val scale = minOf(1f, width / widths.sum())
         var left = bounds.centerX - widths.sum() * scale / 2
         buttons.forEachIndexed { i, (action, label) ->
@@ -297,6 +907,7 @@ object StudyOverlay {
                 StudyAction.Blind -> s.blind
                 StudyAction.Patterns -> s.patterns
                 StudyAction.Threats -> s.threats
+                StudyAction.Advanced -> s.advanced
                 else -> false
             }
             val w = widths[i] * scale
@@ -307,9 +918,15 @@ object StudyOverlay {
         val candidate = hover?.takeIf { it in s.previews } ?: s.selected
         val pinned = s.pin ?: s.recommendation
         val pinnedDiscard = !s.blind && s.pin?.kind == ChoiceKind.Discard && s.selected == s.pin
-        // When resting on the pin, keep the recommendation visible instead of comparing a tile to itself.
-        val showRecommendation = pinnedDiscard && candidate == pinned
-        val pick = if (showRecommendation) s.recommendation?.takeUnless { it == pinned } else candidate
+        // Keep the two columns on different legal choices when resting on the pin.
+        val forecast = hints.coach?.forecast
+        val restingRecommendation = s.recommendation?.takeIf { s.pin != null && candidate == pinned && it != pinned }
+        val matchedBlindPick = s.blind && candidate != null && candidate == s.selected && candidate == pinned
+        val pick = if (matchedBlindPick) candidate else {
+            candidate?.takeUnless { it == pinned } ?: restingRecommendation
+                ?: pinned?.takeUnless { s.hidden }?.let { forecast?.bestAlternative(it) }
+        }
+        val showRecommendation = restingRecommendation != null && pick == restingRecommendation
         val a = s.previews[pinned]
         val b = s.previews[pick]
         val line = minOf(Fonts.px(25f), bounds.height * 0.059f)
@@ -325,7 +942,7 @@ object StudyOverlay {
         val options = if (s.patterns && !s.hidden) s.options(hints.coach) else emptyList()
         var reserve = if (options.isEmpty()) 0f else line * (options.size + 1)
         fun paginate(first: List<Row>, second: List<Row> = emptyList()) {
-            val limit = (y - reserve - table.humanRowTopY - table.handH * 1.8f - h).coerceIn(tileLine * 2, line * 12)
+            val limit = (y - reserve - table.humanRowTopY - table.handH * 1.8f - h).coerceIn(tileLine * 2, line * 14)
             var start = 0
             var used = 0f
             for (i in 0 until maxOf(first.size, second.size)) {
@@ -347,24 +964,47 @@ object StudyOverlay {
                 b == null && s.previews.keys.any { it.kind == ChoiceKind.Discard } ->
                     "Select a tile to pin it · select it again to discard"
                 b == null -> "Select a move to compare · select it again to play"
+                matchedBlindPick && s.pin == null -> "Your pick matches the recommendation"
                 a.win != null || b.win != null -> "Hand points now · ${a.win?.totalScore ?: 0} vs ${b.win?.totalScore ?: 0}"
-                else -> comparison(a, b)
+                else -> comparison(a, b, s.advanced)
             }
             row(Row(title, ink = AppPalette.accent))
             y -= line
             if (!s.hidden && pinned != null && a != null) {
-                val pinRow = heading(if (s.pin == null) "Recommended" else "Pinned", pinned, hints.coach)
+                val pinRow = heading(if (s.pin == null) "Recommended" else "Pinned", pinned, hints.coach, s.advanced)
                 val pickRow = when {
                     pick == null -> Row("Select another move")
-                    showRecommendation -> heading("Recommended", pick, hints.coach)
-                    else -> heading("Preview", pick, hints.coach)
+                    showRecommendation -> heading("Recommended", pick, hints.coach, s.advanced)
+                    s.blind && pick == s.selected -> heading("Your pick", pick, hints.coach, s.advanced)
+                    else -> heading("Preview", pick, hints.coach, s.advanced)
                 }
                 val headingH = height(pinRow, pickRow)
                 row(pinRow, 0, 2, headingH)
                 row(pickRow, 1, 2, headingH)
                 y -= headingH
-                val first = rows(pinned, a, null, hints.coach)
-                val second = if (pick != null && b != null) rows(pick, b, a, hints.coach) else emptyList()
+                val reference = if (s.pin == null) "recommended" else "pinned"
+                fun forecastRows(move: Choice, baseline: Boolean) = buildList {
+                    if (!s.advanced) return@buildList
+                    forecast?.points(move, pinned)?.let { points ->
+                        val rounded = abs(points).roundToInt()
+                        if (baseline) {
+                            add(Row("EV reference", ink = AppPalette.accent))
+                        } else {
+                            val estimate = when {
+                                rounded == 0 -> "~0 pts vs. $reference"
+                                points > 0 -> "~+$rounded pts vs. $reference"
+                                else -> "~−$rounded pts vs. $reference"
+                            }
+                            add(Row(estimate, ink = AppPalette.accent))
+                        }
+                    }
+                    forecast?.actions?.get(move)?.outcomes?.let {
+                        add(Row("Win ${it.win}% · Draw ${it.draw}% · >25 loss ${it.largeLoss}%"))
+                    }
+                }
+                val first = forecastRows(pinned, baseline = true) + rows(pinned, a, null, hints.coach, s.advanced)
+                val second = if (pick != null && b != null)
+                    forecastRows(pick, baseline = false) + rows(pick, b, a, hints.coach, s.advanced) else emptyList()
                 paginate(first, second)
             }
         }
@@ -382,7 +1022,7 @@ object StudyOverlay {
                     HandsTableText.patternName(id, combo.honors.coerceAtLeast(1))
                 }.ifEmpty { "Other combinations" }
                 val points = if (combo.score > 0) " · ${combo.score} pts" else ""
-                val prob = hints.coach?.prospects?.get(combo)
+                val prob = if (s.advanced) hints.coach?.prospects?.get(combo) else null
                 val label = name + points + if (prob.isNullOrEmpty()) "" else " · $prob"
                 cells += StudyCell(Rect(x, y - line, width, line), label, actions[i], selected == combo)
                 y -= line
@@ -411,7 +1051,7 @@ object StudyOverlay {
         return cells
     }
 
-    private fun drawFaces(batch: SpriteBatch, drawer: TileDrawer, cell: StudyCell) {
+    private fun drawFaces(batch: SpriteBatch, drawer: TileDrawer, cell: StudyCell, px: Float, py: Float) {
         val r = cell.rect
         val font = Fonts.small
         val gap = Fonts.px(5f)
@@ -441,15 +1081,25 @@ object StudyOverlay {
                 }
                 if (group.after.isNotEmpty()) {
                     x += gap * scale
-                    Fonts.drawText(batch, font, group.after, x, baseline, cell.ink)
-                    x += Fonts.textWidth(font, group.after)
+                    val segW = Fonts.textWidth(font, group.after)
+                    val segInk = if (group.pageId != null) {
+                        val segHover = px in x..(x + segW) && py in r.bottom..r.top
+                        if (segHover) Color.WHITE else AppPalette.infoInkSoft
+                    } else {
+                        cell.ink
+                    }
+                    Fonts.drawText(batch, font, group.after, x, baseline, segInk)
+                    x += segW
                 }
             }
         }
     }
 
     fun draw(batch: SpriteBatch, chip: UiChip, drawer: TileDrawer, cells: List<StudyCell>, px: Float, py: Float) {
+        var overLink = false
         for (cell in cells) {
+            if (cell.pageId != null && cell.rect.contains(px, py)) overLink = true
+            if (cell.transparent) continue
             val r = cell.rect
             val button = cell.action != StudyAction.None
             val hover = (button || cell.pageId != null) && r.contains(px, py)
@@ -463,7 +1113,7 @@ object StudyOverlay {
                 if (cell.active) AppPalette.infoRim else AppPalette.rimFaint, 1f, 0f, 0f)
             val font = Fonts.small
             if (cell.faces.isNotEmpty()) {
-                drawFaces(batch, drawer, cell)
+                drawFaces(batch, drawer, cell, px, py)
                 continue
             }
             val text = cell.label
@@ -516,5 +1166,6 @@ object StudyOverlay {
                 }
             }
         }
+        UiCursor.overLink(overLink)
     }
 }

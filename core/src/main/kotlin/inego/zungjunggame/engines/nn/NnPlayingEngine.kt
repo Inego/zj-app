@@ -63,14 +63,19 @@ class NnPlayingEngine(
         return actions.indices.filter { logits[actions[it]] == best }.toIntArray()
     }
 
-    private fun actionIndex(state: GameState, choice: Choice): Int = when (choice.kind) {
-        ChoiceKind.Discard -> choice.tile()
-        ChoiceKind.ConcealedKong, ChoiceKind.PromoteKong -> 34 + choice.tile()
-        ChoiceKind.Pass -> 68
-        ChoiceKind.Keep -> 69
-        ChoiceKind.Hu -> 70
-        ChoiceKind.Pung -> 71
-        ChoiceKind.Kong -> 72
-        ChoiceKind.Chow -> 75 - (state.lastDiscarded - choice.chowFirstTile())
-    }
+}
+
+/** The exported policy and counterfactual heads share this action vocabulary. */
+internal fun actionIndex(state: GameState, choice: Choice): Int =
+    actionIndex(choice, state.lastDiscarded)
+
+internal fun actionIndex(choice: Choice, lastDiscarded: Int): Int = when (choice.kind) {
+    ChoiceKind.Discard -> choice.tile()
+    ChoiceKind.ConcealedKong, ChoiceKind.PromoteKong -> 34 + choice.tile()
+    ChoiceKind.Pass -> 68
+    ChoiceKind.Keep -> 69
+    ChoiceKind.Hu -> 70
+    ChoiceKind.Pung -> 71
+    ChoiceKind.Kong -> 72
+    ChoiceKind.Chow -> 75 - (lastDiscarded - choice.chowFirstTile())
 }
