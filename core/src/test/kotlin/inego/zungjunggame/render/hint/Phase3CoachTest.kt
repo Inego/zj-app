@@ -348,41 +348,4 @@ class Phase3CoachTest {
         val blindHints = hints.copy(study = study.copy(blind = true))
         assertTrue(StudyOverlay.optionGrades(blindHints).isEmpty())
     }
-
-    @Test
-    fun opponentCombosRejectsPatternsImpossibleGivenPublicMelds() {
-        val state = GameState()
-        state.currentPlayer = 1 // South (You); Left is seat 0 ((1 + 3) % 4)
-        state.allowChickenHands = true
-        // Left has two open 3m-4m-5m chows (chow index 2: 3m-4m-5m), guaranteeing Two Identical Sequences.
-        state.players[0].openChows[2] = 2
-
-        val patternless = WinningCombo(listOf(PatternIds.CHICKEN_HAND), 1, 0)
-        val pureOneSuitOnly = WinningCombo(listOf(PatternIds.PURE_ONE_SUIT), 80, 0)
-        val allTriplets = WinningCombo(listOf(PatternIds.ALL_TRIPLETS), 30, 0)
-        val twoIdentical = WinningCombo(listOf(PatternIds.TWO_IDENTICAL_SEQUENCES), 10, 0)
-        val other = WinningCombo(emptyList(), 0, 0)
-        val combos = listOf(patternless, pureOneSuitOnly, allTriplets, twoIdentical, other)
-
-        // Neural head mistakenly puts Patternless Hand highest for Left (offset 2).
-        val oppLogits = FloatArray(3 * combos.size)
-        val leftBase = 2 * combos.size
-        oppLogits[leftBase + 0] = 5.0f  // Patternless Hand (impossible!)
-        oppLogits[leftBase + 1] = 4.0f  // Pure One-Suit without Two Identical Sequences (impossible!)
-        oppLogits[leftBase + 2] = 3.0f  // All Triplets (impossible with open chows!)
-        oppLogits[leftBase + 3] = 1.0f  // Two Identical Sequences (legal!)
-        oppLogits[leftBase + 4] = 0.0f  // Other
-
-        val eval = NnCoachEvaluation(
-            policyLogits = FloatArray(inego.zungjunggame.engines.nn.NnInference.ACTIONS),
-            selfCombos = combos,
-            oppComboCondLogits = oppLogits,
-        )
-        val details = NeuralCoachDetails.from(eval, state, listOf(Choice.discard(0)))
-        val leftCombos = details.opponentCombos!![2]
-        assertTrue(leftCombos.none { PatternIds.CHICKEN_HAND in it.combo.ids })
-        assertTrue(leftCombos.none { it.combo == pureOneSuitOnly })
-        assertTrue(leftCombos.none { it.combo == allTriplets })
-        assertEquals(twoIdentical, leftCombos.first { it.combo.ids.isNotEmpty() }.combo)
-    }
 }

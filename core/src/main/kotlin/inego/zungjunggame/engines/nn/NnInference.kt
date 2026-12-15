@@ -130,7 +130,7 @@ interface NnInference : Disposable {
         const val CATALOG = "nn/index.txt"
         const val FEATURES = "features"
         const val LOGITS = "policy_logits"
-        const val CHANNELS = V2PolicyFeatures.CHANNELS
+        const val CHANNELS = V3PolicyFeatures.CHANNELS
         const val TILES = 34
         const val ACTIONS = 76
 

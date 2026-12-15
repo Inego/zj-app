@@ -105,9 +105,20 @@ class OrtCpuInference private constructor(
                 val input = session.inputInfo[NnInference.FEATURES]?.info as? TensorInfo
                 val output = session.outputInfo[NnInference.LOGITS]?.info as? TensorInfo
                 require(session.inputNames == setOf(NnInference.FEATURES))
-                require(input?.type == OnnxJavaType.FLOAT && input.shape.contentEquals(INPUT_SHAPE))
-                require(output?.type == OnnxJavaType.FLOAT && output.shape.contentEquals(OUTPUT_SHAPE))
-                require(session.metadata.customMetadata["zj.policy_schema"] in setOf("v2.1", "v2.5"))
+                require(
+                    input?.type == OnnxJavaType.FLOAT &&
+                        input.shape.size == 3 &&
+                        (input.shape[0] == 1L || input.shape[0] == -1L) &&
+                        input.shape[1] == NnInference.CHANNELS.toLong() &&
+                        input.shape[2] == NnInference.TILES.toLong(),
+                )
+                require(
+                    output?.type == OnnxJavaType.FLOAT &&
+                        output.shape.size == 2 &&
+                        (output.shape[0] == 1L || output.shape[0] == -1L) &&
+                        output.shape[1] == NnInference.ACTIONS.toLong(),
+                )
+                require(session.metadata.customMetadata["zj.policy_schema"] == "v3.2")
                 return session
             } catch (error: Exception) {
                 session.close()
@@ -127,7 +138,8 @@ class OrtCpuInference private constructor(
 
             return try {
                 val environment = OrtEnvironment.getEnvironment()
-                val threads = if (path.substringAfterLast('/') == "v2-large-gen540.onnx") gen540Threads else 1
+                val modelFile = path.substringAfterLast('/')
+                val threads = if (modelFile == "bundled.onnx" || modelFile == "v3-large-coach.onnx") gen540Threads else 1
                 val session = create(environment, asset.readBytes(), threads)
                 try {
                     Gdx.app.log("Neural policy", "Loaded $path with ONNX Runtime CPU")

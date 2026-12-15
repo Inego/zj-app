@@ -14,7 +14,7 @@ class NnPlayingEngine(
 ) : PlayingEngine {
     val asynchronous: Boolean get() = runtime.asynchronous
 
-    override fun name(): String = "ONNX V2 policy"
+    override fun name(): String = "ONNX V3 policy"
 
     override fun clone(): PlayingEngine = NnPlayingEngine(runtime, fallback.clone())
 
@@ -23,7 +23,7 @@ class NnPlayingEngine(
         if (asynchronous) return fallback.rank(state, choices)
         val report = runtime.reportDecisionMicros
         val started = report?.let { TimeSource.Monotonic.markNow() }
-        val logits = runtime.infer(V2PolicyFeatures.encode(state, choices))
+        val logits = runtime.infer(V3PolicyFeatures.encode(state, choices))
         val best = rankLegal(logits, actions(state, choices)) ?: return fallback.rank(state, choices)
         if (report != null && started != null) report(started.elapsedNow().inWholeMicroseconds)
         return best
@@ -33,7 +33,7 @@ class NnPlayingEngine(
         botIndex(state, choices, rank(state, choices))
 
     fun requestCoachEval(state: GameState, choices: ChoiceList, done: (NnCoachEvaluation?) -> Unit) {
-        runtime.requestCoach(V2PolicyFeatures.encode(state, choices), done)
+        runtime.requestCoach(V3PolicyFeatures.encode(state, choices), done)
     }
 
     fun requestRank(state: GameState, choices: ChoiceList, done: (IntArray?) -> Unit) {
@@ -42,7 +42,7 @@ class NnPlayingEngine(
             return
         }
         val actions = actions(state, choices)
-        runtime.request(V2PolicyFeatures.encode(state, choices)) { logits -> done(rankLegal(logits, actions)) }
+        runtime.request(V3PolicyFeatures.encode(state, choices)) { logits -> done(rankLegal(logits, actions)) }
     }
 
     /** Match the training engine's lowest action-index tie break. */

@@ -132,8 +132,8 @@ const ready = (async () => {
     postProgress('start', done, total);
 
     const metadata = modelMetadata(model);
-    if (!['v2.1', 'v2.5'].includes(metadata['zj.policy_schema']))
-        throw new Error('Unsupported V2 policy schema');
+    if (metadata['zj.policy_schema'] !== 'v3.2')
+        throw new Error('Unsupported V3 policy schema');
     ort.env.wasm.wasmBinary = wasm;
     const session = await ort.InferenceSession.create(model, {executionProviders: ['wasm']});
     console.info('Neural policy: loaded ' + modelUrl.href + ' with ONNX Runtime Web CPU');
@@ -145,7 +145,7 @@ self.onmessage = async ({data: {id, features, mode = 'policy'}}) => {
     try {
         const {session, metadata} = await ready;
         const coaching = mode === 'coach';
-        const input = new ort.Tensor('float32', features, [1, 96, 34]);
+        const input = new ort.Tensor('float32', features, [1, 136, 34]);
         const outputs = await session.run({features: input}, coaching ? session.outputNames : policyOutputs);
         const {policy_logits} = outputs;
         if (policy_logits.dims.length !== 2 || policy_logits.dims[0] !== 1 ||
