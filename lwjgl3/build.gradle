@@ -273,6 +273,7 @@ run {
   //setIgnoreExitValue(true)
   jvmArgs += desktopCrashJvmArgs
   systemProperty 'zj.nnTiming', providers.gradleProperty('nnTiming').getOrElse('false')
+  systemProperty 'zj.coachLog', providers.gradleProperty('coachLog').getOrElse('true')
   if (desktopDataDir) args("--data-dir=${desktopDataDir}".toString())
   if (os.contains('mac')) jvmArgs += "-XstartOnFirstThread"
 }

@@ -82,7 +82,7 @@ class NnCoachEvaluation(
                 head("deal_in_logits", 34),
                 head("opponent_over_25_logits", 3),
                 head("opp_tenpai_logits", 3),
-                head("opp_wait_logits", 3 * 34),
+                opponentHead("opp_wait_logits", NnInference.TILES),
                 head("opp_over_25_any_logits", 3),
                 head("opp_owner_logits", 34 * 4),
                 head("deal_in_over_25_logits", 34),

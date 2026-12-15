@@ -175,10 +175,18 @@ The browser package hosts its own ONNX Runtime WASM files and runs inference in
 a worker.
 
 To measure neural decision latency on Desktop, add `-PnnTiming=true` to your
-usual `:lwjgl3:run` arguments. Play with a neural bot or request neural hints,
+usual `:lwjgl3:run` arguments. Play with a neural bot,
 then search `~/.zj-app/zj-desktop.log` for `policy_us=`. Each sample measures
 feature encoding, ONNX inference, and ranking the legal choices in microseconds.
 Model loading, gameplay delays, and forced moves do not contribute samples.
+
+Desktop logs every neural Coach request by default. Press HINT in free play
+and search `~/.zj-app/zj-desktop.log` for `[ZjCoach]` before the next launch
+replaces the log. Each entry includes your tiles, the gentle summary,
+the evidence behind it and the hover text for each legal alternative.
+Disable with `--no-coach-log` or `-PcoachLog=false`.
+See [Coach diagnostics](docs/coach-model-outputs.md#desktop-coach-diagnostics)
+for the comparison fields.
 
 Future V2 checkpoints registered in the training model definition can use the
 same Gradle task. Models need the V2.1 play-policy contract

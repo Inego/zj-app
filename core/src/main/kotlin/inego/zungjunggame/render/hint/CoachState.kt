@@ -10,6 +10,8 @@ import kotlin.math.roundToInt
 /** Scannable per-option quality tier for hand tiles and claim buttons. */
 enum class OptionGrade { Recommended, Close, Caution, Avoid, Neutral }
 
+private fun probabilityPercent(logit: Float) = 100.0 / (1.0 + exp(-logit.toDouble()))
+
 enum class Danger {
     Safe, Low, Caution, High;
 
@@ -26,11 +28,26 @@ enum class Danger {
     }
 }
 
-data class CoachOutcomes(val win: Int, val draw: Int, val largeLoss: Int)
+data class CoachOutcomes(val win: Double, val draw: Double, val largeLoss: Double)
 data class OpponentCombo(val combo: WinningCombo, val shareOfWins: Int)
 enum class RelativeThreat { Lower, Moderate, Higher }
 
-data class ActionForecast(val value: Float?, val outcomes: CoachOutcomes?, val policyLogit: Float, val index: Int)
+data class ActionForecast(
+    val value: Float?, val outcomes: CoachOutcomes?, val policyLogit: Float, val index: Int,
+    /** Percent of wins, most likely first. Includes Other in the normalization. */
+    val combosGivenWin: Map<WinningCombo, Double> = emptyMap(),
+)
+
+private fun NnCoachEvaluation.winningShares(index: Int): Map<WinningCombo, Double> {
+    val logits = qComboCondLogits ?: return emptyMap()
+    val offset = index * selfCombos.size
+    val order = selfCombos.indices.sortedByDescending { logits[offset + it] }
+    if (order.isEmpty()) return emptyMap()
+    val peak = logits[offset + order.first()].toDouble()
+    val weights = DoubleArray(selfCombos.size) { exp(logits[offset + it] - peak) }
+    val total = weights.sum()
+    return order.associate { selfCombos[it] to 100 * weights[it] / total }
+}
 
 /** Forecasts for the legal choices of one decision. */
 data class DecisionForecast(val actions: Map<Choice, ActionForecast>, val pointScale: Float) {
@@ -57,6 +74,8 @@ data class NeuralCoachDetails(
     val forecast: DecisionForecast? = null,
     val opponentCombos: List<List<OpponentCombo>>? = null,
     val opponentThreats: List<RelativeThreat>? = null,
+    val dealInPercent: Map<Int, Double> = emptyMap(),
+    val waitPercent: Map<Int, List<Double>> = emptyMap(),
 ) {
     companion object {
         fun from(result: NnCoachEvaluation, state: GameState, legal: List<Choice>): NeuralCoachDetails =
@@ -68,16 +87,16 @@ data class NeuralCoachDetails(
             lastDiscarded: Int,
             state: GameState? = null,
         ): NeuralCoachDetails {
-            fun sigmoidPercent(logit: Float) = (100.0 / (1.0 + exp(-logit.toDouble()))).roundToInt()
-            val forecast = if (result.qValue != null || result.qOutcomeLogits != null) {
+            val forecast = if (result.qValue != null || result.qOutcomeLogits != null || result.qComboCondLogits != null) {
                 DecisionForecast(legal.associateWith { move ->
                     val index = actionIndex(move, lastDiscarded)
                     val outcomes = result.qOutcomeLogits?.let { logits ->
                         val base = index * 3
-                        CoachOutcomes(sigmoidPercent(logits[base]), sigmoidPercent(logits[base + 1]),
-                            sigmoidPercent(logits[base + 2]))
+                        CoachOutcomes(probabilityPercent(logits[base]), probabilityPercent(logits[base + 1]),
+                            probabilityPercent(logits[base + 2]))
                     }
-                    ActionForecast(result.qValue?.get(index), outcomes, result.policyLogits[index], index)
+                    ActionForecast(result.qValue?.get(index), outcomes, result.policyLogits[index], index,
+                        result.winningShares(index))
                 }, result.qPointScale)
             } else null
             val opponentCombos = result.oppComboCondLogits?.let { logits ->
@@ -113,9 +132,12 @@ data class NeuralCoachDetails(
                 tiles.associateWith { Danger.fromLogit(logits[it]) }
             }.orEmpty()
             val ready = result.oppTenpaiLogits?.let { z -> (0..2).sortedByDescending { z[it] } }
-            val wants = result.oppWaitLogits?.let { z ->
-                tiles.associateWith { t -> (0..2).sortedByDescending { z[it * NUM_TILE_TYPES + t] } }
+            val waitPercent = result.oppWaitLogits?.let { logits ->
+                tiles.associateWith { tile ->
+                    List(3) { seat -> probabilityPercent(logits[seat * NUM_TILE_TYPES + tile]) }
+                }
             }.orEmpty()
+            val wants = waitPercent.mapValues { (_, chances) -> chances.indices.sortedByDescending { chances[it] } }
             val wall = result.oppOwnerLogits?.let { z ->
                 List(NUM_TILE_TYPES) { tile ->
                     val i = tile * 4
@@ -123,7 +145,7 @@ data class NeuralCoachDetails(
                 }
             }
             val prospects = linkedMapOf<WinningCombo, String>()
-            fun pct(p: Double) = if (p < 0.005) "<1%" else "${(p * 100.0).roundToInt()}%"
+            fun pct(p: Double) = formatChancePercent(p * 100)
             val joint = result.selfComboCondLogits
             if (joint != null && joint.isNotEmpty()) {
                 val top = joint.max()
@@ -148,8 +170,11 @@ data class NeuralCoachDetails(
                 tiles.filter { danger[it] in listOf(Danger.Caution, Danger.High) &&
                     extra[it] > 1.5 * mean && high[it] > typical }.toSet()
             }
+            val dealInPercent = result.dealInLogits?.let { logits ->
+                tiles.associateWith { probabilityPercent(logits[it]) }
+            }.orEmpty()
             return NeuralCoachDetails(danger, ready, wants, prospects, severe, wall,
-                forecast, opponentCombos, opponentThreats)
+                forecast, opponentCombos, opponentThreats, dealInPercent, waitPercent)
         }
     }
 }
@@ -162,27 +187,98 @@ data class StudyState(
     val previews: Map<Choice, StudyPreview> = emptyMap(),
 )
 
+/** The first decisive check for each live alternative to giving up readiness. */
+internal enum class ReadyComparison(val defensive: Boolean) {
+    MissingOutcomes(false), WinDropBelowThreshold(false), NoClearRiskReduction(false),
+    ImmediateDanger(true), LargeLoss(true), HigherReturn(false),
+}
+
+/** The same target informs the recommendation, alternative explanations and grades. */
+internal data class StudyGoal(val combo: WinningCombo, val source: String, val percent: Double? = null)
+
+internal fun StudyState.goal(coach: NeuralCoachDetails?): StudyGoal? {
+    val preview = previews[recommendation]
+    preview?.win?.let { return StudyGoal(it.components.combo(it.totalScore), "win") }
+    recommendation?.let { coach.scoringForecasts(it).firstOrNull()?.let { goal -> return goal } }
+    if (preview?.waits?.isNotEmpty() == true) {
+        val wait = preview.waits.filter { it.score > 0 }.maxByOrNull { it.unseen } ?: return null
+        return StudyGoal(wait.components.combo(wait.score), "scored wait")
+    }
+    val prospect = coach?.prospects?.keys?.firstOrNull { it.ids.isNotEmpty() && it.ids.none(excluded::contains) }
+    return prospect?.let { StudyGoal(it, "model prospect") }
+}
+
+internal fun ActionForecast.comboPercent(combo: WinningCombo): Double? {
+    val share = combosGivenWin[combo] ?: return null
+    return outcomes?.win?.let { it * share / 100 }
+}
+
+/** Named combinations in model order. The probability is for winning with that exact combination. */
+internal fun NeuralCoachDetails?.scoringForecasts(choice: Choice): Sequence<StudyGoal> {
+    val action = this?.forecast?.actions?.get(choice) ?: return emptySequence()
+    return action.combosGivenWin.keys.asSequence().filter { it.ids.isNotEmpty() }.map { combo ->
+        StudyGoal(combo, "action forecast", action.comboPercent(combo))
+    }
+}
+
+internal data class OpponentWait(val seat: Int, val tile: Int, val percent: Double)
+
+private fun reducesRisk(risk: Double, recommendedRisk: Double) = risk >= 5 && risk - recommendedRisk >= 3
+
+/** Only cite a wait that the recommended discard actually helps avoid. */
+internal fun NeuralCoachDetails.foldThreat(rec: Choice, readyDiscards: Set<Choice>): OpponentWait? {
+    val recommendedRisk = waitPercent[rec.tile()] ?: return null
+    return readyDiscards.mapNotNull { choice ->
+        val tile = choice.tile()
+        val chances = waitPercent[tile] ?: return@mapNotNull null
+        val seat = wants[tile]?.firstOrNull { reducesRisk(chances[it], recommendedRisk[it]) }
+            ?: return@mapNotNull null
+        OpponentWait(seat, tile, chances[seat])
+    }.maxByOrNull { it.percent }
+}
+
+internal fun StudyState.readyHandSacrifice(coach: NeuralCoachDetails?): Map<Choice, ReadyComparison> {
+    val rec = recommendation?.takeIf { it.kind == ChoiceKind.Discard } ?: return emptyMap()
+    if (!neural || previews[rec]?.shanten?.let { it > 0 } != true) return emptyMap()
+    val recRisk = coach?.dealInPercent?.get(rec.tile())
+    val outcomes = coach?.forecast?.actions
+    val recOut = outcomes?.get(rec)?.outcomes
+    return previews.filter { (choice, preview) ->
+        choice.kind == ChoiceKind.Discard && preview.shanten == 0 && preview.unseen > 0
+    }.mapValues { (choice, _) ->
+        val risk = coach?.dealInPercent?.get(choice.tile())
+        val out = outcomes?.get(choice)?.outcomes
+        when {
+            recOut == null || out == null -> ReadyComparison.MissingOutcomes
+            out.win - recOut.win < 3 -> ReadyComparison.WinDropBelowThreshold
+            risk != null && recRisk != null && reducesRisk(risk, recRisk) -> ReadyComparison.ImmediateDanger
+            out.largeLoss - recOut.largeLoss >= 2 -> ReadyComparison.LargeLoss
+            (coach.forecast.points(rec, choice) ?: 0.0) >= 1.5 -> ReadyComparison.HigherReturn
+            else -> ReadyComparison.NoClearRiskReduction
+        }
+    }
+}
+
+/** Name a possible payoff only when it beats the leading forecast for each ready choice and improves
+ * both its share among wins and its overall chance despite the lower win rate. */
+internal data class ScoringChance(val combo: WinningCombo, val percent: Double)
+
+internal fun StudyState.higherScoringCombo(forecast: DecisionForecast, ready: Set<Choice>): ScoringChance? {
+    val rec = forecast.actions[recommendation] ?: return null
+    val win = rec.outcomes?.win ?: return null
+    val readyScore = ready.maxOfOrNull { choice ->
+        forecast.actions[choice]?.combosGivenWin?.keys?.firstOrNull { it.ids.isNotEmpty() }?.score ?: return null
+    } ?: return null
+    return rec.combosGivenWin.entries.firstOrNull { (combo, share) ->
+        share >= 5 && combo.score > readyScore && combo.ids.isNotEmpty() &&
+            ready.all { choice ->
+                val alt = forecast.actions.getValue(choice)
+                val other = alt.combosGivenWin[combo] ?: return@all false
+                share - other >= 3 && win * share > (alt.outcomes?.win ?: return@all false) * other
+            }
+    }?.let { ScoringChance(it.key, win * it.value / 100) }
+}
+
 internal fun List<HandScoreComponent>.combo(score: Int) = WinningCombo(
     map { it.id }.sorted(), score, firstOrNull { it.id == PatternIds.VALUE_HONOR_SETS }?.points?.div(10) ?: 0,
 )
-
-internal fun StudyState.contributors(id: String): Set<Int> {
-    val suit = (0..2).maxBy { s -> (0..8).sumOf { hand[s * 9 + it] } }
-    return hand.indices.filter { t ->
-        val terminal = t >= 27 || t % 9 in listOf(0, 8)
-        hand[t] > 0 && when {
-            id == PatternIds.NO_TERMINALS -> !terminal
-            id == PatternIds.MIXED_ONE_SUIT -> t >= 27 || t / 9 == suit
-            id in listOf(PatternIds.PURE_ONE_SUIT, PatternIds.NINE_GATES, PatternIds.NINE_TILE_STRAIGHT) -> t / 9 == suit
-            id.startsWith(PatternIds.DRAGONS) -> t >= 31
-            id.startsWith(PatternIds.WINDS) -> t in 27..30
-            id == PatternIds.ALL_HONORS || id == PatternIds.VALUE_HONOR_SETS -> t >= 27
-            id.startsWith(PatternIds.TERMINALS_GROUP) || id == PatternIds.THIRTEEN_TERMINALS -> terminal
-            id == PatternIds.SEVEN_PAIRS || id.startsWith("pattern-4.") ||
-                id.startsWith(PatternIds.SIMILAR_TRIPLETS) || id.startsWith(PatternIds.CONSECUTIVE_TRIPLETS) -> hand[t] >= 2
-            id == PatternIds.CONCEALED_HAND -> true
-            id == PatternIds.CHICKEN_HAND -> false
-            else -> t < 27 && (-2..2).any { d -> d != 0 && t % 9 + d in 0..8 && hand[t + d] > 0 }
-        }
-    }.toSet()
-}

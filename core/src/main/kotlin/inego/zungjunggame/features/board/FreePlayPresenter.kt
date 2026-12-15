@@ -438,6 +438,7 @@ class FreePlayPresenter(
         val policy = neuralEngine(mode.model)
         if (policy !is NnPlayingEngine) {
             showEngineHint(policy, state, choices)
+            CoachDiagnostics.log(mode.model, session.scores.handCount + 1, state, hintState, null)
             return
         }
         if (neuralHintRequest != null) return
@@ -456,6 +457,7 @@ class FreePlayPresenter(
             val recommendation = best.takeIf { it.isNotEmpty() }?.let { choices[policy.botIndex(state, choices, it)] }
             hintState = hintState.copy(coach = result?.let { NeuralCoachDetails.from(it, state, choices.asList()) })
             publishEngineHint(choices, best, recommendation)
+            CoachDiagnostics.log(mode.model, session.scores.handCount + 1, state, hintState, result)
             requestFrame()
         }
     }

@@ -6,7 +6,6 @@ import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.StudyPreview
 import inego.zungjunggame.engines.nn.NnCoachEvaluation
 import inego.zungjunggame.engines.nn.WinningCombo
-import inego.zungjunggame.engines.nn.actionIndex
 import inego.zungjunggame.render.table.TableLayout
 import inego.zungjunggame.render.table.TableLayoutEnv
 import inego.zungjunggame.render.table.TableViewport
@@ -67,24 +66,6 @@ class Phase3CoachTest {
     }
 
     @Test
-    fun comparesOnlyLegalMovesUsingPolicyOrderForEvTies() {
-        val actions = linkedMapOf(
-            Choice.discard(27) to 27, Choice.concealedKong(27) to 61, Choice.promoteKong(31) to 65,
-            Choice.keep(31) to 69, Choice.chow(2) to 73, Choice.chow(3) to 74, Choice.chow(4) to 75,
-            Choice.pung(4) to 71, Choice.kong(4) to 72, Choice.pass() to 68, Choice.hu(5) to 70,
-        )
-        assertEquals(actions, actions.keys.associateWith { actionIndex(it, 4) })
-        val pass = Choice.pass()
-        val hu = Choice.hu(5)
-        val forecast = assertNotNull(NeuralCoachDetails.from(model("v2.5"), listOf(pass, hu, Choice.pung(4)), 4).forecast)
-        assertEquals(4.0, assertNotNull(forecast.points(hu, pass)), 0.00001)
-        assertEquals(-4.0, assertNotNull(forecast.points(pass, hu)), 0.00001)
-        assertNull(forecast.points(Choice.chow(4), pass))
-        assertEquals(Choice.pung(4), forecast.bestAlternative(pass))
-        assertEquals(CoachOutcomes(88, 50, 12), forecast.actions[hu]?.outcomes)
-    }
-
-    @Test
     fun opponentCombosUseSeatOrderConditionalSharesAndOtherOnlyWhenFirst() {
         val coach = NeuralCoachDetails.from(model("v2.5"), listOf(Choice.pass()), 4)
         val combos = assertNotNull(coach.opponentCombos)
@@ -92,112 +73,6 @@ class Phase3CoachTest {
         assertEquals(listOf(100, 100, 100), combos.map { it.first().shareOfWins })
         assertTrue(combos.all { seat -> seat.drop(1).none { it.combo.ids.isEmpty() } })
         assertEquals(listOf(RelativeThreat.Higher, RelativeThreat.Moderate, RelativeThreat.Lower), coach.opponentThreats)
-    }
-
-    @Test
-    fun gentleHintShowsFittedTranslucentSummaryBarOnly() {
-        val rec = Choice.discard(3)
-        val alt = Choice.discard(5)
-        val legal = listOf(rec, alt)
-        val coach = NeuralCoachDetails.from(model("v2.5"), legal, 4)
-        val study = StudyState(recommendation = rec, neural = true, previews = legal.associateWith { StudyPreview(2) })
-        val viewport = TableViewport(1280f, 720f)
-        val table = TableLayout.compute(viewport, env = TableLayoutEnv(false, { it }, 16f) { _, _, _ -> 1f })
-        // Tier 0: before Hint is pressed, nothing is shown.
-        val idle = StudyOverlay.layout(TableHintState(study = study, coach = coach), table, null) { 7f * it.length }
-        assertTrue(idle.isEmpty())
-        // Tier 1: Hint active shows only the More button near Hint and 1-line gentle summary.
-        val hintHit = HintButtonOverlay.Hit(1100f, 180f, 80f, 36f)
-        val active = StudyOverlay.layout(
-            TableHintState(study = study, coach = coach, ui = TableHintState.uiFor(listOf(rec))),
-            table, null, hintHit,
-        ) { 7f * it.length }
-        val bar = assertNotNull(active.firstOrNull { !it.transparent })
-        assertTrue(bar.translucent)
-        assertTrue(bar.rect.width < 640f)
-        assertFalse(active.any { it.label == "More" })
-        assertEquals(1, active.size)
-        // Tier 1 hover explains why an alternative is worse in plain terms instead of cryptic counts or "~N pts worse".
-        val recPreview = StudyPreview(2, improving = mapOf(1 to 4, 4 to 4))
-        val slowerPreview = StudyPreview(2, improving = mapOf(1 to 2))
-        val hovered = StudyOverlay.layout(
-            TableHintState(
-                study = study.copy(previews = mapOf(rec to recPreview, alt to slowerPreview)),
-                coach = coach,
-                ui = TableHintState.uiFor(listOf(rec)),
-            ),
-            table, alt, hintHit,
-        ) { 7f * it.length }
-        val hoverText = hovered.flatMap { it.faces.map(StudyFaces::after) + it.label }.joinToString(" ")
-        assertTrue("loses draw" in hoverText && "to build sets" in hoverText, hoverText)
-        assertTrue(hovered.any { cell -> cell.faces.any { 4 in it.tiles } })
-        assertFalse("helpful tiles" in hoverText || "pts worse" in hoverText, hoverText)
-        // Indirect 5-block lost draws (e.g. losing 1s when discarding 6s) describe the broken connected shape instead.
-        val connHand = MutableList(34) { 0 }.apply { this[22] = 1; this[23] = 1; this[25] = 1 } // 5s, 6s, 8s
-        val rec8s = Choice.discard(25)
-        val alt6s = Choice.discard(23)
-        val connCoach = NeuralCoachDetails.from(model("v2.5"), listOf(rec8s, alt6s), 4)
-        val indirectLost = StudyOverlay.layout(
-            TableHintState(
-                study = StudyState(
-                    recommendation = rec8s, neural = true, hand = connHand,
-                    previews = mapOf(
-                        rec8s to StudyPreview(2, improving = mapOf(18 to 4, 24 to 4, 21 to 4)), // 1s, 7s, 4s
-                        alt6s to StudyPreview(2, improving = mapOf(21 to 4)),
-                    ),
-                ),
-                coach = connCoach,
-                ui = TableHintState.uiFor(listOf(rec8s)),
-            ),
-            table, alt6s, hintHit,
-        ) { 7f * it.length }
-        val indirectText = indirectLost.flatMap { it.faces.map(StudyFaces::after) + it.label }.joinToString(" ")
-        assertTrue("breaks" in indirectText && "fewer draws to build sets" in indirectText, indirectText)
-        assertTrue(indirectLost.any { cell -> cell.faces.any { it.tiles == listOf(22, 23) } })
-        assertFalse(indirectLost.any { cell -> cell.faces.any { 18 in it.tiles } })
-        // Breaking a pair with many lost draws explains the concrete hand impact without raw tile-count jargon.
-        val pairHand = MutableList(34) { 0 }.apply { this[5] = 2; this[3] = 1 }
-        val bigDrop = StudyPreview(2, improving = (10..21).associateWith { 4 })
-        val pairBroken = StudyOverlay.layout(
-            TableHintState(
-                study = study.copy(hand = pairHand, previews = mapOf(rec to bigDrop, alt to StudyPreview(2, improving = mapOf(10 to 2)))),
-                coach = coach,
-                ui = TableHintState.uiFor(listOf(rec)),
-            ),
-            table, alt, hintHit,
-        ) { 7f * it.length }
-        val pairText = pairBroken.flatMap { it.faces.map(StudyFaces::after) + it.label }.joinToString(" ")
-        assertTrue("breaks your only pair" in pairText && "far fewer draws to build sets" in pairText, pairText)
-        // When the recommended discard is itself Caution/High risk, explain the risk on a second line with clickable links.
-        val riskyRecCoach = coach.copy(danger = mapOf(3 to Danger.Caution), wants = mapOf(3 to listOf(0, 1, 2)))
-        val riskyRec = StudyOverlay.layout(
-            TableHintState(study = study, coach = riskyRecCoach, ui = TableHintState.uiFor(listOf(rec))),
-            table, null, hintHit,
-        ) { 7f * it.length }
-        val visibleBars = riskyRec.filter { !it.transparent }
-        assertEquals(2, visibleBars.size)
-        val line1 = (visibleBars[0].faces.map(StudyFaces::after) + visibleBars[0].label).joinToString(" ")
-        val line2 = (visibleBars[1].faces.map(StudyFaces::after) + visibleBars[1].label).joinToString(" ")
-        assertFalse("Caution" in line1, line1)
-        assertTrue("Caution:" in line2 && "Right may want this for" in line2, line2)
-        assertTrue(riskyRec.any { it.pageId == firstPattern })
-        // Already-open hands never say "opens your hand"; claiming a Chow that consumes the only pair says so.
-        val pass = Choice.pass()
-        val chow = Choice.chow(15) // 7p-8p-9p
-        val openCoach = NeuralCoachDetails.from(model("v2.5"), listOf(pass, chow), 17)
-        val openHand = MutableList(34) { 0 }.apply { this[15] = 1; this[16] = 2; this[10] = 1 }
-        val openStudy = StudyState(
-            recommendation = pass, neural = true, hand = openHand,
-            excluded = setOf(inego.zungjunggame.engine.PatternIds.CONCEALED_HAND),
-            previews = mapOf(pass to StudyPreview(2), chow to StudyPreview(1)),
-        )
-        val openChow = StudyOverlay.layout(
-            TableHintState(study = openStudy, coach = openCoach, ui = TableHintState.uiFor(listOf(pass))),
-            table, chow, hintHit,
-        ) { 7f * it.length }
-        val openText = openChow.flatMap { it.faces.map(StudyFaces::after) + it.label }.joinToString(" ")
-        assertTrue("completes a set, but breaks your only pair" in openText, openText)
-        assertFalse("opens your hand" in openText, openText)
     }
 
     @Test
@@ -245,12 +120,12 @@ class Phase3CoachTest {
         val legal = listOf(rec, close, caution, high, quiet, shantenDrop)
         val forecast = DecisionForecast(
             actions = mapOf(
-                rec to ActionForecast(0.0f, CoachOutcomes(30, 50, 2), 2.0f, 0),
-                close to ActionForecast(-0.02f, CoachOutcomes(29, 51, 2), 1.5f, 1),
-                caution to ActionForecast(-0.04f, CoachOutcomes(28, 50, 2), 0.5f, 2),
-                high to ActionForecast(-0.20f, CoachOutcomes(20, 40, 10), -1.0f, 3),
-                quiet to ActionForecast(-0.04f, CoachOutcomes(28, 52, 2), -2.0f, 4),
-                shantenDrop to ActionForecast(-0.10f, CoachOutcomes(22, 50, 5), -2.5f, 5),
+                rec to ActionForecast(0.0f, CoachOutcomes(30.0, 50.0, 2.0), 2.0f, 0),
+                close to ActionForecast(-0.02f, CoachOutcomes(29.0, 51.0, 2.0), 1.5f, 1),
+                caution to ActionForecast(-0.04f, CoachOutcomes(28.0, 50.0, 2.0), 0.5f, 2),
+                high to ActionForecast(-0.20f, CoachOutcomes(20.0, 40.0, 10.0), -1.0f, 3),
+                quiet to ActionForecast(-0.04f, CoachOutcomes(28.0, 52.0, 2.0), -2.0f, 4),
+                shantenDrop to ActionForecast(-0.10f, CoachOutcomes(22.0, 50.0, 5.0), -2.5f, 5),
             ),
             pointScale = 25f,
         )

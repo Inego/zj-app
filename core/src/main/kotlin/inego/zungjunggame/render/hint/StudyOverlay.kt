@@ -6,6 +6,7 @@ import inego.zungjunggame.engine.*
 import inego.zungjunggame.engines.nn.WinningCombo
 import inego.zungjunggame.platform.UiCursor
 import inego.zungjunggame.render.fonts.Fonts
+import inego.zungjunggame.render.richtext.TileNotation
 import inego.zungjunggame.render.table.TableLayout
 import inego.zungjunggame.render.tiles.TileDrawer
 import inego.zungjunggame.render.ui.AppPalette
@@ -17,7 +18,6 @@ import inego.zungjunggame.render.ui.ParkRelease
 import inego.zungjunggame.render.ui.ParkableChrome
 import inego.zungjunggame.ui.Rect
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** One contiguous group of faces followed by optional text (and optional inline reference link). */
 data class StudyFaces(val tiles: List<Int>, val after: String = "", val pageId: String? = null)
@@ -130,14 +130,16 @@ class StudyPanel : ParkableChrome {
 
 object StudyOverlay {
     private val sides = listOf("Right", "Opposite", "Left")
+    private fun actionName(c: Choice) = when (c.kind) {
+        ChoiceKind.PromoteKong -> "Add kong"
+        ChoiceKind.ConcealedKong -> "Concealed kong"
+        else -> c.kind.name
+    }
+
     private fun heading(
         label: String, c: Choice, coach: NeuralCoachDetails?, advanced: Boolean = false, showDanger: Boolean = true,
     ): Row {
-        val action = when (c.kind) {
-            ChoiceKind.PromoteKong -> "Add kong"
-            ChoiceKind.ConcealedKong -> "Concealed kong"
-            else -> c.kind.name
-        }
+        val action = actionName(c)
         val text = if (label.isEmpty()) action else "$label · $action"
         val tiles = when (c.kind) {
             ChoiceKind.Hu, ChoiceKind.Pass -> return Row(text)
@@ -245,7 +247,7 @@ object StudyOverlay {
         }
     }
 
-    private fun lostDrawsRow(head: Row, prefix: String, tiles: List<Int>, suffix: String): Row {
+    private fun inlineTiles(head: Row, prefix: String, tiles: List<Int>, suffix: String): Row {
         val inlineFaces = buildList {
             if (head.faces.isNotEmpty()) {
                 addAll(head.faces.dropLast(1))
@@ -259,39 +261,6 @@ object StudyOverlay {
         return Row(head.text, faces = inlineFaces, ink = head.ink)
     }
 
-    private fun brokenPattern(
-        s: StudyState, alt: Choice, rec: Choice, recPreview: StudyPreview?, altPreview: StudyPreview?,
-        topCombo: WinningCombo?,
-    ): Pair<String, String>? {
-        if (recPreview != null && altPreview != null && recPreview.shanten == 0 && altPreview.shanten == 0) {
-            val lost = recPreview.patterns
-                .filter { rp -> altPreview.patterns.none { it.id == rp.id } }
-                .maxByOrNull { it.points }
-            if (lost != null) return HandsTableText.componentName(lost) to lost.id
-        }
-        val ids = topCombo?.ids.orEmpty()
-        if (ids.isEmpty()) return null
-        if (alt.kind in openKinds) {
-            val ordered = ids.filterNot { it == PatternIds.CONCEALED_HAND } + ids.filter { it == PatternIds.CONCEALED_HAND }
-            val broken = ordered.firstOrNull { id ->
-                id in listOf(PatternIds.CONCEALED_HAND, PatternIds.SEVEN_PAIRS, PatternIds.NINE_GATES, PatternIds.THIRTEEN_TERMINALS) ||
-                    (alt.kind == ChoiceKind.Chow && id == PatternIds.ALL_TRIPLETS) ||
-                    (alt.kind != ChoiceKind.Chow && id == PatternIds.ALL_SEQUENCES)
-            }
-            if (broken != null) return HandsTableText.patternName(broken, topCombo!!.honors.coerceAtLeast(1)) to broken
-        }
-        if (alt.kind == ChoiceKind.Discard && rec.kind == ChoiceKind.Discard && s.hand.size == NUM_TILE_TYPES) {
-            val specific = ids.filterNot { it == PatternIds.CONCEALED_HAND || it == PatternIds.CHICKEN_HAND }
-            val ordered = specific.filterNot { it == PatternIds.ALL_SEQUENCES } + specific.filter { it == PatternIds.ALL_SEQUENCES }
-            val hurt = ordered.firstOrNull { id ->
-                val tiles = s.contributors(id)
-                alt.tile() in tiles && rec.tile() !in tiles
-            }
-            if (hurt != null) return HandsTableText.patternName(hurt, topCombo!!.honors.coerceAtLeast(1)) to hurt
-        }
-        return null
-    }
-
     private fun opponentThreatRow(
         head: Row, coach: NeuralCoachDetails?, tile: Int?,
         withCombo: (String) -> String, withoutCombo: (String) -> String, fallback: String,
@@ -302,9 +271,7 @@ object StudyOverlay {
             ?: coach?.readiness?.firstOrNull()
         val who = seatIdx?.let { sides[it] }
         val oppCombo = seatIdx?.let { coach?.opponentCombos?.getOrNull(it)?.firstOrNull { oc -> oc.combo.ids.isNotEmpty() }?.combo }
-        val oppLinks = oppCombo?.ids.orEmpty().map { id ->
-            HandsTableText.patternName(id, oppCombo!!.honors.coerceAtLeast(1)) to id
-        }
+        val oppLinks = oppCombo?.links().orEmpty()
         val oppPts = oppCombo?.score?.takeIf { it > 0 }?.let { "(${pts(it)})" }.orEmpty()
         val prefix = when {
             who != null && oppLinks.isNotEmpty() -> withCombo(who)
@@ -314,27 +281,125 @@ object StudyOverlay {
         return inlineRow(head, prefix, oppLinks, oppPts, ink)
     }
 
-    private fun gentleSummary(s: StudyState, coach: NeuralCoachDetails?, hover: Choice?): List<Row> {
+    private fun WinningCombo.links() = ids.map { id ->
+        HandsTableText.patternName(id, honors.coerceAtLeast(1)) to id
+    }
+
+    private fun forecastRow(title: String, goal: StudyGoal?): Row {
+        if (goal == null) return Row("Winning pattern and odds unavailable")
+        val odds = goal.percent?.let(::formatChancePercent)
+        val chance = if (odds == null) "chance unavailable" else "$odds chance"
+        return inlineRow(Row(title), "·", goal.combo.links(), "(${pts(goal.combo.score)} · $chance)")
+    }
+
+    private fun alternativeForecast(alt: Choice, rec: Choice, coach: NeuralCoachDetails?): Row? {
+        val goal = coach.scoringForecasts(alt).firstOrNull() ?: return null
+        val chance = goal.percent
+        val baseline = coach?.forecast?.actions?.get(rec)?.comboPercent(goal.combo)
+        if (chance == null || baseline == null || baseline - chance < 3) {
+            return forecastRow("Likeliest win", goal)
+        }
+        val drop = formatChancePercent(100 * (baseline - chance) / baseline)
+        val odds = "${formatChancePercent(chance)} chance ($drop lower)"
+        return inlineRow(Row(""), "", goal.combo.links(), "(${pts(goal.combo.score)}) · $odds")
+    }
+
+    private fun readyAlternative(
+        head: Row, preview: StudyPreview, comparison: ReadyComparison, winPercent: Double?, goal: StudyGoal?,
+    ): List<Row> {
+        val first = inlineTiles(head, "— Stay ready for", preview.improving.keys.toList(), "(${preview.unseen} unseen)")
+        val note = when (comparison) {
+            ReadyComparison.ImmediateDanger -> "An opponent may win on your discard"
+            ReadyComparison.LargeLoss -> "A big loss is more likely"
+            ReadyComparison.HigherReturn -> winPercent?.let { "Better chance to win (${formatChancePercent(it)})" }
+                ?: "Better chance to win"
+            else -> ""
+        }
+        return buildList {
+            add(first)
+            if (note.isNotEmpty()) add(Row(note))
+            add(forecastRow("Likeliest win", goal))
+        }
+    }
+
+    /** Render the same rows as the table, spelling out tile sprites for diagnostics. */
+    internal fun summaryText(
+        s: StudyState, coach: NeuralCoachDetails?, choice: Choice, grade: OptionGrade?,
+    ): String =
+        gentleSummary(s, coach, choice, grade).joinToString(" / ") { row ->
+            buildList {
+                add(row.text)
+                for (face in row.faces) {
+                    addAll(face.tiles.map(TileNotation::token))
+                    if (face.after.isNotEmpty()) add(face.after)
+                }
+            }.joinToString(" ")
+        }
+
+    private fun gentleSummary(
+        s: StudyState, coach: NeuralCoachDetails?, hover: Choice?, knownGrade: OptionGrade? = null,
+    ): List<Row> {
         val rec = s.recommendation ?: return emptyList()
         val recPreview = s.previews[rec]
-        val topCombo = when {
-            recPreview?.win != null -> recPreview.win.components.combo(recPreview.win.totalScore)
-            recPreview?.waits?.isNotEmpty() == true -> recPreview.waits
-                .filter { it.score > 0 }
-                .maxByOrNull { it.unseen }
-                ?.let { it.components.combo(it.score) }
-            else -> coach?.prospects?.keys?.firstOrNull { it.ids.isNotEmpty() && it.ids.none(s.excluded::contains) }
+        val readyAlternatives = s.readyHandSacrifice(coach)
+        val readyAlt = hover?.takeIf { it in readyAlternatives }
+        if (readyAlt != null) {
+            return readyAlternative(heading("", readyAlt, coach), s.previews.getValue(readyAlt),
+                readyAlternatives.getValue(readyAlt), coach?.forecast?.actions?.get(readyAlt)?.outcomes?.win,
+                coach.scoringForecasts(readyAlt).firstOrNull())
+        }
+        if (readyAlternatives.isNotEmpty() && (hover == rec || hover !in s.previews)) {
+            val head = heading("", rec, coach)
+            val goal = coach.scoringForecasts(rec).firstOrNull()
+            if (readyAlternatives.values.all { it == ReadyComparison.HigherReturn }) {
+                val chance = coach?.forecast?.let { s.higherScoringCombo(it, readyAlternatives.keys) }
+                val detail = if (chance == null) {
+                    Row("Winning is less likely, but your average score may be higher.")
+                } else {
+                    val label = if (chance.percent < 5) "Long shot" else "Possible win"
+                    val odds = "about ${formatChancePercent(chance.percent)}"
+                    inlineRow(Row(label), "·", chance.combo.links(), "(${pts(chance.combo.score)} · $odds chance)")
+                }
+                return buildList {
+                    add(inlineRow(head, "— Give up a ready hand to aim higher", ink = AppPalette.accent))
+                    if (chance == null || chance.combo != goal?.combo) add(forecastRow("Likeliest win", goal))
+                    add(detail)
+                }
+            }
+            val threat = if (readyAlternatives.values.all { it.defensive })
+                coach?.foldThreat(rec, readyAlternatives.keys) else null
+            val (title, fallback) = when {
+                readyAlternatives.values.any { !it.defensive } ->
+                    "Gives up a ready hand" to "You’ll be ${steps(recPreview!!.shanten)} from ready."
+                readyAlternatives.values.all { it == ReadyComparison.LargeLoss } ->
+                    "Fold your ready hand to avoid a big loss" to "Staying ready makes a big loss more likely."
+                else ->
+                    "Fold your ready hand for safety" to "Staying ready risks giving an opponent the win."
+            }
+            val explanation = if (threat == null) Row(fallback) else {
+                val estimate = "about ${formatChancePercent(threat.percent)}"
+                Row(
+                    "${sides[threat.seat]} may be waiting for",
+                    faces = listOf(StudyFaces(listOf(threat.tile), "($estimate)")),
+                )
+            }
+            return listOf(inlineRow(head, "— $title", ink = AppPalette.accent), explanation,
+                forecastRow("Likeliest win", goal))
         }
         val alt = hover?.takeIf { it != rec && it in s.previews }
         if (alt != null) {
-            val grade = gradeOptions(s, coach)[alt] ?: OptionGrade.Neutral
-            return listOf(gentleHoverRow(s, coach, alt, rec, recPreview, topCombo, grade))
+            val grade = knownGrade ?: gradeOptions(s, coach)[alt] ?: OptionGrade.Neutral
+            val reason = gentleHoverRow(s, coach, alt, rec, recPreview, grade)
+            val showForecast = reason.needsScoringForecast || (alt.kind == ChoiceKind.Pass && rec.kind in openKinds)
+            return if (showForecast) listOfNotNull(reason, alternativeForecast(alt, rec, coach)) else listOf(reason)
         }
         return buildList {
-            val patternLinks = topCombo?.ids.orEmpty().map { id ->
-                HandsTableText.patternName(id, topCombo!!.honors.coerceAtLeast(1)) to id
-            }
-            val ptsLabel = topCombo?.score?.takeIf { it > 0 }?.let { "(${pts(it)})" }.orEmpty()
+            val forecast = coach.scoringForecasts(rec).firstOrNull()
+            val topCombo = s.goal(coach)?.combo
+            val patternLinks = topCombo?.links().orEmpty()
+            val score = topCombo?.score?.takeIf { it > 0 }?.let(::pts)
+            val chance = forecast?.percent?.takeIf { recPreview?.win == null }?.let { "${formatChancePercent(it)} chance" }
+            val ptsLabel = listOfNotNull(score, chance).joinToString(" · ").let { if (it.isEmpty()) "" else "($it)" }
             val head = heading("", rec, coach, advanced = false, showDanger = false)
             if (patternLinks.isNotEmpty()) {
                 val prefix = when {
@@ -342,7 +407,13 @@ object StudyOverlay {
                     recPreview != null && recPreview.shanten == 0 -> "— ready for"
                     else -> "— aiming for"
                 }
-                add(inlineRow(head, prefix, patternLinks, ptsLabel, AppPalette.accent))
+                if (recPreview?.shanten == 0) {
+                    add(if (recPreview.improving.isEmpty()) inlineRow(head, "— Ready shape · no scoring waits")
+                        else inlineTiles(head, prefix, recPreview.improving.keys.toList(), ""))
+                    add(forecastRow("Likeliest win", forecast))
+                } else {
+                    add(inlineRow(head, prefix, patternLinks, ptsLabel, AppPalette.accent))
+                }
             } else {
                 val note = when {
                     recPreview?.win != null -> pts(recPreview.win.totalScore)
@@ -352,6 +423,7 @@ object StudyOverlay {
                     else -> "recommended"
                 }
                 add(inlineRow(head, "— $note", ink = AppPalette.accent))
+                if (recPreview != null && recPreview.shanten >= 0) add(forecastRow("Likeliest win", forecast))
             }
             val recDanger = if (rec.kind == ChoiceKind.Discard) coach?.danger?.get(rec.tile()) else null
             if (recDanger == Danger.Caution || recDanger == Danger.High) {
@@ -369,7 +441,7 @@ object StudyOverlay {
 
     private fun gentleHoverRow(
         s: StudyState, coach: NeuralCoachDetails?, alt: Choice, rec: Choice,
-        recPreview: StudyPreview?, topCombo: WinningCombo?, grade: OptionGrade,
+        recPreview: StudyPreview?, grade: OptionGrade,
     ): Row {
             val altPreview = s.previews[alt]
             val delta = coach?.forecast?.points(alt, rec)
@@ -385,31 +457,25 @@ object StudyOverlay {
                 )
             }
             if (recPreview?.win != null) {
-                return inlineRow(head, "— skips a ${recPreview.win.totalScore}-pt win", ink = AppPalette.warningInk)
+                return inlineRow(head, "— passes up a win now", ink = AppPalette.warningInk)
             }
             if (altPreview?.win != null) {
                 return inlineRow(head, "— takes ${altPreview.win.totalScore} pts now, passing aims higher")
             }
-            val broken = brokenPattern(s, alt, rec, recPreview, altPreview, topCombo)
             val shape = brokenShape(s, alt)
             if (recPreview != null && altPreview != null && altPreview.shanten > recPreview.shanten) {
                 val base = if (recPreview.shanten == 0) "breaks your ready hand"
                 else "${steps(altPreview.shanten - recPreview.shanten)} farther from ready"
-                return when {
-                    broken != null -> inlineRow(head, "— $base · hurts", listOf(broken))
+                return (when {
                     shape != null && recPreview.shanten > 0 -> inlineRow(head, "— $shape · $base")
                     else -> inlineRow(head, "— $base")
-                }
+                }).copy(needsScoringForecast = true)
             }
             if (recPreview != null && altPreview != null && recPreview.shanten == 0 && altPreview.shanten == 0) {
                 if (recPreview.unseen > 0 && altPreview.unseen == 0) {
                     return inlineRow(head, "— leaves no scoring winning tiles")
                 }
                 val fewer = recPreview.unseen - altPreview.unseen
-                if (broken != null) {
-                    val suffix = if (fewer > 0) "· $fewer fewer winning ${tileWord(fewer)}" else ""
-                    return inlineRow(head, "— gives up", listOf(broken), suffix)
-                }
                 val recMax = recPreview.waits.maxOfOrNull { it.score } ?: 0
                 val altMax = altPreview.waits.maxOfOrNull { it.score } ?: 0
                 if (fewer > 0 && altMax < recMax) {
@@ -419,12 +485,12 @@ object StudyOverlay {
                     val lostWaits = recPreview.improving.keys.filter { it !in altPreview.improving }
                     val pureSubset = altPreview.improving.keys.all { it in recPreview.improving }
                     if (pureSubset && lostWaits.size in 1..3) {
-                        return lostDrawsRow(head, "— gives up winning on", lostWaits, "")
+                        return inlineTiles(head, "— gives up winning on", lostWaits, "")
                     }
                     return inlineRow(head, "— $fewer fewer winning ${tileWord(fewer)}")
                 }
                 if (altMax < recMax) {
-                    return inlineRow(head, "— lower-scoring waits ($altMax vs $recMax pts)")
+                    return inlineRow(head, "— lower-scoring waits (up to ${pts(altMax)})")
                 }
             }
             if (recPreview != null && altPreview != null && altPreview.shanten == recPreview.shanten && altPreview.unseen < recPreview.unseen) {
@@ -444,21 +510,15 @@ object StudyOverlay {
                 val split = if (rec.kind == ChoiceKind.Discard && splitAdjacent(s, rec) == null) {
                     splitAdjacent(s, alt)
                 } else null
-                return when {
-                    shape != null && broken != null -> inlineRow(head, "— $shape · hurts", listOf(broken))
+                return (when {
                     shape != null -> inlineRow(head, "— $shape · $pace")
-                    broken != null -> inlineRow(head, "— hurts", listOf(broken), "· $pace")
                     allDirect && lostTypes.size in 1..3 -> {
                         val drawWord = if (lostTypes.size == 1) "draw" else "draws"
-                        lostDrawsRow(head, "— loses $drawWord", lostTypes, goal)
+                        inlineTiles(head, "— loses $drawWord", lostTypes, goal)
                     }
-                    split != null -> lostDrawsRow(head, "— breaks", split, "· $pace")
+                    split != null -> inlineTiles(head, "— breaks", split, "· $pace")
                     else -> inlineRow(head, "— $pace")
-                }
-            }
-            if (broken != null) {
-                val verb = if (alt.kind in openKinds) "breaks" else "hurts"
-                return inlineRow(head, "— $verb", listOf(broken))
+                }).copy(needsScoringForecast = recPreview.shanten == 1)
             }
             val altOut = coach?.forecast?.actions?.get(alt)?.outcomes
             val recOut = coach?.forecast?.actions?.get(rec)?.outcomes
@@ -480,8 +540,11 @@ object StudyOverlay {
                     fallback = "— slightly riskier discard",
                 )
             }
+            val movesCloser = altPreview != null && recPreview != null && altPreview.shanten < recPreview.shanten &&
+                delta != null && delta <= -1.0
+            val lowerWin = altOut != null && recOut != null && recOut.win - altOut.win >= 3
             val reason = when {
-                altOut != null && recOut != null && recOut.win - altOut.win >= 3 ->
+                lowerWin ->
                     "lower chance to win"
                 alt.kind in openKinds && rec.kind == ChoiceKind.Pass -> {
                     val alreadyOpen = PatternIds.CONCEALED_HAND in s.excluded
@@ -502,9 +565,8 @@ object StudyOverlay {
                 }
                 alt.kind == ChoiceKind.Pass && rec.kind in openKinds ->
                     "misses a useful claim"
-                altPreview != null && recPreview != null && altPreview.shanten < recPreview.shanten &&
-                    delta != null && delta <= -1.0 ->
-                    "closer to ready, but lower-scoring"
+                movesCloser ->
+                    return inlineRow(head, "— closer to ready, with a lower average return").copy(needsScoringForecast = true)
                 altPreview != null && recPreview != null && altPreview.unseen > recPreview.unseen &&
                     delta != null && delta <= -1.0 ->
                     "more draws, but lower-scoring"
@@ -533,18 +595,11 @@ object StudyOverlay {
     private fun gradeOptions(s: StudyState, coach: NeuralCoachDetails?): Map<Choice, OptionGrade> {
         val rec = s.recommendation ?: return emptyMap()
         val recPreview = s.previews[rec]
-        val topCombo = when {
-            recPreview?.win != null -> recPreview.win.components.combo(recPreview.win.totalScore)
-            recPreview?.waits?.isNotEmpty() == true -> recPreview.waits
-                .filter { it.score > 0 }
-                .maxByOrNull { it.unseen }
-                ?.let { it.components.combo(it.score) }
-            else -> coach?.prospects?.keys?.firstOrNull { it.ids.isNotEmpty() && it.ids.none(s.excluded::contains) }
-        }
         val recOut = coach?.forecast?.actions?.get(rec)?.outcomes
         val recLogit = coach?.forecast?.actions?.get(rec)?.policyLogit
         val recDanger = if (rec.kind == ChoiceKind.Discard) coach?.danger?.get(rec.tile()) else null
         val isClaimDecision = rec.kind != ChoiceKind.Discard
+        val readyAlternatives = s.readyHandSacrifice(coach)
         val out = LinkedHashMap<Choice, OptionGrade>(s.previews.size)
         val closeCandidates = ArrayList<Pair<Choice, Float>>()
         for (choice in s.previews.keys) {
@@ -568,13 +623,16 @@ object StudyOverlay {
                 out[choice] = OptionGrade.Caution
                 continue
             }
-            val broken = brokenPattern(s, choice, rec, recPreview, altPreview, topCombo)
+            if (choice in readyAlternatives) {
+                out[choice] = if (readyAlternatives.getValue(choice).defensive) OptionGrade.Caution else OptionGrade.Neutral
+                continue
+            }
             val shape = brokenShape(s, choice)
             val largeLossJump = altOut != null && recOut != null && altOut.largeLoss - recOut.largeLoss >= 2
             // 3. Non-obvious offensive traps (claims + tenpai ready-wait traps only;
             // unready keeper discards stay quiet so similar hand-breaking tiles match).
             if (isClaimDecision) {
-                val badClaim = broken != null || largeLossJump ||
+                val badClaim = largeLossJump ||
                     (choice.kind == ChoiceKind.Pass && rec.kind in openKinds) ||
                     (choice.kind in openKinds && rec.kind == ChoiceKind.Pass && delta != null && delta <= -1.5)
                 if (badClaim) {
@@ -585,7 +643,6 @@ object StudyOverlay {
                 val recMax = recPreview.waits.maxOfOrNull { it.score } ?: 0
                 val altMax = altPreview.waits.maxOfOrNull { it.score } ?: 0
                 val readyTrap = (recPreview.unseen > 0 && altPreview.unseen == 0) ||
-                    broken != null ||
                     (recMax - altMax >= 5)
                 if (readyTrap) {
                     out[choice] = OptionGrade.Caution
@@ -610,7 +667,7 @@ object StudyOverlay {
 
             if (!worsensShanten && !losesReadyWaits && !losesDraws && !lowerWin && !slightRisk &&
                 !lowerScore && !fasterButLower && !largeLossJump && !takesEarlyWin &&
-                broken == null && shape == null && policySupported
+                shape == null && policySupported
             ) {
                 closeCandidates += choice to (altLogit ?: 0f)
             } else {
@@ -632,6 +689,7 @@ object StudyOverlay {
         val tileCounts: List<Int> = emptyList(),
         val faces: List<StudyFaces> = emptyList(),
         val ink: Color = AppPalette.ink,
+        val needsScoringForecast: Boolean = false,
     )
 
     private fun steps(n: Int) = if (n == 1) "1 step" else "$n steps"

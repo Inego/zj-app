@@ -49,10 +49,48 @@ Combo vocabulary `161` = 160 canonical Zung Jung winning pattern combinations wi
 | `self_combo_cond_logits` | `[161]` | Conditional distribution over canonical winning combos given you win. | Yes (2+ shanten goal & broken-pattern hints) |
 | `self_win_logit` | `[1]` | Unconditional win probability for the acting seat. | Yes (combines with `self_combo_cond_logits`) |
 
+## Desktop Coach diagnostics
+
+Desktop logs neural HINT requests by default. Disable with `--no-coach-log`
+or `-PcoachLog=false` on `:lwjgl3:run`. In `zj-desktop.log`, search for
+`[ZjCoach] HINT`. Each accepted hint produces one report with the player's
+tiles, public melds, hand number, wall count, rules and recommended move.
+The log uses the same summary, grades and hover text as the table, with tile
+sprites written in compact notation. It omits raw network arrays.
+
+- The goal uses the recommendation's leading named combination from the
+  action forecast when available. A legal win uses its exact score. For
+  pattern comparisons, the summary multiplies the action's win probability by
+  the combination's share among wins. When an alternative lowers the chance
+  of its leading combination by at least 3 percentage points, the forecast
+  row shows the relative decrease from the recommendation for that same combination.
+- Legal moves appear in policy order. `policyVsBest` compares each move's
+  policy weight to the best move's weight (100%). Negative `deltaPtsVsRec`
+  means a lower estimated return than the recommendation, in points.
+  Fallback hints omit neural estimates.
+- `shanten`, `improvingUnseen` and scored waits come from the rules. Unseen
+  copies can be in other hands. `win`, `draw`, `largeLoss`, `dealIn` and
+  opponent waits (Right/Opposite/Left) are estimates. Missing heads are omitted.
+- When the recommendation gives up a live ready hand, each ready alternative
+  gets a reason. `MissingOutcomes` means a forecast was unavailable.
+  `WinDropBelowThreshold` means staying ready adds less than 3 percentage
+  points to the win chance. Otherwise the Coach checks for `ImmediateDanger`
+  (deal-in risk of at least 5% that drops by at least 3 points), then
+  `LargeLoss` (large-loss risk drops by at least 2 points). If neither holds,
+  it records `NoClearRiskReduction`. Every ready alternative must qualify
+  for a defensive reason before the recommendation calls the move a fold.
+- `combosGivenWin` lists the four leading scoring combinations **among wins**
+  for each move. `knownOver25GivenWin` sums all combinations scoring above
+  25 points, leaving the unpriced Other category out of that sum. These
+  forecasts can suggest a tradeoff but cannot prove the policy's motive.
+
 ## Guardrails When Enhancing T1
 
-- **Prefer plain-English & qualitative tiers** over raw `%` or decimal `ΔEV` numbers (models are trained on mixed/self-play pools and don't take opponent Elo as input).
-- **Use deterministic rules** (`StudyPreview`, `DiscardWaits`, `ScoringDetail`) for exact shanten, waits, unseen counts, and scoring; use neural heads for hidden information and 2+ shanten prospects.
+- Keep the explanation in plain English. Give the leading named combination,
+  its score, and its estimated chance when a summary mentions readiness.
+- Use deterministic rules (`StudyPreview`, `DiscardWaits`, `ScoringDetail`)
+  for exact shanten, waits, unseen counts, and completed-hand scores.
+  Compare predicted scoring combinations using the per-action neural heads.
 - **Public UI term:** Always use **"Patternless Hand"** / **"patternless hands"** (never `"chicken hand"`).
 
 ## Code Pointers

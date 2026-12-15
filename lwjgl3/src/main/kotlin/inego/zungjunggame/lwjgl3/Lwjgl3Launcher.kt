@@ -5,6 +5,7 @@ package inego.zungjunggame.lwjgl3
 import com.badlogic.gdx.Files
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
 import inego.zungjunggame.Main
+import inego.zungjunggame.features.board.CoachDiagnostics
 import inego.zungjunggame.i18n.AppLocale
 import inego.zungjunggame.i18n.PlatformLanguages
 import inego.zungjunggame.platform.PlatformTimeZone
@@ -28,7 +29,7 @@ import java.util.Locale
 fun main(args: Array<String>) {
     // Choose the data folder before anything touches it: the crash-JVM relaunch,
     // the window geometry read, logs, and the core file store all resolve to it.
-    DesktopDataDir.install(args)
+    val appArgs = DesktopDataDir.install(args)
     if (DesktopCrashJvm.relaunchIfNeeded()) return
     // This handles macOS support and helps on Windows.
     if (StartupHelper.startNewJvmIfRequired())
@@ -41,6 +42,8 @@ fun main(args: Array<String>) {
     }
 
     DesktopLog.install()
+    CoachDiagnostics.enabled = "--coach-log" in appArgs ||
+        ("--no-coach-log" !in appArgs && System.getProperty("zj.coachLog", "true").toBoolean())
     DesktopCrashHook.onThrowable = { thread, error, where ->
         DesktopLog.crash(thread, error, where)
     }
