@@ -494,7 +494,12 @@ public class AndroidLauncher extends AndroidApplication {
         }
 
         view.setOnApplyWindowInsetsListener((v, insets) -> {
-            applySafeAreaFromInsets(v, insets);
+            // On Android 9–10 DecorView consumes stable insets before dispatching
+            // to the GL view. Read the original window on every dispatch, including
+            // rotation, so the navigation bar follows its current edge.
+            WindowInsets source = Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+                    ? v.getRootWindowInsets() : insets;
+            applySafeAreaFromInsets(v, source != null ? source : insets);
             // Do not consume — libGDX / system may still need them.
             return insets;
         });
