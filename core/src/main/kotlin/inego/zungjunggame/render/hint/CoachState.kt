@@ -7,8 +7,6 @@ import inego.zungjunggame.engines.nn.actionIndex
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-enum class StudyAction { More, Advanced, Compare, Blind, Threats, Patterns, First, Second, Third, Fourth, Pin, Next, Undo, Replay, None }
-
 /** Scannable per-option quality tier for hand tiles and claim buttons. */
 enum class OptionGrade { Recommended, Close, Caution, Avoid, Neutral }
 
@@ -27,8 +25,6 @@ enum class Danger {
         }
     }
 }
-
-data class PublicSeat(val melds: List<List<Int>>, val discards: List<Int>)
 
 data class CoachOutcomes(val win: Int, val draw: Int, val largeLoss: Int)
 data class OpponentCombo(val combo: WinningCombo, val shareOfWins: Int)
@@ -159,62 +155,16 @@ data class NeuralCoachDetails(
 }
 
 data class StudyState(
-    val expanded: Boolean = false,
-    val advanced: Boolean = false,
-    val compare: Boolean = false,
-    val blind: Boolean = false,
-    val patterns: Boolean = false,
-    val focus: WinningCombo? = null,
     val excluded: Set<String> = emptySet(),
     val hand: List<Int> = emptyList(),
-    val threats: Boolean = false,
-    val canUndo: Boolean = false,
     val neural: Boolean = false,
-    val selected: Choice? = null,
-    val pin: Choice? = null,
     val recommendation: Choice? = null,
-    val page: Int = 0,
     val previews: Map<Choice, StudyPreview> = emptyMap(),
-    val seats: List<PublicSeat> = emptyList(),
-    val exactOptions: List<WinningCombo> = emptyList(),
-) {
-    val inspecting get() = compare || threats || patterns
-    val hidden get() = blind && selected == null
-}
+)
 
 internal fun List<HandScoreComponent>.combo(score: Int) = WinningCombo(
     map { it.id }.sorted(), score, firstOrNull { it.id == PatternIds.VALUE_HONOR_SETS }?.points?.div(10) ?: 0,
 )
-
-internal fun StudyState.options(coach: NeuralCoachDetails?): List<WinningCombo> {
-    if (previews.values.any { it.shanten <= 1 }) return exactOptions
-    return coach?.prospects.orEmpty().keys.filter { it.ids.none(excluded::contains) }.take(4)
-}
-
-/** Compute once per decision. Direct wins and waits precede longer routes. */
-internal fun Collection<StudyPreview>.winningOptions(): List<WinningCombo> {
-    val options = linkedSetOf<WinningCombo>()
-    for (preview in this) preview.win?.let { options.add(it.components.combo(it.totalScore)) }
-    fun collect(waits: Sequence<ScoredWait>) {
-        val counts = linkedMapOf<WinningCombo, Int>()
-        for (wait in waits) {
-            val draw = wait.components.combo(wait.score)
-            val claim = wait.claimComponents.combo(wait.claimScore)
-            if (draw.score > 0) counts[draw] = (counts[draw] ?: 0) + wait.unseen
-            if (claim.score > 0 && draw != claim) counts[claim] = (counts[claim] ?: 0) + wait.unseen
-        }
-        options.addAll(counts.keys.sortedByDescending { counts[it] })
-    }
-    collect(asSequence().flatMap { it.waits })
-    collect(asSequence().flatMap { it.lines }.map { it.wait })
-    return options.take(4)
-}
-
-internal fun StudyState.contributors(): Set<Int> {
-    val ids = focus?.ids ?: return emptySet()
-    val specific = ids.filterNot { it == PatternIds.CONCEALED_HAND }.ifEmpty { ids }
-    return specific.flatMap { contributors(it) }.toSet()
-}
 
 internal fun StudyState.contributors(id: String): Set<Int> {
     val suit = (0..2).maxBy { s -> (0..8).sumOf { hand[s * 9 + it] } }

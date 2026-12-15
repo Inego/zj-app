@@ -27,7 +27,7 @@ data class TableHintState(
     val hasArms: Boolean
         get() = mcArms.isNotEmpty() || omniscientArms.isNotEmpty()
 
-    fun highlightedChoices(): List<Choice> = if (study?.hidden == true) emptyList() else ui.highlightedChoices()
+    fun highlightedChoices(): List<Choice> = ui.highlightedChoices()
 
     fun recommendedDiscardTypes(): Set<Int> {
         val choices = highlightedChoices()

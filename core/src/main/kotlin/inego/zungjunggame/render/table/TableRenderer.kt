@@ -229,7 +229,7 @@ internal class TableRenderer(
             )
         }
 
-        if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn && hints.study?.inspecting != true) {
+        if (inputs.hintsEnabled && live && view.isHumanInteractiveTurn) {
             hintButton.render(
                 batch = batch,
                 rowRightX = seats.humanRightmostTileX,
@@ -283,7 +283,7 @@ internal class TableRenderer(
             val hover = claimPanel.hoveredChoice() ?: pointerState.hoveredHand?.let {
                 inego.zungjunggame.engine.Choice.discard(it.tileType)
             }
-            val hintHit = if (hints.study.inspecting) null else hintButton.hitBox(
+            val hintHit = hintButton.hitBox(
                 rowRightX = seats.humanRightmostTileX,
                 rowCenterY = seats.humanRowCenterY,
                 handH = layout.humanMetrics.handTileH,
@@ -308,7 +308,6 @@ internal class TableRenderer(
                     hoverScale = hoverScale,
                 )
             }
-            if (hints.study.threats || hints.study.patterns) TableHintOverlays.drawThreats(batch, hints, handHits)
             hintButton.drawStudy(batch, drawer, cells, pointerWorldX, pointerWorldY)
         } else {
             hintButton.study.clear()

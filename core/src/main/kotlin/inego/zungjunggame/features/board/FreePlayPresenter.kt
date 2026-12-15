@@ -103,78 +103,10 @@ class FreePlayPresenter(
         private set
 
     private var study = StudyState()
-    private var studyMode: HintMode? = null
-    private var decisionRevision = -1L
-    val inspecting get() = study.inspecting && studyMode == session.gameConfig.hintMode
-
-    private var selectedVisualId = -1
-
-    /** Return true to consume a preview, false to let the normal commit path handle it. */
-    fun preview(choice: Choice, visualId: Int = -1): Boolean {
-        // Threats alone annotates the board without intercepting normal moves.
-        if (!inspecting || !study.compare) return false
-        if (decisionRevision != board.revision) return true
-        if (choice in study.previews) {
-            // Only discards need to distinguish physical copies of the same tile.
-            if (choice == study.selected &&
-                (choice.kind != ChoiceKind.Discard || visualId == selectedVisualId)
-            ) return false
-            selectedVisualId = visualId
-            val pinDiscard = !study.blind && choice.kind == ChoiceKind.Discard
-            study = study.copy(selected = choice, pin = if (pinDiscard) choice else study.pin, page = 0)
-            publishStudy()
-        }
-        return true
-    }
 
     private fun publishStudy() {
-        val visible = if (study.hidden) study.copy(recommendation = null) else study
-        hintState = hintState.copy(study = visible.copy(canUndo = board.canUndo))
+        hintState = hintState.copy(study = study)
         requestFrame()
-    }
-
-    fun study(action: StudyAction, hand: LiveHand) {
-        val mode = session.gameConfig.hintMode
-        val state = hand.state ?: return
-        if (sessionKind() != SessionKind.FreePlay || mode == HintMode.OMNISCIENT ||
-            mode == HintMode.NONE || !TableViewState.fromGameState(state, hand.humanSeat).isHumanInteractiveTurn
-        ) return
-        when (action) {
-            StudyAction.More -> {
-                if (study.expanded) {
-                    study = study.copy(
-                        expanded = false, compare = false, patterns = false, threats = false,
-                        blind = false, focus = null, selected = null, pin = null, page = 0,
-                    )
-                } else {
-                    study = study.copy(expanded = true, page = 0)
-                    prepareStudy(hand, state, mode)
-                }
-            }
-            StudyAction.Advanced -> study = study.copy(advanced = !study.advanced, page = 0)
-            StudyAction.First, StudyAction.Second, StudyAction.Third, StudyAction.Fourth -> {
-                val id = study.options(hintState.coach).getOrNull(action.ordinal - StudyAction.First.ordinal) ?: return
-                study = study.copy(focus = id.takeUnless { study.focus == id }, page = 0)
-            }
-            StudyAction.Pin -> study = study.copy(pin = study.selected ?: return, page = 0)
-            StudyAction.Next -> study = study.copy(page = study.page + 1)
-            StudyAction.Compare, StudyAction.Patterns, StudyAction.Threats, StudyAction.Blind -> {
-                stopMcHintSearch()
-                study = when (action) {
-                    StudyAction.Compare -> study.copy(expanded = true, compare = !study.compare, blind = false)
-                    StudyAction.Patterns -> study.copy(expanded = true, patterns = !study.patterns, focus = null, page = 0)
-                    StudyAction.Threats -> study.copy(expanded = true, threats = !study.threats)
-                    else -> {
-                        val entering = !study.blind
-                        if (entering) hintState = hintState.copy(ui = HintUi.Off)
-                        study.copy(expanded = true, compare = true, blind = entering, selected = null, pin = null, page = 0)
-                    }
-                }
-                prepareStudy(hand, state, mode)
-            }
-            else -> return
-        }
-        publishStudy()
     }
 
     private fun excludedPatterns(state: GameState, player: PlayerState): Set<String> = buildSet {
@@ -190,47 +122,6 @@ class FreePlayPresenter(
             add(PatternIds.NINE_GATES)
             add(PatternIds.THIRTEEN_TERMINALS)
         }
-    }
-
-    private fun prepareStudy(hand: LiveHand, state: GameState, mode: HintMode) {
-        studyMode = mode
-        decisionRevision = board.revision
-        study = study.copy(neural = mode is HintMode.Neural)
-        if (!study.inspecting) {
-            publishStudy()
-            return
-        }
-        val seat = hand.humanSeat
-        val legal = board.allowedChoices(state)
-        if (legal.isEmpty()) return
-        val seats = List(3) { offset ->
-            val other = (seat + 1 + offset) % 4
-            val player = state.players[other]
-            val melds = List(player.meldCount) { slot ->
-                val value = player.meldValue[slot]
-                if (player.meldKind[slot] == PlayerState.MELD_CHOW) {
-                    val first = value / 7 * 9 + value % 7
-                    listOf(first, first + 1, first + 2)
-                } else List(if (player.pungsKongs[value] == PlayerState.PK_OPEN_PUNG) 3 else 4) { value }
-            }
-            PublicSeat(melds, state.discards[other].toList())
-        }
-        val player = state.players[seat]
-        val excluded = excludedPatterns(state, player)
-        val previews = legal.associateWith { StudyPreview.forChoice(state, seat, it, study.patterns) }
-        study = study.copy(hand = player.concealed.toList(), excluded = excluded, previews = previews,
-            exactOptions = if (study.patterns) previews.values.winningOptions() else emptyList(), seats = seats)
-        val choices = BoardController.toChoiceList(legal)
-        when (mode) {
-            is HintMode.Neural -> showNeuralHint(mode, hand, state, choices)
-            HintMode.NOVICE -> showEngineHint(noviceHintEngine, state, choices)
-            HintMode.BEGINNER -> showEngineHint(beginnerHintEngine, state, choices)
-            HintMode.INTERMEDIATE -> showEngineHint(intermediateHintEngine, state, choices)
-            HintMode.STRONG -> showEngineHint(strongEngine, state, choices)
-            HintMode.STANDARD_BOT -> showEngineHint(engine, state, choices)
-            else -> Unit
-        }
-        publishStudy()
     }
 
     private val statusGlyph = GlyphLayout()
@@ -496,7 +387,7 @@ class FreePlayPresenter(
         // Hints are free-play only.
         if (sessionKind() != SessionKind.FreePlay) return
         val hintMode = session.gameConfig.hintMode
-        if (hintMode == HintMode.NONE || inspecting) return
+        if (hintMode == HintMode.NONE) return
         val state = liveHand.state ?: return
         if (!TableViewState.fromGameState(state, liveHand.humanSeat).isHumanInteractiveTurn) return
         // Hint surface follows the same gate as human commits.
@@ -580,7 +471,7 @@ class FreePlayPresenter(
             if (i in 0 until choices.size) best.add(choices[i])
         }
         study = study.copy(recommendation = recommendation ?: best.firstOrNull())
-        if (!inspecting) hintState = hintState.copy(ui = TableHintState.uiFor(best))
+        hintState = hintState.copy(ui = TableHintState.uiFor(best))
         publishStudy()
     }
 
@@ -619,12 +510,7 @@ class FreePlayPresenter(
     }
 
     fun stopMcHintSearch() {
-        decisionRevision = -1L
-        selectedVisualId = -1
-        study = StudyState(
-            expanded = study.expanded, advanced = study.advanced,
-            compare = study.compare, blind = study.blind, threats = study.threats, patterns = study.patterns,
-        )
+        study = StudyState()
         neuralHintRequest = null
         mcHintSearch.stop()
         mcHintSearch.clearSnapshot()
@@ -678,15 +564,6 @@ class FreePlayPresenter(
         val state = liveHand.state
         val interactive = state != null && liveHand.active &&
             TableViewState.fromGameState(state, liveHand.humanSeat).isHumanInteractiveTurn
-
-        if (studyMode != hintMode || (decisionRevision >= 0 && decisionRevision != board.revision)) {
-            stopMcHintSearch()
-            if (studyMode != hintMode) study = StudyState()
-            studyMode = hintMode
-        }
-        if (interactive && hintMode != HintMode.NONE && hintMode != HintMode.OMNISCIENT &&
-            decisionRevision != board.revision
-        ) prepareStudy(liveHand, state, hintMode)
 
         if (hintMode == HintMode.NONE || !interactive) {
             if (mcHintSearch.isRunning || omniscientSearch.isRunning ||

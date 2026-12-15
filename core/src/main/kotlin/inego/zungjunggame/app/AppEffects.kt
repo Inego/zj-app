@@ -94,7 +94,6 @@ interface SessionEffects {
     fun discard(tileType: Int, visualId: Int, isDrawn: Boolean)
     fun discardDrawnTile()
     fun applyChoice(choice: Choice)
-    fun study(action: inego.zungjunggame.render.hint.StudyAction) {}
     fun hint()
     fun aiAssist()
     fun requestNextHand()

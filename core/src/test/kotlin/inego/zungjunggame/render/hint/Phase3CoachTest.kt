@@ -94,68 +94,8 @@ class Phase3CoachTest {
         assertEquals(listOf(RelativeThreat.Higher, RelativeThreat.Moderate, RelativeThreat.Lower), coach.opponentThreats)
     }
 
-    private fun cells(study: StudyState, coach: NeuralCoachDetails, width: Float, hover: Choice? = null): List<StudyCell> {
-        val viewport = TableViewport(width, if (width < 500) 780f else 720f)
-        val table = TableLayout.compute(viewport, env = TableLayoutEnv(width < 500, { it }, 16f) { _, _, _ -> 1f })
-        return StudyOverlay.layout(TableHintState(study = study, coach = coach), table, hover) { 7f * it.length }
-            .also { rows ->
-                assertTrue(rows.all { it.rect.left >= table.parkBounds.left && it.rect.right <= table.parkBounds.right })
-            }
-    }
-
     @Test
-    fun compareRendersForecastsAndFacesForDiscardsClaimsAndHuAfterBlindPick() {
-        val pass = Choice.pass()
-        val hu = Choice.hu(5)
-        val scenarios = listOf(
-            Choice.discard(3) to Choice.discard(5),
-            pass to Choice.chow(2),
-            pass to Choice.pung(4),
-            pass to Choice.kong(4),
-            pass to Choice.concealedKong(4),
-            pass to Choice.promoteKong(4),
-            hu to pass,
-        )
-        val blind = TableHintState(study = StudyState(compare = true, blind = true),
-            ui = TableHintState.uiFor(listOf(Choice.discard(3), hu)))
-        assertTrue(blind.highlightedChoices().isEmpty())
-        assertTrue(blind.recommendedDiscardTypes().isEmpty())
-        for (width in listOf(360f, 1280f)) for ((recommended, candidate) in scenarios) {
-            val legal = listOf(recommended, candidate)
-            val coach = NeuralCoachDetails.from(model("v2.5"), legal, 4)
-            val study = StudyState(expanded = true, advanced = true, compare = true, recommendation = recommended, neural = true,
-                previews = legal.associateWith { StudyPreview(2) })
-            val revealed = cells(study, coach, width, candidate)
-            assertTrue(revealed.any { it.label.startsWith("Recommended") })
-            assertTrue(revealed.any { it.label.startsWith("~") && "vs. recommended" in it.label })
-            assertEquals(2, revealed.count { "Win 88% · Draw 50% · >25 loss 12%" == it.label })
-            if (candidate != pass) assertTrue(revealed.any { it.label.startsWith("Preview") && it.faces.isNotEmpty() })
-            val pinned = cells(study.copy(pin = candidate, selected = candidate), coach, width)
-            assertTrue(pinned.any { it.label.startsWith("Pinned") })
-            assertTrue(pinned.any { it.label.startsWith("~") && "vs. pinned" in it.label })
-            val hidden = cells(study.copy(blind = true), coach, width, candidate)
-            assertFalse(hidden.any { it.label.startsWith("Recommended") || it.label.startsWith("~") })
-            val afterPick = cells(study.copy(blind = true, selected = candidate), coach, width)
-            assertTrue(afterPick.any { it.label.startsWith("~") && "vs. recommended" in it.label })
-            val match = cells(study.copy(blind = true, selected = recommended), coach, width)
-            assertTrue(match.any { it.label == "Your pick matches the recommendation" })
-            assertTrue(match.any { it.label == "~0 pts vs. recommended" })
-        }
-    }
-
-    @Test
-    fun threatsRendersJointScoresAndLinks() {
-        val study = StudyState(expanded = true, advanced = true, threats = true, neural = true)
-        val newCoach = NeuralCoachDetails.from(model("v2.5"), listOf(Choice.pass()), 4)
-        val new = (0..4).flatMap { cells(study.copy(page = it), newCoach, 360f) }
-        assertTrue(new.any { "50 pts · 100% of their wins" in it.label })
-        assertTrue(new.any { it.label == "Right · Higher relative threat" })
-        assertTrue(new.any { it.pageId == firstPattern })
-        assertFalse(new.any { "%" in it.label && "of their wins" !in it.label })
-    }
-
-    @Test
-    fun gentleHintShowsOnlyMoreButtonAndOneLineSummaryUntilExpanded() {
+    fun gentleHintShowsFittedTranslucentSummaryBarOnly() {
         val rec = Choice.discard(3)
         val alt = Choice.discard(5)
         val legal = listOf(rec, alt)
@@ -172,10 +112,11 @@ class Phase3CoachTest {
             TableHintState(study = study, coach = coach, ui = TableHintState.uiFor(listOf(rec))),
             table, null, hintHit,
         ) { 7f * it.length }
-        val more = assertNotNull(active.firstOrNull { it.action == StudyAction.More })
-        assertEquals("More", more.label)
-        assertTrue(more.rect.right < hintHit.cx - hintHit.w * 0.5f)
-        assertEquals(2, active.size)
+        val bar = assertNotNull(active.firstOrNull { !it.transparent })
+        assertTrue(bar.translucent)
+        assertTrue(bar.rect.width < 640f)
+        assertFalse(active.any { it.label == "More" })
+        assertEquals(1, active.size)
         // Tier 1 hover explains why an alternative is worse in plain terms instead of cryptic counts or "~N pts worse".
         val recPreview = StudyPreview(2, improving = mapOf(1 to 4, 4 to 4))
         val slowerPreview = StudyPreview(2, improving = mapOf(1 to 2))
@@ -233,7 +174,7 @@ class Phase3CoachTest {
             TableHintState(study = study, coach = riskyRecCoach, ui = TableHintState.uiFor(listOf(rec))),
             table, null, hintHit,
         ) { 7f * it.length }
-        val visibleBars = riskyRec.filter { it.action == StudyAction.None && !it.transparent }
+        val visibleBars = riskyRec.filter { !it.transparent }
         assertEquals(2, visibleBars.size)
         val line1 = (visibleBars[0].faces.map(StudyFaces::after) + visibleBars[0].label).joinToString(" ")
         val line2 = (visibleBars[1].faces.map(StudyFaces::after) + visibleBars[1].label).joinToString(" ")
@@ -257,9 +198,6 @@ class Phase3CoachTest {
         val openText = openChow.flatMap { it.faces.map(StudyFaces::after) + it.label }.joinToString(" ")
         assertTrue("completes a set, but breaks your only pair" in openText, openText)
         assertFalse("opens your hand" in openText, openText)
-        // Tier 2 gentle default hides raw percentage and EV point telemetry.
-        val gentleCompare = cells(study.copy(expanded = true, compare = true), coach, 1280f, alt)
-        assertFalse(gentleCompare.any { "Win 88%" in it.label || "vs. recommended" in it.label })
     }
 
     @Test
@@ -343,9 +281,18 @@ class Phase3CoachTest {
         val quietCells = StudyOverlay.layout(hints, table, quiet) { 7f * it.length }
         assertTrue(closeCells.any { it.faces.any { f -> f.after.contains("close alternative") } })
         assertFalse(quietCells.any { it.faces.any { f -> f.after.contains("close alternative") } })
+    }
 
-        // Blind practice hides all grades until the user picks.
-        val blindHints = hints.copy(study = study.copy(blind = true))
-        assertTrue(StudyOverlay.optionGrades(blindHints).isEmpty())
+    @Test
+    fun androidHintTapFollowUsesParallaxDeadzoneAndDampedNudge() {
+        val hit = HintButtonOverlay.Hit(cx = 500f, cy = 200f, w = 80f, h = 40f)
+        // Slight downward touch (typical capacitive parallax) stays inside deadzone -> no movement.
+        assertEquals(null, HintButtonOverlay.computeTapFollowTarget(hit, pressX = 505f, pressY = 195f, parallaxY = 3f))
+        // Off-center tap beyond deadzone nudges gently (half of excess) without jumping to the edge.
+        val nudged = assertNotNull(
+            HintButtonOverlay.computeTapFollowTarget(hit, pressX = 538f, pressY = 200f, parallaxY = 3f),
+        )
+        assertTrue(nudged.first > hit.cx && nudged.first < 538f)
+        assertEquals(hit.cy, nudged.second, 0.01f)
     }
 }

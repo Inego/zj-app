@@ -20,7 +20,6 @@ import inego.zungjunggame.ui.stack.Route
 object BoardActions : RouteActions {
     const val DISCARD = "board.discard"
     const val CLAIM = "board.claim"
-    const val STUDY = "board.study"
     const val HINT = "board.hint"
     const val MENU = "board.menu"
     const val SCORE_BREAKDOWN = "board.scoreBreakdown"
@@ -61,7 +60,6 @@ object BoardActions : RouteActions {
 
         CLAIM -> (action.payload[KEY_CHOICE] as? Choice)?.let { Intent.ApplyChoice(it) }
 
-        STUDY -> Intent.Study(action.payload["action"] as inego.zungjunggame.render.hint.StudyAction)
         HINT -> Intent.Hint
 
         // Same intent the system-back path raises: the menu card's own gate decides

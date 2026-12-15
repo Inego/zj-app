@@ -470,10 +470,13 @@ object DefaultBoardMeasure : BoardMeasure {
                 rank = RANK_MENU,
             )
         }
-        for (cell in boxes.study) {
+        val (interactiveStudy, passiveStudy) = boxes.study.partition { it.pageId != null }
+        for (cell in interactiveStudy + passiveStudy) {
             val action = if (cell.pageId != null) {
                 ComponentAction(BoardActions.PATTERN_INFO, mapOf(BoardActions.KEY_PAGE_ID to cell.pageId))
-            } else ComponentAction(BoardActions.STUDY, mapOf("action" to cell.action))
+            } else {
+                ComponentAction("board.noop")
+            }
             regions += BoardRegion(cell.rect, action, RANK_STUDY)
         }
         boxes.hint?.let { hit ->

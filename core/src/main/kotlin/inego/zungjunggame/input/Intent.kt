@@ -43,7 +43,6 @@ sealed interface Intent {
     data object DiscardDrawnTile : Intent
     data class ApplyChoice(val choice: Choice) : Intent
     data object Hint : Intent
-    data class Study(val action: inego.zungjunggame.render.hint.StudyAction) : Intent
     data object AiAssist : Intent
     data object NextHand : Intent
     data object NewGame : Intent

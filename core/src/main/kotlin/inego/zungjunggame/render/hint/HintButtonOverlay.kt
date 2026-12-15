@@ -383,10 +383,13 @@ class HintButtonOverlay(
         val release = park.release()
         if (!release.moved) {
             if (Gdx.app?.type != Application.ApplicationType.Android) return ParkRelease.Tap
-            // Follow the initial touch, ignoring fingertip drift before lift.
-            slideFrom = targetHit
+            val current = targetHit ?: return ParkRelease.Tap
+            val next = computeTapFollowTarget(current, release.pressX, release.pressY)
+                ?: return ParkRelease.Tap
+            // Gently follow real thumb drift without jittering on centered taps.
+            slideFrom = current
             slideElapsed = 0f
-            park.centerOn(release.pressX, release.pressY)
+            park.centerOn(next.first, next.second)
         }
         return ParkRelease(
             consumed = release.moved,
@@ -400,6 +403,36 @@ class HintButtonOverlay(
 
     companion object {
         private const val SLIDE_SECONDS = 0.14f
+        /** Upward compensation (dp, Y-up) for capacitive touch landing below visual aim. */
+        internal const val TAP_PARALLAX_Y_DP = 3f
+        /** Fraction of button width/height around center that does not trigger a nudge. */
+        internal const val TAP_DEADZONE_FRACTION = 0.28f
+        /** Share of excess offset past the deadzone applied per tap. */
+        internal const val TAP_FOLLOW_GAIN = 0.5f
+
+        /**
+         * New center for an Android HINT tap, or null when the compensated tap
+         * is already inside the center deadzone and the button should stay still.
+         */
+        internal fun computeTapFollowTarget(
+            current: Hit,
+            pressX: Float,
+            pressY: Float,
+            parallaxY: Float = Fonts.px(TAP_PARALLAX_Y_DP),
+        ): Pair<Float, Float>? {
+            val dx = pressX - current.cx
+            val dy = (pressY + parallaxY) - current.cy
+            val stepX = excessStep(dx, current.w * TAP_DEADZONE_FRACTION)
+            val stepY = excessStep(dy, current.h * TAP_DEADZONE_FRACTION)
+            if (stepX == 0f && stepY == 0f) return null
+            return (current.cx + stepX) to (current.cy + stepY)
+        }
+
+        private fun excessStep(delta: Float, deadzone: Float): Float = when {
+            delta > deadzone -> (delta - deadzone) * TAP_FOLLOW_GAIN
+            delta < -deadzone -> (delta + deadzone) * TAP_FOLLOW_GAIN
+            else -> 0f
+        }
 
         /** Stable identity of this block for [ParkableChrome.parkChromeLabel]. */
         const val PARK_LABEL = "hint-button"

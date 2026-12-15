@@ -292,7 +292,7 @@ class PlayTableView(
         val study = if (hint != null) hintButton.study.layout(
             inputs.hints, layout, hoveredChoiceForHint(), hintHit = hint, pointerX = pointerX, pointerY = pointerY,
         ) else emptyList()
-        return BoardHitBoxes(pointerState.handHits.toList(), claim, hint.takeUnless { inputs.hints.study?.inspecting == true }, study)
+        return BoardHitBoxes(pointerState.handHits.toList(), claim, hint, study)
     }
 
     /** World pose of the prompted hand tile (first match), or null when none is highlighted. */
