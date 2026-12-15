@@ -43,9 +43,9 @@ internal class WebOrtInference private constructor(private val transport: JSObje
     private fun floats(array: JSObject) =
         FloatArray(NativeOnnxPolicy.length(array)) { NativeOnnxPolicy.get(array, it) }
 
-    private inline fun <T> submit(
-        features: FloatArray, mode: String, crossinline done: (T?) -> Unit,
-        crossinline decode: (JSObject) -> T?,
+    private fun <T> submit(
+        features: FloatArray, mode: String, done: (T?) -> Unit,
+        decode: (JSObject) -> T?,
     ) {
         val input = NativeOnnxPolicy.floats(features.size)
         for (index in features.indices) NativeOnnxPolicy.set(input, index, features[index])
