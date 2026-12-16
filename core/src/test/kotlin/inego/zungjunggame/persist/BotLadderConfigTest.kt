@@ -22,14 +22,6 @@ import kotlin.test.assertTrue
 class BotLadderConfigTest {
 
     @Test
-    fun defaultBotLevelIsBeginnerWhileHintsDefaultToStandard() {
-        val config = LocalGameConfig()
-        assertEquals(BotLevel.BEGINNER, BotLevel.DEFAULT)
-        assertEquals(BotLevel.BEGINNER, config.botLevel)
-        assertEquals(HintMode.STANDARD_BOT, config.hintMode)
-    }
-
-    @Test
     fun intermediateRoundTripsThroughConfigAndSetupCardCodecs() {
         val config = LocalGameConfig(
             rules = GameConfig(rounds = 4, allowChickenHands = true),

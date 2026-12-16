@@ -118,8 +118,12 @@ sealed class HintMode(
     data class Neural(val model: LocalModelId) : HintMode(model.selectionId)
 
     companion object {
-        /** What an install that never chose a hint mode plays, and what an unknown id falls back to. */
-        val DEFAULT: HintMode = STANDARD_BOT
+        /**
+         * What an install that never chose a hint mode plays, and what an unknown id
+         * falls back to: the current bundled NN policy. Its persisted id stays
+         * [LocalModelId.BUNDLED], so the default follows future model upgrades.
+         */
+        val DEFAULT: HintMode = Neural(LocalModelId.BUNDLED)
 
         /** The mode [id] names, or [DEFAULT] when this build does not know it. */
         fun fromId(id: String?): HintMode = when (id) {

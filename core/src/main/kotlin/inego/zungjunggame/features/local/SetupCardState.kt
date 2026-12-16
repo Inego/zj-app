@@ -43,7 +43,7 @@ object SetupCardCodec : RouteStateCodec<SetupCardState> {
         if (rounds != null && rounds <= 0) return null
         val chicken = parts[1].toBooleanStrictOrNull() ?: return null
         val botLevel = if (parts.size >= 4) BotLevel.fromId(parts[2]) else BotLevel.STANDARD
-        val hintMode = if (parts.size >= 5) HintMode.fromId(parts[3]) else HintMode.DEFAULT
+        val hintMode = if (parts.size >= 5) HintMode.fromId(parts[3]) else HintMode.STANDARD_BOT
         val fastBots = if (parts.size >= 6) {
             parts[4].toBooleanStrictOrNull() ?: return null
         } else {

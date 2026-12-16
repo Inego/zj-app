@@ -16,7 +16,7 @@ import inego.zungjunggame.state.StateKey
  *
  * v1: `rounds` (empty field = unlimited) then `allowChickenHands`.
  * v2: appends the bot level id (v1 migrates as [BotLevel.STANDARD]).
- * v3: appends the hint mode id (v2 migrates as [HintMode.DEFAULT]).
+ * v3: appends the hint mode id (v2 migrates as [HintMode.STANDARD_BOT]).
  * v4: appends the `fastBots` flag (v3 migrates as `false`).
  *
  * The stored value is the committed config, so a cold start without a board
@@ -56,7 +56,7 @@ object LocalGameConfigSchema : Schema<LocalGameConfig> {
     /**
      * Step migrations (`baseVersion = 1`):
      * - v1→v2 appends [BotLevel.STANDARD]
-     * - v2→v3 appends [HintMode.DEFAULT]
+     * - v2→v3 appends [HintMode.STANDARD_BOT]
      * - v3→v4 appends `fastBots = false`
      */
     override val migrations: List<Migration> = listOf(
@@ -74,7 +74,7 @@ object LocalGameConfigSchema : Schema<LocalGameConfig> {
                 MigrationResult.Drop
             } else {
                 MigrationResult.Migrated(
-                    bytes + RecordWriter().field(HintMode.DEFAULT.id).build(),
+                    bytes + RecordWriter().field(HintMode.STANDARD_BOT.id).build(),
                 )
             }
         },

@@ -1169,7 +1169,7 @@ class NewGameSetupOverlay(
             BotLevel.STRONG,
         )
 
-        /** Built-in hint choices. The draft defaults to Standard bot advice. */
+        /** Built-in hint choices. The draft defaults to the current bundled NN policy. */
         val DEFAULT_HINT_OPTIONS: List<HintMode> = listOf(
             HintMode.NONE,
             HintMode.NOVICE,

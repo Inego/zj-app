@@ -144,7 +144,7 @@ Undo (`applyChoiceWithUndo`) exists for Monte Carlo playouts, not for the player
 House knobs for a whole game, not a hand:
 
 - `rounds`: 1 / 2 / 4 (default) or unlimited (`null`). Four hands per round; East rotates every hand
-- **Allow patternless hands** (`allowChickenHands`, New Game checkbox, **off by default**): when off, a patternless regular win cannot declare Hu. That is the official **5-point minimum** variant — a patternless hand is a false win, and with no flowers every numbered pattern in this engine is at least 5, so there is no separate numeric floor. When on, it scores 1 (standard Zung Jung, no minimum).
+- **Allow patternless hands** (`allowChickenHands`, New Game checkbox; **on by default** for local New Game, off in [GameConfig] itself): when off, a patternless regular win cannot declare Hu. That is the official **5-point minimum** variant — a patternless hand is a false win, and with no flowers every numbered pattern in this engine is at least 5, so there is no separate numeric floor. When on, it scores 1 (standard Zung Jung, no minimum).
 
 Finite game ends when `scores.handCount` reaches `rounds * 4`. Next-hand / New Game is session + UI, not `GameState`.
 

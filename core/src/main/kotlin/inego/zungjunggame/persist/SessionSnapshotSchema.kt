@@ -82,7 +82,7 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
     /**
      * Step migrations (`baseVersion = 7`):
      * - v7→v8 appends [BotLevel.STANDARD] and updates the embedded version int to 8.
-     * - v8→v9 appends [HintMode.DEFAULT] and updates the embedded version int to 9.
+     * - v8→v9 appends [HintMode.STANDARD_BOT] and updates the embedded version int to 9.
      * - v9→v10 appends `fastBots = false` and updates the embedded version int to 10.
      * - v10→v11 appends incomplete, empty public history.
      */
@@ -98,7 +98,7 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
             if (fromVersion != 8 || bytes.size < 8) {
                 MigrationResult.Drop
             } else {
-                appendTailUtf(bytes, HintMode.DEFAULT.id, targetVersion = 9)
+                appendTailUtf(bytes, HintMode.STANDARD_BOT.id, targetVersion = 9)
             }
         },
         Migration { fromVersion, bytes ->

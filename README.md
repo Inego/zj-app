@@ -132,7 +132,8 @@ distance from it.
 A **game** is a configured sequence of **hands**. Default is **4 rounds × 4 hands = 16 hands**; you can also choose **1** or **2** rounds, or **Unlimited**. On a fresh launch (no restored session), the **main menu** opens first. Choose **New game** to open setup:
 
 - **Number of rounds** — 1, 2, 4 (default), or Unlimited
-- **Allow patternless hands** — off by default (a 1-point patternless win is illegal when off)
+- **Hint engine** — the current bundled NN policy by default; the selection follows future bundled-model upgrades
+- **Allow patternless hands** — on by default (turn off to require a scoring pattern to declare Hu)
 
 After a restored or started game, setup starts from that game’s rules. Edits you make then Cancel stay in memory for the next open (not written until Start). The status badge shows **N/M** for a finite game (**2/4**, e.g. M = 16 when rounds = 4) and **Hand N** in an Unlimited game, where there is no M to anchor a bare number.
 
