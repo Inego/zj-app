@@ -23,7 +23,7 @@ sealed class BotLevel(
     /**
      * The rating this level shows when Patternless Hand is disabled,
      * on the same project scale (anchored at [STANDARD] = 1123 with Patternless Hand disabled,
-     * where `V3-XL Gen 210 Coach` is 1425 in both modes).
+     * where `V3-XL Gen 210` is 1425 in both modes).
      */
     val noChickenRating: Int? = rating,
 ) {

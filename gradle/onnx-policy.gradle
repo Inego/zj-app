@@ -28,7 +28,7 @@ def exportOnnx = tasks.register('buildOnnxModel', Exec) {
   }
 }
 
-def bundledDefaults = ['v3-xl-coach-fp16w': ['V3-XL Gen 210 Coach', '1425'], 'v3-large-coach': ['V3-Large Gen 155', '1422'], 'v2-large-gen540': ['V2-Large Gen 540', '1417'], 'v2-large-gen420': ['V2-Large Gen 420', '1409'], 'v2-large-gen236': ['V2-Large Gen 236', '1400'], 'v2-large-gen211': ['V2-Large Gen 211', '1400'], 'v2-large-gen101': ['V2-Large Gen 101', '1397'], 'v2-pro-gen148': ['V2-Pro Gen 148', '1389'], 'v2-large-gen51': ['V2-Large Gen 51', '']]
+def bundledDefaults = ['v3-xl-coach-fp16w': ['V3-XL Gen 210', '1425'], 'v3-large-coach': ['V3-Large Gen 155', '1422'], 'v2-large-gen540': ['V2-Large Gen 540', '1417'], 'v2-large-gen420': ['V2-Large Gen 420', '1409'], 'v2-large-gen236': ['V2-Large Gen 236', '1400'], 'v2-large-gen211': ['V2-Large Gen 211', '1400'], 'v2-large-gen101': ['V2-Large Gen 101', '1397'], 'v2-pro-gen148': ['V2-Pro Gen 148', '1389'], 'v2-large-gen51': ['V2-Large Gen 51', '']]
 def bundledVersion = providers.gradleProperty('nnBundledVersion').getOrElse('v3-xl-coach-fp16w')
 def bundledLabel = providers.gradleProperty('nnBundledLabel').getOrElse(bundledDefaults[bundledVersion]?[0] ?: bundledVersion)
 def bundledRating = providers.gradleProperty('nnBundledRating').getOrElse(bundledDefaults[bundledVersion]?[1] ?: '')

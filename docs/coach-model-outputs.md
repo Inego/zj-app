@@ -1,4 +1,4 @@
-# V3-XL Gen 210 Coach Model Outputs (`v3.2`)
+# V3-XL Gen 210 Model Outputs (`v3.2`)
 
 Reference for the neural heads bundled in `onnx-models/v3-xl-coach-fp16w.onnx` (`zj.policy_schema = "v3.2"`, `zj.feature_schema = 3`, 19 outputs, 8.43 MB with FP16 weights, 1.98 ms single-thread CPU with FP32 compute). Bot turns request only `policy_logits`. Hint/Coach turns request all 19 outputs in a single forward pass.
 
