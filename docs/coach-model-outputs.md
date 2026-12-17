@@ -1,6 +1,6 @@
-# V3-Large Coach Model Outputs (`v3.2`)
+# V3-XL Gen 210 Coach Model Outputs (`v3.2`)
 
-Reference for the neural heads bundled in `onnx-models/v3-large-coach.onnx` (`zj.policy_schema = "v3.2"`, `zj.feature_schema = 3`, 19 outputs, ~6.16 MB, ~2.9 ms single-thread CPU). Bot turns request only `policy_logits`; Hint/Coach turns request all 19 outputs in a single forward pass.
+Reference for the neural heads bundled in `onnx-models/v3-xl-coach-fp16w.onnx` (`zj.policy_schema = "v3.2"`, `zj.feature_schema = 3`, 19 outputs, 8.43 MB with FP16 weights, 1.98 ms single-thread CPU with FP32 compute). Bot turns request only `policy_logits`. Hint/Coach turns request all 19 outputs in a single forward pass.
 
 The backbone and all 19 heads are **exact `S3 × Z2 × S4 × S3` symmetry-equivariant** (identical across suits, rank-mirror `1..9 ↔ 9..1`, non-seat winds, and dragons) and trained on 136-channel Schema 3 features (meld-aware, center-anchored open chows, river temporal dynamics).
 
@@ -91,7 +91,7 @@ sprites written in compact notation. It omits raw network arrays.
 - Use deterministic rules (`StudyPreview`, `DiscardWaits`, `ScoringDetail`)
   for exact shanten, waits, unseen counts, and completed-hand scores.
   Compare predicted scoring combinations using the per-action neural heads.
-- **Public UI term:** Always use **"Patternless Hand"** / **"patternless hands"** (never `"chicken hand"`).
+- **Public UI term:** Always use **"Patternless Hand"** / **"patternless hands"**.
 
 ## Code Pointers
 

@@ -142,7 +142,7 @@ After a restored or started game, setup starts from that game’s rules. Edits y
 ### Neural bots and hints
 
 Standard Gradle builds include one bundled ONNX model. Launch Desktop as usual and
-pick **V2-Large Gen 540-1417** in **Play against bots → New game**, under **Bot
+pick **V3-XL Gen 210 Coach-1425** in **Play against bots → New game**, under **Bot
 level**, **Hints**, or both. The figure after the name is the model's measured
 strength on the bot rating scale. **Strong** is the rated EV engine.
 **Omniscient** is available in the hints list.
@@ -151,15 +151,10 @@ Saved selections for the bundled NN follow upgrades, including saves made with
 Gen 52, Gen 148, or Gen 101. To promote a new release model, update the bundled version, label and
 rating in `gradle/onnx-policy.gradle` and track the matching ONNX file.
 
-To recreate the bundled Gen 540 export from its checkpoint, run this from `zj-app`
-in PowerShell with `torch`, `onnx`, and `onnxruntime` installed in the Python
-environment:
-
-```powershell
-.\gradlew.bat :core:buildOnnxModel '-PnnCheckpoint=../zj-nn/data/nn-v2/2026-12-08/hu-unlock-rl/gen-540-final/rl.pt' '-PnnPython=../zj-nn/.venv/Scripts/python.exe'
-New-Item -ItemType Directory -Force onnx-models | Out-Null
-Copy-Item core/build/onnx/strong.onnx onnx-models/v2-large-gen540.onnx
-```
+The bundled `onnx-models/v3-xl-coach-fp16w.onnx` stores FP16 weights and runs
+FP32 compute. Its 1425 Elo applies with Patternless Hand enabled or disabled.
+The 192×10×12 coach uses Schema 3 (136 channels), 19 outputs and exact
+S3 × Z2 × S4 × S3 symmetry.
 
 Pass `-PnnModelsDir=onnx-models` (or another directory) to opt in to local
 candidate models. You can also
@@ -204,7 +199,7 @@ elsewhere.
 
 ## Controls
 
-Computer seats play automatically (paced by tile animations); the game only waits for your choices. New Game lists each bot level with its rating on the project scale: **Novice-651** (`PairHunterEngine` — one-pair tunnel vision, honour/terminal hoarding, and eager calling), **Beginner-991** (the default for new installs, `GreedyMeldEngine`), **Intermediate-1116** (`DefaultEngine` without ukeire counting or ZJ honour/pattern valuation), **Standard-1200** (the full heuristic policy, **DefaultEngine**) and **Strong-1335** (the Ev expected-value policy, linear and match-unaware), plus any bundled neural model with its measured strength (for example **V2-Large Gen 540-1417**). Beginner and Novice play regular hands only, ignore scoring patterns, and read tiles more simply. The **Hints** setting offers **Novice-651**, **Beginner-991**, **Intermediate-1116**, **Standard bot-1200** advice (**DefaultEngine**, refined by desktop MC playouts), **Strong-1335** advice (the same Ev policy, ranking only), bundled models, **Omniscient** perfect-information search (always last), or off; hints show every co-best option deterministically. Ctrl+Space AI assist follows the selected bot level.
+Computer seats play automatically (paced by tile animations); the game only waits for your choices. New Game lists each bot level with its rating on the project scale: **Novice-651** (`PairHunterEngine` — one-pair tunnel vision, honour/terminal hoarding, and eager calling), **Beginner-991** (the default for new installs, `GreedyMeldEngine`), **Intermediate-1116** (`DefaultEngine` without ukeire counting or ZJ honour/pattern valuation), **Standard-1200** (the full heuristic policy, **DefaultEngine**) and **Strong-1335** (the Ev expected-value policy, linear and match-unaware), plus any bundled neural model with its measured strength (for example **V3-XL Gen 210 Coach-1425**). Beginner and Novice play regular hands only, ignore scoring patterns, and read tiles more simply. The **Hints** setting offers **Novice-651**, **Beginner-991**, **Intermediate-1116**, **Standard bot-1200** advice (**DefaultEngine**, refined by desktop MC playouts), **Strong-1335** advice (the same Ev policy, ranking only), bundled models, **Omniscient** perfect-information search (always last), or off; hints show every co-best option deterministically. Ctrl+Space AI assist follows the selected bot level.
 
 **Mouse / touch**
 

@@ -5,7 +5,7 @@ package inego.zungjunggame.engine
  *
  * [STANDARD] is the canonical origin, fixed at 1200 Elo and never re-anchored:
  * every other level's rating is relative to it, measured with `:core:engineBattle`
- * (2v2, four rounds, chicken hands allowed).
+ * (2v2, four rounds, Patternless Hand enabled).
  *
  * [id] is the persisted spelling: a stored preference or save names the level by
  * this string, so an enum constant may be renamed without losing the value.
@@ -21,9 +21,9 @@ sealed class BotLevel(
      */
     val rating: Int?,
     /**
-     * The rating this level shows when patternless (chicken) hands are disallowed,
-     * on the same project scale (anchored at [STANDARD] = 1123 in no-chicken play,
-     * where `V2-Large Gen 540` is 1417 in both modes).
+     * The rating this level shows when Patternless Hand is disabled,
+     * on the same project scale (anchored at [STANDARD] = 1123 with Patternless Hand disabled,
+     * where `V3-XL Gen 210 Coach` is 1425 in both modes).
      */
     val noChickenRating: Int? = rating,
 ) {

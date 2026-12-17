@@ -150,7 +150,7 @@ self.onmessage = async ({data: {id, features, mode = 'policy'}}) => {
         const {policy_logits} = outputs;
         if (policy_logits.dims.length !== 2 || policy_logits.dims[0] !== 1 ||
             policy_logits.dims[1] !== 76 || policy_logits.type !== 'float32') {
-            throw new Error('Invalid V2 policy output');
+            throw new Error('Invalid V3 policy output');
         }
         if (coaching) {
             const logits = {...metadata};

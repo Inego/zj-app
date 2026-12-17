@@ -88,7 +88,7 @@ fun main(args: Array<String>) {
     // thread, and a playout is fast enough here to be worth showing ([McHints]).
     OrtCpuInference.install(
         logDecisionTime = java.lang.Boolean.getBoolean("zj.nnTiming"),
-        gen540Threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4),
+        bundledThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4),
     )
     McHints.enabled = true
 

@@ -18,7 +18,7 @@ data class LocalModelId(val value: String) {
         fun decode(id: String?): LocalModelId? {
             if (id == null || !id.startsWith(PREFIX)) return null
             val value = when (val saved = id.removePrefix(PREFIX)) {
-                "v2-pro-gen52", "v2-pro-gen148", "v2-large-gen101", "v2-large-gen211", "v2-large-gen236", "v2-large-gen420", "v2-large-gen540", "v3-large-coach" -> BUNDLED.value
+                "v2-pro-gen52", "v2-pro-gen148", "v2-large-gen101", "v2-large-gen211", "v2-large-gen236", "v2-large-gen420", "v2-large-gen540", "v3-large-coach", "v3-xl-coach-fp16w" -> BUNDLED.value
                 else -> saved
             }
             return if (isValid(value)) LocalModelId(value) else null

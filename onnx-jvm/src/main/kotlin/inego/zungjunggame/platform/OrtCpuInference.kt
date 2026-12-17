@@ -128,18 +128,18 @@ class OrtCpuInference private constructor(
 
         @JvmStatic
         @JvmOverloads
-        fun install(logDecisionTime: Boolean = false, diagnosticsDir: File? = null, gen540Threads: Int = 1) {
-            NnInference.open = { path -> open(path, logDecisionTime, diagnosticsDir, gen540Threads) }
+        fun install(logDecisionTime: Boolean = false, diagnosticsDir: File? = null, bundledThreads: Int = 1) {
+            NnInference.open = { path -> open(path, logDecisionTime, diagnosticsDir, bundledThreads) }
         }
 
-        private fun open(path: String, logDecisionTime: Boolean, diagnosticsDir: File?, gen540Threads: Int): NnInference? {
+        private fun open(path: String, logDecisionTime: Boolean, diagnosticsDir: File?, bundledThreads: Int): NnInference? {
             val asset = Gdx.files.internal(path)
             if (!asset.exists()) return null
 
             return try {
                 val environment = OrtEnvironment.getEnvironment()
                 val modelFile = path.substringAfterLast('/')
-                val threads = if (modelFile == "bundled.onnx" || modelFile == "v3-large-coach.onnx") gen540Threads else 1
+                val threads = if (modelFile == "bundled.onnx" || modelFile == "v3-xl-coach-fp16w.onnx") bundledThreads else 1
                 val session = create(environment, asset.readBytes(), threads)
                 try {
                     Gdx.app.log("Neural policy", "Loaded $path with ONNX Runtime CPU")
