@@ -30,6 +30,11 @@ object L10n {
     @Volatile
     private var bundle: I18NBundle? = null
 
+    /** Monotonically incremented each time [bundle] is replaced (including reloads of the same locale). */
+    @Volatile
+    var bundleVersion: Int = 0
+        private set
+
     @Volatile
     private var locale: Locale = Locale.US
 
@@ -100,6 +105,7 @@ object L10n {
             return
         }
         bundle = created
+        bundleVersion++
         Gdx.app?.log(
             "LangPack",
             "bundle locale=${localeLabel(locale)} source=$source ms=${(System.nanoTime() - t0) / 1_000_000L}",
@@ -115,6 +121,19 @@ object L10n {
         } catch (_: Exception) {
             // libGDX wraps missing keys as GdxRuntimeException on some backends.
             miss(key, locale)
+        }
+    }
+
+    /** Returns the localized string for [key], or null when the bundle or key is absent. */
+    fun getOrNull(key: String): String? {
+        val b = bundle ?: return null
+        return try {
+            b.get(key)
+        } catch (_: MissingResourceException) {
+            null
+        } catch (_: Exception) {
+            // libGDX wraps missing keys as GdxRuntimeException on some backends.
+            null
         }
     }
 

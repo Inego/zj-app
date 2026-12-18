@@ -78,13 +78,13 @@ object HandsTableText {
     /** Plus only for positive deltas; absolute scores stay unsigned. */
     fun formatSignedDelta(v: Int): String = if (v > 0) "+$v" else v.toString()
 
-    /** The Patterns cell: each component's localized name and unsigned points. */
+    /** The Patterns cell: each component's short table name (if set) and unsigned points. */
     fun patternsText(components: List<HandScoreComponent>, won: Boolean): String {
         if (components.isEmpty()) return if (won) L10n.get("scores.no_patterns") else ""
         // A lone pattern's points are already the Score cell, so drop the redundant parenthetical.
-        if (components.size == 1) return componentName(components[0])
+        if (components.size == 1) return shortComponentName(components[0])
         return components.joinToString(", ") { c ->
-            componentName(c) + " (" + c.points + ")"
+            shortComponentName(c) + " (" + c.points + ")"
         }
     }
 
@@ -95,9 +95,19 @@ object HandsTableText {
             else -> L10n.get(id)
         }
 
-    /** The localized name of one scoring component. */
+    /** The localized full name of one scoring component. */
     fun componentName(c: HandScoreComponent): String =
         if (c.formatArgs.isEmpty()) L10n.get(c.id) else L10n.format(c.id, *c.formatArgs.toTypedArray())
+
+    /** The localized name for compact tables, preferring an optional `<id>.short` key. */
+    fun shortComponentName(c: HandScoreComponent): String {
+        val shortKey = "${c.id}.short"
+        val shortTemplate = L10n.getOrNull(shortKey)
+        if (shortTemplate != null) {
+            return if (c.formatArgs.isEmpty()) shortTemplate else L10n.format(shortKey, *c.formatArgs.toTypedArray())
+        }
+        return componentName(c)
+    }
 
     /** Winner cell: the winner's label, or the localized draw marker. */
     fun winnerText(handValue: Int, winnerSeat: Int?, labelAt: (Int) -> String): String =
@@ -119,12 +129,12 @@ object HandsTableText {
  * Scores card and the Shadow Ranked hand-tables card.
  *
  * The column set is `# · Winner · From · Score · Patterns · four players`. Every
- * column is measured across all docs; Patterns — the one long, wrapping column —
- * shrinks from its longest line down to its longest token, and only when even
- * that is too wide do all table faces zoom down by one shared factor, so nothing
- * clips and the table never pans sideways. The player cell is the Game Score
- * style: the delta on top (larger, green/red/neutral) over the running total
- * (smaller, muted).
+ * column is measured across all docs; Patterns wraps first from its longest line
+ * down to its longest token, then Winner and From wrap down to their longest
+ * token if still needed, and only when even that is too wide do all table faces
+ * zoom down by one shared factor, so nothing clips and the table never pans
+ * sideways. The player cell is the Game Score style: the delta on top (larger,
+ * green/red/neutral) over the running total (smaller, muted).
  *
  * The renderer is stateless apart from its memoized measurement; the owner keeps
  * the scroll offset and supplies the bands' geometry.
@@ -145,6 +155,10 @@ class HandsTableRenderer {
         val patternsW: Float,
         val seatW: Float,
         val gap: Float,
+        /** Narrowest Winner can wrap to without cutting a token. */
+        val winnerMinW: Float = winnerW,
+        /** Narrowest From can wrap to without cutting a token. */
+        val fromMinW: Float = fromW,
         /** Narrowest Patterns can wrap to without cutting a token. */
         val patternsMinW: Float = patternsW,
     ) {
@@ -164,6 +178,8 @@ class HandsTableRenderer {
             patternsW = patternsW * factor,
             seatW = seatW * factor,
             gap = gap * factor,
+            winnerMinW = winnerMinW * factor,
+            fromMinW = fromMinW * factor,
             patternsMinW = patternsMinW * factor,
         )
     }
@@ -184,19 +200,22 @@ class HandsTableRenderer {
     private var cachedAvailW = Float.NaN
     private var cachedPad = Float.NaN
     private var cachedScale = Float.NaN
+    private var cachedBundleVersion = -1
     private var cachedFrame: Frame? = null
 
     /**
      * Measure [model] into the available viewport [avail] with content [pad].
-     * Memoized on the document list, the width and the UI scale.
+     * Memoized on the document list, the width, the UI scale and [L10n.bundleVersion].
      */
     fun frame(model: HandsTableModel, avail: Rect, pad: Float): Frame {
         val current = cachedFrame
+        val bundleVersion = L10n.bundleVersion
         if (current != null &&
             cachedDocs === model.docs &&
             cachedAvailW == avail.width &&
             cachedPad == pad &&
-            cachedScale == Fonts.uiScale
+            cachedScale == Fonts.uiScale &&
+            cachedBundleVersion == bundleVersion
         ) {
             return current
         }
@@ -205,6 +224,7 @@ class HandsTableRenderer {
         cachedAvailW = avail.width
         cachedPad = pad
         cachedScale = Fonts.uiScale
+        cachedBundleVersion = bundleVersion
         cachedFrame = measured
         return measured
     }
@@ -215,27 +235,54 @@ class HandsTableRenderer {
         val contentAvailW = (avail.width - pad * 2f).coerceAtLeast(1f)
         val base = measureColumns(model, headerFont, cellFont)
 
-        // Patterns is the only column allowed to wrap; fit it first, then zoom.
-        val fixedContentW = (base.width - base.patternsW).coerceAtLeast(0f)
-        val patternsAvail = contentAvailW - fixedContentW
+        // Wrap Patterns first, then Winner and From; only zoom if even their min widths don't fit.
+        val fixedContentW = (base.width - base.winnerW - base.fromW - base.patternsW).coerceAtLeast(0f)
+        val flexAvail = contentAvailW - fixedContentW
+        val flexFull = base.winnerW + base.fromW + base.patternsW
+        val flexMin = base.winnerMinW + base.fromMinW + base.patternsMinW
         val zoom: Float
+        val winnerNatural: Float
+        val fromNatural: Float
         val patternsNatural: Float
         when {
-            patternsAvail >= base.patternsW -> {
+            flexAvail >= flexFull -> {
                 zoom = 1f
+                winnerNatural = base.winnerW
+                fromNatural = base.fromW
                 patternsNatural = base.patternsW
             }
-            patternsAvail >= base.patternsMinW -> {
+            flexAvail >= flexMin -> {
                 zoom = 1f
-                patternsNatural = patternsAvail
+                val deficit = flexFull - flexAvail
+                val patternsSlack = (base.patternsW - base.patternsMinW).coerceAtLeast(0f)
+                val patternsCut = min(deficit, patternsSlack)
+                patternsNatural = base.patternsW - patternsCut
+                val remDeficit = (deficit - patternsCut).coerceAtLeast(0f)
+                val winnerSlack = (base.winnerW - base.winnerMinW).coerceAtLeast(0f)
+                val fromSlack = (base.fromW - base.fromMinW).coerceAtLeast(0f)
+                val nameSlack = winnerSlack + fromSlack
+                if (nameSlack > 0f && remDeficit > 0f) {
+                    val share = (remDeficit / nameSlack).coerceIn(0f, 1f)
+                    winnerNatural = base.winnerW - winnerSlack * share
+                    fromNatural = base.fromW - fromSlack * share
+                } else {
+                    winnerNatural = base.winnerW
+                    fromNatural = base.fromW
+                }
             }
             else -> {
-                val minContentW = (fixedContentW + base.patternsMinW).coerceAtLeast(1f)
+                val minContentW = (fixedContentW + flexMin).coerceAtLeast(1f)
                 zoom = (contentAvailW / minContentW).coerceAtMost(1f)
+                winnerNatural = base.winnerMinW
+                fromNatural = base.fromMinW
                 patternsNatural = base.patternsMinW
             }
         }
-        val scaled = base.scaled(zoom).copy(patternsW = patternsNatural * zoom)
+        val scaled = base.scaled(zoom).copy(
+            winnerW = winnerNatural * zoom,
+            fromW = fromNatural * zoom,
+            patternsW = patternsNatural * zoom,
+        )
         val minPanelW = min(avail.width, Fonts.px(320f))
         val placedW = (scaled.width + pad * 2f).coerceIn(minPanelW, avail.width)
         val contentW = (placedW - pad * 2f).coerceAtLeast(1f)
@@ -245,7 +292,8 @@ class HandsTableRenderer {
         } else {
             scaled
         }
-        val rowHeights = measureRowHeights(model, cellFont, patternsNatural).map { it * zoom }
+        val rowHeights = measureRowHeights(model, cellFont, winnerNatural, fromNatural, patternsNatural)
+            .map { it * zoom }
         val bodyContentH = if (rowHeights.isNotEmpty()) rowHeights.sum() else Fonts.px(120f)
         val hasSubtitle = model.docs.any { doc -> doc.players.any { !it.subtitle.isNullOrEmpty() } }
         val headerH = if (hasSubtitle) {
@@ -275,8 +323,12 @@ class HandsTableRenderer {
         headerFont: BitmapFont,
         cellFont: BitmapFont,
     ): Grid {
-        var winner = Fonts.textWidth(headerFont, L10n.get("handsTable.winner"))
-        var from = Fonts.textWidth(headerFont, L10n.get("handsTable.from"))
+        val winnerHeader = Fonts.textWidth(headerFont, L10n.get("handsTable.winner"))
+        val fromHeader = Fonts.textWidth(headerFont, L10n.get("handsTable.from"))
+        var winner = winnerHeader
+        var winnerToken = 0f
+        var from = fromHeader
+        var fromToken = 0f
         var score = Fonts.textWidth(headerFont, L10n.get("handsTable.score"))
         var patternsSample = Fonts.textWidth(headerFont, L10n.get("handsTable.patterns"))
         var patternsToken = 0f
@@ -295,12 +347,12 @@ class HandsTableRenderer {
             }
             for (row in doc.rows) {
                 winner = max(winner, Fonts.textWidth(cellFont, row.winner))
+                winnerToken = max(winnerToken, maxTokenWidth(cellFont, row.winner))
                 from = max(from, Fonts.textWidth(cellFont, row.from))
+                fromToken = max(fromToken, maxTokenWidth(cellFont, row.from))
                 score = max(score, Fonts.textWidth(cellFont, row.score))
                 patternsSample = max(patternsSample, Fonts.textWidth(cellFont, row.patterns))
-                for (token in row.patterns.split(' ')) {
-                    if (token.isNotEmpty()) patternsToken = max(patternsToken, Fonts.textWidth(cellFont, token))
-                }
+                patternsToken = max(patternsToken, maxTokenWidth(cellFont, row.patterns))
                 for (seat in 0 until 4) {
                     val delta = row.deltas.getOrElse(seat) { 0 }
                     val total = row.totals.getOrElse(seat) { 0 }
@@ -317,6 +369,8 @@ class HandsTableRenderer {
         val scoreW = max(score, Fonts.textWidth(cellFont, "9999"))
         val seatW = max(seatHeader, max(seatCell, Fonts.textWidth(cellFont, "+9999")))
         val patternsHeader = Fonts.textWidth(headerFont, L10n.get("handsTable.patterns"))
+        val winnerMin = max(winnerHeader, winnerToken)
+        val fromMin = max(fromHeader, fromToken)
         val patternsMin = max(patternsHeader, patternsToken)
         val patternsW = max(patternsHeader, patternsSample)
         return Grid(
@@ -327,24 +381,39 @@ class HandsTableRenderer {
             patternsW = patternsW,
             seatW = seatW,
             gap = gap,
+            winnerMinW = winnerMin,
+            fromMinW = fromMin,
             patternsMinW = patternsMin,
         )
     }
 
-    /** Row `i` is as tall as the tallest hand `i` reaches across all docs at [patternsNatural]. */
+    private fun maxTokenWidth(font: BitmapFont, text: String): Float {
+        var maxW = 0f
+        for (token in text.split(' ')) {
+            if (token.isNotEmpty()) maxW = max(maxW, Fonts.textWidth(font, token) + 1f)
+        }
+        return maxW
+    }
+
+    /** Row `i` is as tall as the tallest hand `i` reaches across all docs at the wrapped column widths. */
     private fun measureRowHeights(
         model: HandsTableModel,
         cellFont: BitmapFont,
+        winnerNatural: Float,
+        fromNatural: Float,
         patternsNatural: Float,
     ): List<Float> {
         val rowBase = naturalRowBase(cellFont)
         val rowCount = model.docs.maxOfOrNull { it.rows.size } ?: 0
         val heights = ArrayList<Float>(rowCount)
+        val padY = Fonts.px(8f)
         for (index in 0 until rowCount) {
             var content = rowBase
             for (doc in model.docs) {
                 val row = doc.rows.getOrNull(index) ?: continue
-                content = max(content, wrappedHeight(cellFont, row.patterns, patternsNatural) + Fonts.px(8f))
+                content = max(content, wrappedHeight(cellFont, row.winner, winnerNatural) + padY)
+                content = max(content, wrappedHeight(cellFont, row.from, fromNatural) + padY)
+                content = max(content, wrappedHeight(cellFont, row.patterns, patternsNatural) + padY)
             }
             heights += content
         }
@@ -464,8 +533,8 @@ class HandsTableRenderer {
                             batch.setColor(Color.WHITE)
                         }
                         drawCell(batch, cellFont, row.number.toString(), left + grid.numX, rowBottom, grid.numW, h, Align.right, AppPalette.inkMuted)
-                        drawCell(batch, cellFont, row.winner, left + grid.winnerX, rowBottom, grid.winnerW, h, Align.left, AppPalette.rowInk)
-                        drawCell(batch, cellFont, row.from, left + grid.fromX, rowBottom, grid.fromW, h, Align.left, AppPalette.rowInkMuted)
+                        drawWrapped(batch, cellFont, row.winner, left + grid.winnerX, rowBottom, grid.winnerW, h, AppPalette.rowInk)
+                        drawWrapped(batch, cellFont, row.from, left + grid.fromX, rowBottom, grid.fromW, h, AppPalette.rowInkMuted)
                         drawCell(batch, cellFont, row.score, left + grid.scoreX, rowBottom, grid.scoreW, h, Align.right, AppPalette.ink)
                         drawWrapped(batch, cellFont, row.patterns, left + grid.patternsX, rowBottom, grid.patternsW, h, AppPalette.rowInkSoft)
 
@@ -586,11 +655,10 @@ class HandsTableRenderer {
         color: Color,
     ) {
         if (text.isEmpty()) return
-        glyphLayout.setText(font, text, color, w.coerceAtLeast(1f), Align.left, true)
-        val top = y + (h + glyphLayout.height) * 0.5f
-        font.color = color
-        font.draw(batch, text, x, top, w.coerceAtLeast(1f), Align.left, true)
-        font.color = Color.WHITE
+        val wrapW = w.coerceAtLeast(1f)
+        val blockH = Fonts.wrappedHeight(font, text, wrapW, Align.left)
+        val top = y + (h + blockH) * 0.5f
+        Fonts.drawWrapped(batch, font, text, x, top, wrapW, Align.left, color)
     }
 
     private fun drawStackedHeaderCell(
@@ -624,8 +692,7 @@ class HandsTableRenderer {
 
     private fun wrappedHeight(font: BitmapFont, text: String, width: Float): Float {
         if (text.isEmpty()) return font.lineHeight
-        glyphLayout.setText(font, text, font.color, width.coerceAtLeast(1f), Align.left, true)
-        return glyphLayout.height
+        return Fonts.wrappedHeight(font, text, width.coerceAtLeast(1f), Align.left)
     }
 
     companion object {

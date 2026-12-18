@@ -72,12 +72,17 @@ object LanguagePacker {
         suffixes.firstOrNull { exists(bundleFileName(it)) }?.let(::bundleFileName)
 
     /**
-     * The resolved bundle: every base key, with [language]'s value where that file
-     * declares it and the English [base] value otherwise. Sorted by key.
+     * The resolved bundle: every non-`.short` base key (with [language]'s value
+     * where declared and the English [base] value otherwise), plus only those
+     * optional `*.short` keys declared by [language] itself — never falling back
+     * to English `.short` labels. Sorted by key.
      */
     fun resolveBundle(language: Map<String, String>, base: Map<String, String>): Map<String, String> {
         val resolved = LinkedHashMap<String, String>(base.size)
-        for (key in base.keys.sorted()) resolved[key] = language[key] ?: base.getValue(key)
+        val keys = (base.keys.filter { !it.endsWith(".short") } + language.keys.filter { it.endsWith(".short") })
+            .distinct()
+            .sorted()
+        for (key in keys) resolved[key] = language[key] ?: base.getValue(key)
         return resolved
     }
 

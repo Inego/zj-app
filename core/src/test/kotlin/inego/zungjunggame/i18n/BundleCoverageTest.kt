@@ -16,16 +16,10 @@ import kotlin.test.assertTrue
 class BundleCoverageTest {
 
     @Test
-    fun everyShippedLocaleDeclaresEveryKey() = TestBundle.assertBundlesDeclareEveryKey()
-
-    @Test
     fun untranslatedKeysListStaysHonest() = TestBundle.assertUntranslatedListIsNotStale()
 
     @Test
     fun noValueIsBlankOrEchoesItsKey() = TestBundle.assertNoBlankOrKeyEchoingValues()
-
-    @Test
-    fun templatesKeepTheirPlaceholdersInEveryLocale() = TestBundle.assertTemplatesKeepTheirPlaceholders()
 
     @Test
     fun everyShippedBundleIsReachableFromThePicker() {

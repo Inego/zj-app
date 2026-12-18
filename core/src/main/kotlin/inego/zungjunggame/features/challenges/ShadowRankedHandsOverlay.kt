@@ -101,9 +101,10 @@ class ShadowRankedHandsOverlay : Disposable, GestureSurface<ModalVerdict> {
     private var frameScrollY = 0f
     private var frameMaxScroll = 0f
 
-    // The document's docs, cached by document identity so the shared renderer's
-    // grid memo survives a per-frame Who change.
+    // The document's docs, cached by document identity and locale so the shared
+    // renderer's grid memo survives a per-frame Who change.
     private var docsDocument: ChallengeHands? = null
+    private var docsBundleVersion = -1
     private var docsCache: List<HandsTableDoc> = emptyList()
 
     private var prevRect = Rect(0f, 0f, 0f, 0f)
@@ -432,12 +433,14 @@ class ShadowRankedHandsOverlay : Disposable, GestureSurface<ModalVerdict> {
         }
     }
 
-    /** The document's attempts as shared table docs, memoized by document identity. */
+    /** The document's attempts as shared table docs, memoized by document identity and bundle version. */
     private fun docsFor(document: ChallengeHands?): List<HandsTableDoc> {
         if (document == null) return emptyList()
-        if (docsDocument === document) return docsCache
+        val bundleVersion = L10n.bundleVersion
+        if (docsDocument === document && docsBundleVersion == bundleVersion) return docsCache
         val docs = document.attempts.map { attempt -> attempt.toDoc(document.tableBotRatings) }
         docsDocument = document
+        docsBundleVersion = bundleVersion
         docsCache = docs
         return docs
     }

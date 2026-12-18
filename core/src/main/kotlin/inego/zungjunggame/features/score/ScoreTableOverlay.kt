@@ -65,6 +65,7 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
     private var cachedHumanSeat = -1
     private var cachedRowCount = -1
     private var cachedLastRow: HandScoreRow? = null
+    private var cachedBundleVersion = -1
     private var cachedModel: HandsTableModel? = null
 
     private enum class PressTarget {
@@ -291,12 +292,14 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
     /** The session's hands as the shared table model: one doc, player columns relative to [humanSeat]. */
     private fun buildModel(table: SessionScoreTable, humanSeat: Int): HandsTableModel {
         val lastRow = table.rows().lastOrNull()
+        val bundleVersion = L10n.bundleVersion
         val cached = cachedModel
         if (cached != null &&
             cachedTable === table &&
             cachedHumanSeat == humanSeat &&
             cachedRowCount == table.handCount &&
-            cachedLastRow === lastRow
+            cachedLastRow === lastRow &&
+            cachedBundleVersion == bundleVersion
         ) {
             return cached
         }
@@ -316,6 +319,7 @@ class ScoreTableOverlay : Disposable, GestureSurface<ModalVerdict> {
         cachedHumanSeat = humanSeat
         cachedRowCount = table.handCount
         cachedLastRow = lastRow
+        cachedBundleVersion = bundleVersion
         cachedModel = model
         return model
     }
