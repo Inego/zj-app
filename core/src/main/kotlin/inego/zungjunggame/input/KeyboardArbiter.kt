@@ -135,11 +135,15 @@ class KeyboardArbiter {
                     out += Intent.NextHand
                 }
             }
-            Input.Keys.H -> if (ctx.allowHint && !ctx.scoreTableVisible) out += Intent.Hint
+            Input.Keys.H -> when {
+                ctx.nextHandReady -> out += Intent.NextHand
+                ctx.allowHint && !ctx.scoreTableVisible -> out += Intent.Hint
+            }
             Input.Keys.SPACE -> {
                 val decline = ctx.nonHuDecline
                 when {
                     ctrl && ctx.allowHint && !ctx.scoreTableVisible -> out += Intent.AiAssist
+                    !ctrl && !shift && ctx.nextHandReady -> out += Intent.NextHand
                     decline != null && !ctrl && !shift && !ctx.scoreTableVisible ->
                         out += Intent.ApplyChoice(decline)
                     !ctrl && !shift && ctx.canDiscardDrawnTile && !ctx.scoreTableVisible ->
