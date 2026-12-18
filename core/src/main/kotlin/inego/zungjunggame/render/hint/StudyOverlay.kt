@@ -330,14 +330,20 @@ object StudyOverlay {
     }
 
     private fun readySummary(head: Row, preview: StudyPreview, goal: StudyGoal?, win: Double?): Row {
-        if (win != null && win < MIN_FORECAST_PERCENT) return inlineRow(head, "— ${winEstimate(win)}")
+        if (preview.improving.isNotEmpty() && win != null && win < MIN_FORECAST_PERCENT) {
+            return inlineRow(head, "— ${winEstimate(win)}")
+        }
         val waits = readyHeading(head, preview, L10n.get("study.rec.ready_for"))
+        if (preview.waits.isEmpty()) return waits
         val combo = goal?.takeUnless { it.percent != null && it.percent < MIN_FORECAST_PERCENT }?.combo ?: return waits
         return inlineRow(waits, "·", combo.links(), "(${pts(combo.score)})")
     }
 
     private fun readyHeading(head: Row, preview: StudyPreview, prefix: String): Row {
-        if (preview.improving.isEmpty()) return inlineRow(head, L10n.get("study.rec.ready_no_scoring_waits"))
+        if (preview.improving.isEmpty()) {
+            val key = if (preview.waits.isEmpty()) "study.rec.no_winning_tiles" else "study.rec.patternless"
+            return inlineRow(head, L10n.get(key))
+        }
         return inlineTiles(head, prefix, preview.improving.keys.toList(), L10n.format("study.ready_alt.unseen", preview.unseen))
     }
 
@@ -449,7 +455,8 @@ object StudyOverlay {
             val ptsLabel = listOfNotNull(score, chance).joinToString(" · ").let { if (it.isEmpty()) "" else "($it)" }
             val head = heading("", rec, coach, advanced = false, showDanger = false)
             val win = coach?.forecast?.actions?.get(rec)?.outcomes?.win
-            if (recPreview?.win == null && win != null && (forecast?.percent ?: win) < MIN_FORECAST_PERCENT) {
+            val noScoringWaits = recPreview?.shanten == 0 && recPreview.improving.isEmpty()
+            if (!noScoringWaits && recPreview?.win == null && win != null && (forecast?.percent ?: win) < MIN_FORECAST_PERCENT) {
                 add(inlineRow(head, "— ${winEstimate(win)}", ink = AppPalette.accent))
             } else if (recPreview?.shanten == 0 && recPreview.win == null) {
                 add(readySummary(head, recPreview, forecast, win))
