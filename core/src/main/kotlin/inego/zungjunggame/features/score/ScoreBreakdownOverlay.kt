@@ -18,7 +18,6 @@ import inego.zungjunggame.render.online.RatingLine
 import inego.zungjunggame.render.seats.NameTone
 import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.render.ui.CollapseButton
-import inego.zungjunggame.render.ui.InfoButton
 import inego.zungjunggame.render.ui.OverlayBodyScroll
 import inego.zungjunggame.render.ui.OverlayViewport
 import inego.zungjunggame.render.ui.ParkDrag
@@ -117,7 +116,7 @@ data class SettlementSeatLine(
  * with a win — not a dismissible modal. Tutorial keeps the card and hides the
  * free-play buttons.
  *
- * Each pattern row has a rimless [InfoButton] deep-link; [inego.zungjunggame.engine.HandScoreComponent.id]
+ * Each pattern row has a linked pattern name; [inego.zungjunggame.engine.HandScoreComponent.id]
  * is the reference page id.
  *
  * A corner [CollapseButton] folds the pattern/settlement body down to a two-line
@@ -155,8 +154,7 @@ data class SettlementSeatLine(
 class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBreakdownOverlay.PointerUpResult> {
     private val glyphLayout = GlyphLayout()
     private val painter = ScoreBreakdownPainter(glyphLayout)
-    private val patternInfoButtons = ArrayList<InfoButton>(8)
-    private val patternInfoPageIds = ArrayList<String>(8)
+    private val patternLinks = ArrayList<ScoreBreakdownInfoGeometry>(8)
     private val collapseButton = CollapseButton()
     private val body = OverlayBodyScroll()
     private var pressBodyScroll: Boolean = false
@@ -473,18 +471,12 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
     }
 
     /**
-     * Reference page id for the pattern-row info control under the pointer,
+     * Reference page id for the pattern name under the pointer,
      * if any. [inego.zungjunggame.engine.HandScoreComponent.id] is the page id.
      */
     fun patternInfoAt(worldX: Float, worldY: Float): String? {
         if (body.height > 1f && !body.contains(worldX, worldY)) return null
-        for (i in patternInfoButtons.lastIndex downTo 0) {
-            if (i >= patternInfoPageIds.size) continue
-            if (patternInfoButtons[i].contains(worldX, worldY)) {
-                return patternInfoPageIds[i]
-            }
-        }
-        return null
+        return patternLinks.lastOrNull { it.rect.contains(worldX, worldY) }?.pageId
     }
 
     /** Terminal button under the pointer, if any. */
@@ -500,16 +492,7 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
             null
         }
         val buttons = buttonHits.map { Rect(it.left, it.bottom, it.w, it.h) }
-        val infos = ArrayList<ScoreBreakdownInfoGeometry>(patternInfoPageIds.size)
-        for (i in patternInfoPageIds.indices) {
-            val button = patternInfoButtons.getOrNull(i) ?: continue
-            if (button.side <= 0f) continue
-            infos += ScoreBreakdownInfoGeometry(
-                Rect(button.leftX, button.bottomY, button.side, button.side),
-                patternInfoPageIds[i],
-            )
-        }
-        return ScoreBreakdownGeometry(panel, buttons, infos)
+        return ScoreBreakdownGeometry(panel, buttons, patternLinks.toList())
     }
 
     /**
@@ -723,7 +706,7 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
         bounds: Rect? = null,
     ) {
         buttonHits.clear()
-        patternInfoPageIds.clear()
+        patternLinks.clear()
         Fonts.ensureCreated()
 
         advanceFold(Gdx.graphics.deltaTime)
@@ -790,8 +773,7 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
             pointerWorldY = pointerWorldY,
             collapseButton = collapseButton,
             body = body,
-            patternInfoButtons = patternInfoButtons,
-            patternInfoPageIds = patternInfoPageIds,
+            patternLinks = patternLinks,
             buttonHits = buttonHits,
         )
     }

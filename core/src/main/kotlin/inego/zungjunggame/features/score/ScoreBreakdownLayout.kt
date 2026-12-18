@@ -78,7 +78,6 @@ private data class BodyPlan(
     val headlineGap: Float,
     val titleH: Float,
     val titleBandH: Float,
-    val infoSide: Float,
     val rowH: Float,
     val patternTopInset: Float,
     val totalH: Float,
@@ -204,9 +203,7 @@ internal data class ScoreBreakdownLayout(
         val titleDetailTop: Float?,
     )
     data class Pattern(
-        val infoSide: Float,
-        val infoColW: Float,
-        /** Body leading that keeps the first info control clear of the top clip. */
+        /** Body leading that keeps the first pattern link clear of the top clip. */
         val topInset: Float,
         val rowH: Float,
         val rowGap: Float,
@@ -291,11 +288,6 @@ internal data class ScoreBreakdownLayout(
                 L10n.get("hand.rating_changes")
             }
             val resultGap = Fonts.px(12f)
-
-            val infoSide = max(Fonts.px(22f), rowFont.lineHeight + Fonts.px(2f))
-                .coerceAtMost(Fonts.px(28f))
-            val infoGap = Fonts.px(8f)
-            val infoColW = if (components.isEmpty()) 0f else infoSide + infoGap
 
             val totalLabelW = Fonts.textWidth(totalFont, totalLabel)
             var patternNameW = 0f
@@ -391,7 +383,7 @@ internal data class ScoreBreakdownLayout(
                 }
             }
 
-            val contentW = infoColW + nameColW + colGap + scoreSample
+            val contentW = nameColW + colGap + scoreSample
             // The header is set like film credits: every label ends on one axis
             // ("Winner:", "From:") and every name starts on the next one, so a line
             // measures as a label + the gutter + a name. The two lines need not each
@@ -453,7 +445,7 @@ internal data class ScoreBreakdownLayout(
             // right-hand numbers stay on the edge.
             val settleScale = Fonts.fitScale(settleContentW, innerW)
 
-            val nameAvailW = (innerW - infoColW - colGap - scoreSample).coerceAtLeast(1f)
+            val nameAvailW = (innerW - colGap - scoreSample).coerceAtLeast(1f)
             // The title block starts at the body's content edge and stops a clear gap
             // short of the corner control, so the two never sit shoulder to shoulder
             // in the band they share.
@@ -487,7 +479,7 @@ internal data class ScoreBreakdownLayout(
             // vertical rhythm measured in that face move together: row pitch, the
             // gaps, the dividers and the trailing leading all scale, so a short
             // slot (the tutorial's board column in landscape) can fit its players
-            // instead of scrolling them. The info control is a tap target and the
+            // instead of scrolling them. The pattern link is a tap target and the
             // corner control belongs to the frame, so neither follows the body all
             // the way down; their floors set the tightest the rows and header band
             // can hug.
@@ -500,15 +492,13 @@ internal data class ScoreBreakdownLayout(
                     0f
                 }
                 val titleH = headlineH + headlineGap + headlineDetailH
-                val scaledInfoSide =
-                    (infoSide * scale).coerceAtLeast(Fonts.px(22f))
-                val rowH = max(rowFont.lineHeight * scale, scaledInfoSide)
-                // The info control is centred on the row's scaled cap box, so it is
+                val rowH = max(rowFont.lineHeight * scale, Fonts.px(22f))
+                // The pattern link is centred on the row's scaled cap box, so it is
                 // taller than the text and overhangs the row's top by this much.
                 val patternOverhang = if (components.isEmpty()) {
                     0f
                 } else {
-                    ((scaledInfoSide - rowFont.capHeight * scale) * 0.5f).coerceAtLeast(0f)
+                    ((rowH - rowFont.capHeight * scale) * 0.5f).coerceAtLeast(0f)
                 }
                 val totalH = totalFont.lineHeight * scale
                 val settleRowH = settleFont.lineHeight * scale
@@ -611,7 +601,6 @@ internal data class ScoreBreakdownLayout(
                     headlineGap = headlineGap,
                     titleH = titleH,
                     titleBandH = titleBandH,
-                    infoSide = scaledInfoSide,
                     rowH = rowH,
                     patternTopInset = patternTopInset,
                     totalH = totalH,
@@ -753,7 +742,7 @@ internal data class ScoreBreakdownLayout(
             var bodyScale = minOf(widthScale, Fonts.fitScale(naturalPlan.bodyContentH, bodyAvailH))
             var plan = if (bodyScale == widthScale) widthPlan else bodyPlan(bodyScale)
             // The first ratio assumes the body shrinks as a whole, but parts of
-            // it do not: the info control's size floor, the rating and comparison
+            // it do not: the pattern link's size floor, the rating and comparison
             // captions, and the divider minimum keep their size, so a proportional
             // shrink leaves that fixed remainder still overflowing the slot.
             // Re-measure against the body's own plan until it fits or the scale
@@ -893,8 +882,6 @@ internal data class ScoreBreakdownLayout(
                     titleDetailTop = titleDetailTop,
                 ),
                 pattern = Pattern(
-                    infoSide = plan.infoSide,
-                    infoColW = infoColW,
                     topInset = plan.patternTopInset,
                     rowH = plan.rowH,
                     rowGap = plan.rowGap,

@@ -294,10 +294,22 @@ object StudyOverlay {
     }
 
     private fun WinningCombo.links() = ids.map { id ->
-        HandsTableText.patternName(id, honors.coerceAtLeast(1)) to id
+        HandsTableText.shortPatternName(id, honors.coerceAtLeast(1)) to id
     }
 
-    private fun forecastRow(title: String, goal: StudyGoal?): Row {
+    private const val MIN_FORECAST_PERCENT = 0.5
+    private const val LONG_SHOT_PERCENT = 5.0
+
+    private fun winEstimate(win: Double): String =
+        if (win < MIN_FORECAST_PERCENT) L10n.get("study.forecast.unlikely")
+        else L10n.format("study.forecast.estimated_win", formatChancePercent(win))
+
+    private fun StudyGoal?.summaryLabel(defaultKey: String): String =
+        L10n.get(if (this?.percent != null && percent < LONG_SHOT_PERCENT) "study.sacrifice.long_shot" else defaultKey)
+
+    private fun forecastRow(goal: StudyGoal?, win: Double?): Row {
+        if (win != null && (goal?.percent ?: win) < MIN_FORECAST_PERCENT) return Row(winEstimate(win))
+        val title = goal.summaryLabel("study.forecast.likeliest_win")
         if (goal == null) return Row(L10n.get("study.forecast.unavailable"))
         val odds = goal.percent?.let(::formatChancePercent)
         val chance = if (odds == null) L10n.get("study.forecast.chance_unavailable") else L10n.format("study.forecast.chance", odds)
@@ -307,18 +319,20 @@ object StudyOverlay {
     private fun alternativeForecast(alt: Choice, rec: Choice, coach: NeuralCoachDetails?): Row? {
         val goal = coach.scoringForecasts(alt).firstOrNull() ?: return null
         val chance = goal.percent
+        val win = coach?.forecast?.actions?.get(alt)?.outcomes?.win
         val baseline = coach?.forecast?.actions?.get(rec)?.comboPercent(goal.combo)
-        if (chance == null || baseline == null || baseline - chance < 3) {
-            return forecastRow(L10n.get("study.forecast.likeliest_win"), goal)
+        if (chance == null || chance < MIN_FORECAST_PERCENT || baseline == null || baseline - chance < 3) {
+            return forecastRow(goal, win)
         }
         val drop = formatChancePercent(100 * (baseline - chance) / baseline)
         val odds = L10n.format("study.forecast.chance_lower", formatChancePercent(chance), drop)
         return inlineRow(Row(""), "", goal.combo.links(), "(${pts(goal.combo.score)}) · $odds")
     }
 
-    private fun readySummary(head: Row, preview: StudyPreview, goal: StudyGoal?): Row {
+    private fun readySummary(head: Row, preview: StudyPreview, goal: StudyGoal?, win: Double?): Row {
+        if (win != null && win < MIN_FORECAST_PERCENT) return inlineRow(head, "— ${winEstimate(win)}")
         val waits = readyHeading(head, preview, L10n.get("study.rec.ready_for"))
-        val combo = goal?.combo ?: return waits
+        val combo = goal?.takeUnless { it.percent != null && it.percent < MIN_FORECAST_PERCENT }?.combo ?: return waits
         return inlineRow(waits, "·", combo.links(), "(${pts(combo.score)})")
     }
 
@@ -330,6 +344,9 @@ object StudyOverlay {
     private fun readyAlternative(
         head: Row, preview: StudyPreview, comparison: ReadyComparison, winPercent: Double?, goal: StudyGoal?,
     ): List<Row> {
+        if (winPercent != null && winPercent < MIN_FORECAST_PERCENT) {
+            return listOf(inlineRow(head, "— ${winEstimate(winPercent)}"))
+        }
         val first = readyHeading(head, preview, L10n.get("study.ready_alt.stay_ready_for"))
         val note = when (comparison) {
             ReadyComparison.ImmediateDanger -> L10n.get("study.ready_alt.immediate_danger")
@@ -340,7 +357,11 @@ object StudyOverlay {
         }
         return buildList {
             add(first)
-            goal?.combo?.let { add(inlineRow(Row(L10n.get("study.forecast.likeliest_win")), "·", it.links(), "(${pts(it.score)})")) }
+            if (goal?.percent != null && goal.percent < MIN_FORECAST_PERCENT) {
+                if (winPercent != null && comparison != ReadyComparison.HigherReturn) add(Row(winEstimate(winPercent)))
+            } else if (goal != null) {
+                add(inlineRow(Row(goal.summaryLabel("study.forecast.likeliest_win")), "·", goal.combo.links(), "(${pts(goal.combo.score)})"))
+            }
             if (note.isNotEmpty()) add(Row(note))
         }
     }
@@ -374,18 +395,20 @@ object StudyOverlay {
         if (readyAlternatives.isNotEmpty() && (hover == rec || hover !in s.previews)) {
             val head = heading("", rec, coach)
             val goal = coach.scoringForecasts(rec).firstOrNull()
+            val win = coach?.forecast?.actions?.get(rec)?.outcomes?.win
             if (readyAlternatives.values.all { it == ReadyComparison.HigherReturn }) {
                 val chance = coach?.forecast?.let { s.higherScoringCombo(it, readyAlternatives.keys) }
+                    ?.takeIf { it.percent >= MIN_FORECAST_PERCENT }
                 val detail = if (chance == null) {
                     Row(L10n.get("study.sacrifice.less_likely_higher_avg"))
                 } else {
-                    val label = L10n.get(if (chance.percent < 5) "study.sacrifice.long_shot" else "study.sacrifice.possible_win")
+                    val label = L10n.get(if (chance.percent < LONG_SHOT_PERCENT) "study.sacrifice.long_shot" else "study.sacrifice.possible_win")
                     val odds = L10n.format("study.sacrifice.about_chance", formatChancePercent(chance.percent))
                     inlineRow(Row(label), "·", chance.combo.links(), "(${pts(chance.combo.score)} · ${L10n.format("study.forecast.chance", odds)})")
                 }
                 return buildList {
                     add(inlineRow(head, L10n.get("study.sacrifice.aim_higher"), ink = AppPalette.accent))
-                    if (chance == null || chance.combo != goal?.combo) add(forecastRow(L10n.get("study.forecast.likeliest_win"), goal))
+                    if (chance == null || chance.combo != goal?.combo) add(forecastRow(goal, win))
                     add(detail)
                 }
             }
@@ -407,7 +430,7 @@ object StudyOverlay {
                 )
             }
             return listOf(inlineRow(head, "— $title", ink = AppPalette.accent), explanation,
-                forecastRow(L10n.get("study.forecast.likeliest_win"), goal))
+                forecastRow(goal, win))
         }
         val alt = hover?.takeIf { it != rec && it in s.previews }
         if (alt != null) {
@@ -425,13 +448,14 @@ object StudyOverlay {
             val chance = forecast?.percent?.takeIf { recPreview?.win == null }?.let { L10n.format("study.forecast.chance", formatChancePercent(it)) }
             val ptsLabel = listOfNotNull(score, chance).joinToString(" · ").let { if (it.isEmpty()) "" else "($it)" }
             val head = heading("", rec, coach, advanced = false, showDanger = false)
-            if (recPreview?.shanten == 0 && recPreview.win == null) {
-                add(readySummary(head, recPreview, forecast))
-                coach?.forecast?.actions?.get(rec)?.outcomes?.win?.let { win ->
-                    add(Row(L10n.format("study.forecast.estimated_win", formatChancePercent(win))))
-                }
+            val win = coach?.forecast?.actions?.get(rec)?.outcomes?.win
+            if (recPreview?.win == null && win != null && (forecast?.percent ?: win) < MIN_FORECAST_PERCENT) {
+                add(inlineRow(head, "— ${winEstimate(win)}", ink = AppPalette.accent))
+            } else if (recPreview?.shanten == 0 && recPreview.win == null) {
+                add(readySummary(head, recPreview, forecast, win))
+                if (win != null) add(Row(winEstimate(win)))
             } else if (patternLinks.isNotEmpty()) {
-                val prefix = if (recPreview?.win != null) "—" else L10n.get("study.rec.aiming_for")
+                val prefix = if (recPreview?.win != null) "—" else forecast.summaryLabel("study.rec.aiming_for")
                 add(inlineRow(head, prefix, patternLinks, ptsLabel, AppPalette.accent))
             } else {
                 val note = when {
@@ -441,7 +465,7 @@ object StudyOverlay {
                     else -> L10n.get("study.rec.recommended")
                 }
                 add(inlineRow(head, "— $note", ink = AppPalette.accent))
-                if (recPreview != null && recPreview.shanten >= 0) add(forecastRow(L10n.get("study.forecast.likeliest_win"), forecast))
+                if (recPreview != null && recPreview.shanten >= 0) add(forecastRow(forecast, win))
             }
             val recDanger = if (rec.kind == ChoiceKind.Discard) coach?.danger?.get(rec.tile()) else null
             if (recDanger == Danger.Caution || recDanger == Danger.High) {
@@ -471,7 +495,7 @@ object StudyOverlay {
         val recRisk = coach.dealInPercent[rec.tile()]
         return buildList {
             val head = heading("", alt, coach, advanced = false, showDanger = false)
-            add(readySummary(head, altPreview, coach.scoringForecasts(alt).firstOrNull()))
+            add(readySummary(head, altPreview, coach.scoringForecasts(alt).firstOrNull(), altWin))
             val win = L10n.format(
                 "study.hover.estimated_win_comparison", formatChancePercent(altWin), formatChancePercent(recWin),
             )

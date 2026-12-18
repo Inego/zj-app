@@ -10,6 +10,7 @@ import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack
 import com.badlogic.gdx.utils.Align
 import inego.zungjunggame.engine.HandScoreComponent
+import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
@@ -90,23 +91,26 @@ object HandsTableText {
 
     fun patternName(id: String, honors: Int = 1): String =
         when (id) {
-            "pattern-3.1" -> L10n.format(id, honors)
+            PatternIds.VALUE_HONOR_SETS -> L10n.format(id, honors)
             "scoring-chicken-hand" -> "Patternless Hand"
             else -> L10n.get(id)
         }
+
+    fun shortPatternName(id: String, honors: Int = 1): String =
+        shortName(id, if (id == PatternIds.VALUE_HONOR_SETS) listOf(honors) else emptyList()) ?: patternName(id, honors)
 
     /** The localized full name of one scoring component. */
     fun componentName(c: HandScoreComponent): String =
         if (c.formatArgs.isEmpty()) L10n.get(c.id) else L10n.format(c.id, *c.formatArgs.toTypedArray())
 
     /** The localized name for compact tables, preferring an optional `<id>.short` key. */
-    fun shortComponentName(c: HandScoreComponent): String {
-        val shortKey = "${c.id}.short"
-        val shortTemplate = L10n.getOrNull(shortKey)
-        if (shortTemplate != null) {
-            return if (c.formatArgs.isEmpty()) shortTemplate else L10n.format(shortKey, *c.formatArgs.toTypedArray())
-        }
-        return componentName(c)
+    fun shortComponentName(c: HandScoreComponent): String =
+        shortName(c.id, c.formatArgs) ?: componentName(c)
+
+    private fun shortName(id: String, args: List<Any>): String? {
+        val key = "$id.short"
+        val template = L10n.getOrNull(key) ?: return null
+        return if (args.isEmpty()) template else L10n.format(key, *args.toTypedArray())
     }
 
     /** Winner cell: the winner's label, or the localized draw marker. */

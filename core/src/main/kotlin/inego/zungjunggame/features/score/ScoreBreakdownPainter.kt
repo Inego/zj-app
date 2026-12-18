@@ -17,7 +17,8 @@ import inego.zungjunggame.render.seats.NameTone
 import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.render.online.RatingLine
 import inego.zungjunggame.render.ui.CollapseButton
-import inego.zungjunggame.render.ui.InfoButton
+import inego.zungjunggame.platform.UiCursor
+import inego.zungjunggame.ui.Rect
 import inego.zungjunggame.render.ui.OverlayBodyScroll
 import inego.zungjunggame.render.ui.OverlayChrome
 import inego.zungjunggame.render.ui.AppPalette
@@ -58,8 +59,7 @@ internal class ScoreBreakdownPainter(
         pointerWorldY: Float,
         collapseButton: CollapseButton,
         body: OverlayBodyScroll,
-        patternInfoButtons: ArrayList<InfoButton>,
-        patternInfoPageIds: ArrayList<String>,
+        patternLinks: MutableList<ScoreBreakdownInfoGeometry>,
         buttonHits: ArrayList<HandEndActionHit>,
     ) {
         val panel = layout.panel
@@ -129,8 +129,7 @@ internal class ScoreBreakdownPainter(
                 pointerWorldX,
                 pointerWorldY,
                 body,
-                patternInfoButtons,
-                patternInfoPageIds,
+                patternLinks,
             )
         }
 
@@ -298,8 +297,7 @@ internal class ScoreBreakdownPainter(
         pointerWorldX: Float,
         pointerWorldY: Float,
         body: OverlayBodyScroll,
-        patternInfoButtons: ArrayList<InfoButton>,
-        patternInfoPageIds: ArrayList<String>,
+        patternLinks: MutableList<ScoreBreakdownInfoGeometry>,
     ) {
         val panel = layout.panel
         val expandedAlpha = layout.expandedAlpha
@@ -417,34 +415,22 @@ internal class ScoreBreakdownPainter(
                 }
                 yTop -= emptyH
             } else {
-                while (patternInfoButtons.size < components.size) {
-                    patternInfoButtons += InfoButton()
-                }
-                val infoLive = expandedAlpha >= 0.999f
-                for ((index, c) in components.withIndex()) {
-                    val nameLeft = contentLeft + pattern.infoColW
-                    if (infoLive) {
-                        val info = patternInfoButtons[index]
-                        // Centre the control on the same scaled cap box as the text.
-                        val textCenterY = yTop - rowFont.capHeight * bodyScale * 0.5f
-                        val infoBottom = textCenterY - pattern.infoSide * 0.5f
-                        info.layoutAt(contentLeft, infoBottom, pattern.infoSide)
-                        if (yTop >= viewBottom && yTop - pattern.rowH <= viewTop) {
-                            info.render(batch, px, hoverX, hoverY)
-                        }
-                        patternInfoPageIds += c.id
-                    }
-                    if (yTop >= viewBottom && yTop - pattern.rowH <= viewTop) {
+                for (component in components) {
+                    val name = ScoreBreakdownText.patternDisplayName(component)
+                    val center = yTop - rowFont.capHeight * bodyScale * 0.5f
+                    val top = minOf(viewTop, center + pattern.rowH * 0.5f)
+                    val bottom = maxOf(viewBottom, center - pattern.rowH * 0.5f)
+                    if (top > bottom) {
+                        val width = Fonts.textWidth(rowFont, name) * bodyScale
+                        val rect = Rect(contentLeft, bottom, width, top - bottom)
+                        val live = expandedAlpha >= 0.999f
+                        if (live) patternLinks += ScoreBreakdownInfoGeometry(rect, component.id)
+                        val hovered = live && rect.contains(hoverX, hoverY)
+                        UiCursor.overLink(hovered)
                         drawNameScoreRow(
-                            batch,
-                            rowFont,
-                            ScoreBreakdownText.patternDisplayName(c),
-                            c.points.toString(),
-                            nameLeft,
-                            contentRight,
-                            pattern.scoreSample,
-                            yTop,
-                            nameColor = AppPalette.ink,
+                            batch, rowFont, name, component.points.toString(),
+                            contentLeft, contentRight, pattern.scoreSample, yTop,
+                            nameColor = if (hovered) Color.WHITE else AppPalette.infoInkSoft,
                             scoreColor = AppPalette.inkSoft,
                             alpha = expandedAlpha,
                             scale = bodyScale,
@@ -709,17 +695,8 @@ internal class ScoreBreakdownPainter(
         // fallback face is scaled in lockstep.
         Fonts.withFaceScale(font, scale) {
             Fonts.drawText(batch, font, name, contentLeft, baselineY, fade(nameColor, alpha))
-            glyphLayout.setText(font, score)
             font.color.set(fade(scoreColor, alpha))
-            font.draw(
-                batch,
-                score,
-                contentRight - scoreColW,
-                baselineY,
-                scoreColW,
-                Align.right,
-                false,
-            )
+            font.draw(batch, score, contentRight - scoreColW, baselineY, scoreColW, Align.right, false)
             font.color = Color.WHITE
         }
     }
