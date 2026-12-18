@@ -251,7 +251,7 @@ Copy the key names verbatim from `assets/i18n/ui.properties` (lines 910–1006).
 | `study.hover.slightly_riskier_want_for` | `— slightly riskier: {0} may want this for` | Keep leading `— `; `{0}` = seat name; followed by `[Pattern links] (<pts>)` |
 | `study.hover.slightly_riskier_against` | `— slightly riskier against {0}` | Keep leading `— `; `{0}` = seat name (nominative!) |
 | `study.hover.slightly_riskier_discard` | `— slightly riskier discard` | Keep leading `— `; fallback when seat is unknown |
-| `study.hover.lower_win_chance` | `lower chance to win` | Code prepends `— ` |
+| `study.hover.lower_win_chance` | `lower chance to win ({0} vs {1})` | Code prepends `— `; `{0}` = hovered choice win %, `{1}` = recommended win % |
 | `study.hover.set_breaks_only_pair` | `completes a set, but breaks your only pair` | Code prepends `— `; claiming a Chow breaks your sole pair |
 | `study.hover.set_gives_up_concealed` | `completes a set, but gives up a concealed hand` | Code prepends `— `; claiming opens a concealed hand |
 | `study.hover.set_locks_for_less` | `completes a set, but locks your hand for less` | Code prepends `— `; claiming lowers expected score |

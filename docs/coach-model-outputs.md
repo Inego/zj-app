@@ -36,10 +36,10 @@ Combo vocabulary `161` = 160 canonical Zung Jung winning pattern combinations wi
 | Output | Shape | Meaning | Used in T1 today? |
 |---|---:|---|---|
 | `opp_wait_logits` | `[3, 34]` | Per-opponent, per-tile wait probability — identifies *which* seat wants a dangerous tile. | Yes ("Right/Opposite/Left may want this") |
-| `opp_combo_cond_logits` | `[3, 161]` | Per-opponent conditional winning-combo distribution (unmasked locked-meld accurate). | Yes ("…for `<Pattern>` (`N pts`)") |
+| `opp_combo_cond_logits` | `[3, 161]` | Per-opponent winning-combo distribution given any win. | Decoded for analysis |
 | `opp_win_logit` | `[3]` | Per-opponent relative win likelihood (use qualitatively, not raw `%`). | Decoded (`opponentThreats`), unused in T1 |
 | `opp_tenpai_logits` | `[3]` | Per-opponent readiness probability (use as relative indicator only, not raw `%`). | Decoded (`readiness`), unused in T1 |
-| `opp_owner_logits` | `[34, 4]` | Distribution of unseen copies across `{Right, Opposite, Left, Wall}` — estimates live wall copies. | Decoded (`wall`), unused in T1 |
+| `opp_owner_logits` | `[34, 4]` | Distribution of unseen copies across `{Right, Opposite, Left, Wall}`. Wall includes the dead wall. | `expectedWinningInWall` sums unseen winning copies weighted by their wall shares. The coach shows the comparison when more unseen copies yield a lower displayed wall estimate and a lower win forecast. |
 | `opponent_over_25_logits` | `[3]` | Per-opponent probability of a `>25 pt` wait on a legal discard. | Unused (mixed-opponent precision is low) |
 | `opp_over_25_any_logits` | `[3]` | Per-opponent probability of any `>25 pt` wait. | Unused (same caveat) |
 
@@ -71,6 +71,12 @@ sprites written in compact notation. It omits raw network arrays.
 - `shanten`, `improvingUnseen` and scored waits come from the rules. Unseen
   copies can be in other hands. `win`, `draw`, `largeLoss`, `dealIn` and
   opponent waits (Right/Opposite/Left) are estimates. Missing heads are omitted.
+- Discard warnings use tile-specific wait estimates to identify a seat. With
+  three or four exposed melds, the rules enumerate possible wins from the
+  acting player's visible information. The warning can show a score if every
+  legal completion scores the same, and link the patterns if every completion
+  has the same scoring combination. Opponent-wide combo predictions do not
+  explain individual discards.
 - When the recommendation gives up a live ready hand, each ready alternative
   gets a reason. `MissingOutcomes` means a forecast was unavailable.
   `WinDropBelowThreshold` means staying ready adds less than 3 percentage

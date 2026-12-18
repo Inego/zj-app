@@ -10,6 +10,17 @@ import kotlin.math.roundToInt
 /** Scannable per-option quality tier for hand tiles and claim buttons. */
 enum class OptionGrade { Recommended, Close, Caution, Avoid, Neutral }
 
+internal fun NeuralCoachDetails.expectedWinningTilesInWall(preview: StudyPreview): Double? {
+    val shares = wall ?: return null
+    if (preview.shanten != 0 || preview.improving.isEmpty()) return null
+    var expected = 0.0
+    for ((tile, copies) in preview.improving) {
+        val share = shares.getOrNull(tile)?.takeIf { it in 0.0..1.0 } ?: return null
+        expected += copies * share
+    }
+    return expected
+}
+
 private fun probabilityPercent(logit: Float) = 100.0 / (1.0 + exp(-logit.toDouble()))
 
 enum class Danger {
@@ -76,6 +87,7 @@ data class NeuralCoachDetails(
     val opponentThreats: List<RelativeThreat>? = null,
     val dealInPercent: Map<Int, Double> = emptyMap(),
     val waitPercent: Map<Int, List<Double>> = emptyMap(),
+    internal val discardWinScores: Map<Int, List<Set<WinningCombo>?>> = emptyMap(),
 ) {
     companion object {
         fun from(result: NnCoachEvaluation, state: GameState, legal: List<Choice>): NeuralCoachDetails =
@@ -138,6 +150,12 @@ data class NeuralCoachDetails(
                 }
             }.orEmpty()
             val wants = waitPercent.mapValues { (_, chances) -> chances.indices.sortedByDescending { chances[it] } }
+            val discardWinScores = if (state == null) emptyMap() else tiles.distinct().associateWith { tile ->
+                List(NUM_PLAYERS - 1) { index ->
+                    DiscardWinScores.possible(state, (state.currentPlayer + index + 1) % NUM_PLAYERS, tile)
+                        ?.mapTo(linkedSetOf()) { it.components.combo(it.totalScore) }
+                }
+            }
             val wall = result.oppOwnerLogits?.let { z ->
                 List(NUM_TILE_TYPES) { tile ->
                     val i = tile * 4
@@ -174,7 +192,7 @@ data class NeuralCoachDetails(
                 tiles.associateWith { probabilityPercent(logits[it]) }
             }.orEmpty()
             return NeuralCoachDetails(danger, ready, wants, prospects, severe, wall,
-                forecast, opponentCombos, opponentThreats, dealInPercent, waitPercent)
+                forecast, opponentCombos, opponentThreats, dealInPercent, waitPercent, discardWinScores)
         }
     }
 }
@@ -223,6 +241,16 @@ internal fun NeuralCoachDetails?.scoringForecasts(choice: Choice): Sequence<Stud
 
 internal data class OpponentWait(val seat: Int, val tile: Int, val percent: Double)
 
+internal data class DiscardThreat(val seat: Int, val exactScore: Int?, val combo: WinningCombo?)
+
+internal fun NeuralCoachDetails.discardThreat(tile: Int): DiscardThreat? {
+    val scores = discardWinScores[tile]
+    val seat = wants[tile]?.firstOrNull { scores?.get(it)?.isEmpty() != true } ?: return null
+    val completions = scores?.get(seat)
+    val exactScore = completions?.firstOrNull()?.score?.takeIf { score -> completions.all { it.score == score } }
+    return DiscardThreat(seat, exactScore, completions?.singleOrNull())
+}
+
 private fun reducesRisk(risk: Double, recommendedRisk: Double) = risk >= 5 && risk - recommendedRisk >= 3
 
 /** Only cite a wait that the recommended discard actually helps avoid. */
@@ -231,7 +259,10 @@ internal fun NeuralCoachDetails.foldThreat(rec: Choice, readyDiscards: Set<Choic
     return readyDiscards.mapNotNull { choice ->
         val tile = choice.tile()
         val chances = waitPercent[tile] ?: return@mapNotNull null
-        val seat = wants[tile]?.firstOrNull { reducesRisk(chances[it], recommendedRisk[it]) }
+        val seat = wants[tile]?.firstOrNull {
+            discardWinScores[tile]?.get(it)?.isEmpty() != true &&
+                reducesRisk(chances[it], if (discardWinScores[rec.tile()]?.get(it)?.isEmpty() == true) 0.0 else recommendedRisk[it])
+        }
             ?: return@mapNotNull null
         OpponentWait(seat, tile, chances[seat])
     }.maxByOrNull { it.percent }

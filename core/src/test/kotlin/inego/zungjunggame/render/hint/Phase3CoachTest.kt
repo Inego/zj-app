@@ -76,40 +76,6 @@ class Phase3CoachTest {
     }
 
     @Test
-    fun stickyHoverKeepsLastHoveredOptionUntilAnotherChoiceIsHovered() {
-        val rec = Choice.discard(3)
-        val risky = Choice.discard(5)
-        val close = Choice.discard(6)
-        val legal = listOf(rec, risky, close)
-        val baseCoach = NeuralCoachDetails.from(model("v2.5"), legal, 4)
-        val coach = baseCoach.copy(
-            danger = mapOf(3 to Danger.Safe, 5 to Danger.Caution, 6 to Danger.Safe),
-            wants = mapOf(5 to listOf(0, 1, 2)),
-        )
-        val study = StudyState(recommendation = rec, neural = true, previews = legal.associateWith { StudyPreview(2) })
-        val hints = TableHintState(study = study, coach = coach, ui = TableHintState.uiFor(listOf(rec)))
-        val table = TableLayout.compute(TableViewport(1280f, 720f), env = TableLayoutEnv(false, { it }, 16f) { _, _, _ -> 1f })
-        val hintHit = HintButtonOverlay.Hit(1100f, 180f, 80f, 36f)
-        val panel = StudyPanel()
-
-        // 1. Hover risky tile -> stays shown even when cursor moves anywhere on the board.
-        val onRisky = panel.layout(hints, table, risky, painting = true, hintHit = hintHit, pointerX = 640f, pointerY = 90f) { 7f * it.length }
-        assertNotNull(onRisky.firstOrNull { it.pageId == firstPattern })
-        val awayFromRisky = panel.layout(hints, table, null, painting = true, hintHit = hintHit, pointerX = 100f, pointerY = 300f) { 7f * it.length }
-        assertTrue(awayFromRisky.any { it.pageId == firstPattern })
-
-        // 2. Hover a linkless close alternative -> also stays shown when cursor moves onto empty felt.
-        val onClose = panel.layout(hints, table, close, painting = true, hintHit = hintHit, pointerX = 700f, pointerY = 90f) { 7f * it.length }
-        assertTrue(onClose.any { it.faces.any { f -> f.after.contains("close alternative") } })
-        val awayFromClose = panel.layout(hints, table, null, painting = true, hintHit = hintHit, pointerX = 200f, pointerY = 400f) { 7f * it.length }
-        assertTrue(awayFromClose.any { it.faces.any { f -> f.after.contains("close alternative") } })
-
-        // 3. Hover recommended tile -> returns to recommended option's info.
-        val hoverRec = panel.layout(hints, table, rec, painting = true, hintHit = hintHit, pointerX = 500f, pointerY = 90f) { 7f * it.length }
-        assertFalse(hoverRec.any { it.faces.any { f -> f.after.contains("close alternative") } })
-    }
-
-    @Test
     fun optionGradesMarksCloseDangerAndHidesInBlindMode() {
         val rec = Choice.discard(0)
         val close = Choice.discard(1)

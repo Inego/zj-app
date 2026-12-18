@@ -8,6 +8,7 @@ import inego.zungjunggame.engines.nn.actionIndex
 import inego.zungjunggame.render.hint.StudyOverlay
 import inego.zungjunggame.render.hint.TableHintState
 import inego.zungjunggame.render.hint.formatChancePercent
+import inego.zungjunggame.render.hint.expectedWinningTilesInWall
 import inego.zungjunggame.render.hint.goal
 import inego.zungjunggame.render.hint.readyHandSacrifice
 import inego.zungjunggame.render.richtext.TileNotation
@@ -77,6 +78,7 @@ object CoachDiagnostics {
                     append(" wait=${TileNotation.token(wait.tileType)}x${wait.unseen}(self=${wait.score},claim=${wait.claimScore})")
                 }
                 if (choice.kind == ChoiceKind.Discard) {
+                    coach?.expectedWinningTilesInWall(preview)?.let { append(" expectedWinningInWall=${it.rounded()}") }
                     coach?.dealInPercent?.get(choice.tile())?.let {
                         append(" dealIn=${formatChancePercent(it)}(${coach.danger[choice.tile()]})")
                     }
