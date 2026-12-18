@@ -135,7 +135,7 @@ object TouchTileMagnifier {
         var faceCy = Float.NaN
         val rowBottomY: Float
         if (showDiscardFace) {
-            val gap = Fonts.px(16f) + mh * 0.12f
+            val gap = Fonts.px(28f) + mh * 0.12f
             faceCy = (anchorY + mh * 0.5f + gap).coerceIn(
                 mh * 0.5f + margin,
                 (screenH - mh * 0.5f - margin).coerceAtLeast(mh * 0.5f + margin),
