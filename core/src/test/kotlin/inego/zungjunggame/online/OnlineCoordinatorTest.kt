@@ -502,7 +502,7 @@ class OnlineCoordinatorTest {
         hooks.currentKind = SessionKind.Online
         store.slot.set("tbl_42")
 
-        coordinator.abandonRestoredTable()
+        coordinator.onSessionDropped()
 
         assertNull(store.stored)
         assertEquals(1, hooks.port.exits)
@@ -515,7 +515,7 @@ class OnlineCoordinatorTest {
         coordinator.enterOnlineTable("tbl_42")
         hooks.currentKind = SessionKind.Online
 
-        coordinator.abandonRestoredTable()
+        coordinator.onSessionDropped()
 
         assertNotNull(coordinator.onlineHost)
         assertEquals(0, hooks.port.exits)

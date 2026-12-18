@@ -17,7 +17,6 @@ import inego.zungjunggame.runtime.RouteController
 import inego.zungjunggame.runtime.RouteIds
 import inego.zungjunggame.runtime.RouteSpecs
 import inego.zungjunggame.session.SessionRegistry
-import inego.zungjunggame.session.online.ConnectionFailure
 import inego.zungjunggame.ui.RouteUiState
 import inego.zungjunggame.ui.RouteUiValue
 import inego.zungjunggame.ui.stack.OnlineTab
@@ -471,6 +470,7 @@ internal class AppOnlineEffects(
      * at must not refetch because its token changed.
      */
     fun sessionEstablished() {
+        onlineCoordinator.onlineHost?.onSessionChanged()
         if (routes.isOpen(Route.Modal(RouteIds.LEADERBOARD).key)) {
             leaderboardEnter()
         }
@@ -631,31 +631,18 @@ internal class AppOnlineEffects(
         routes.pushModal(RouteIds.NOTICE_POPUP)
     }
 
-    override fun connectCancel() {
-        // Leaving the table reveals the hub on the tab it was entered from; the
-        // table's exit port selects that tab, which re-reads the pool.
-        onlineCoordinator.leaveOnlineTable()
-        routes.removeModal(RouteIds.GAME_MENU)
-    }
+    override fun connectCancel() = returnHome()
 
     override fun connectRetry() {
         onlineCoordinator.onlineHost?.retryConnection()
     }
 
     override fun returnHome() {
-        val authExpired = onlineCoordinator.onlineHost?.connectionFailure ==
-            ConnectionFailure.Authentication
-        // Leaving the table reveals the hub on the tab the table was entered from;
-        // there is no second landing. The table's exit port selects that tab, and
-        // a Shadow Ranked selection re-reads the pool.
         onlineCoordinator.leaveOnlineTable()
         routes.removeModal(RouteIds.GAME_MENU)
-        if (authExpired) {
-            // A dead session has no hub to land on. Expiring it dismisses the hub
-            // the leave just revealed, so the player lands on the main menu, where
-            // Log in lives — the hub is a signed-in surface.
-            accountController.expireSession()
-        }
+        // A real expiry cannot dismiss the hub while a table covers it. Finish
+        // that navigation here without changing the account on a ticket error.
+        if (!accountController.isSignedIn) transitions.dismissHub()
     }
 
     override fun awayResume() {

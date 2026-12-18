@@ -19,6 +19,7 @@ import inego.zungjunggame.net.TablePlayerWire
 import inego.zungjunggame.platform.WebSocketClient
 import inego.zungjunggame.session.hosts.ConnectionStatus
 import inego.zungjunggame.session.hosts.MatchPhase
+import inego.zungjunggame.session.online.ConnectionFailure
 import inego.zungjunggame.session.online.OnlinePlayHost
 import inego.zungjunggame.session.table.DiscardOrigin
 import kotlin.test.Test
@@ -1407,6 +1408,28 @@ class OnlinePlayHostTest {
         assertFalse(left)
         assertTrue(host.reconnectRequired)
         assertEquals(ConnectionStatus.ReconnectRequired, host.connectionStatus)
+    }
+
+    @Test
+    fun lateTicketRejectionUsesAlreadyRotatedAccessOnlyOnce() {
+        var access = "old"
+        val requests = mutableListOf<String>()
+        val host = OnlinePlayHost(
+            tableId = "tbl-123",
+            token = access,
+            wsClient = FakeWebSocketClient(),
+            resolveToken = { access },
+            requestTicket = { _, used, done ->
+                requests.add(used)
+                access = "new"
+                done(Result.failure(TableTicketException(401, "unauthorized")))
+            },
+        )
+        host.onTicketUnauthorized = { error("must not rotate again") }
+        host.reconnect()
+        host.onSessionChanged()
+        assertEquals(listOf("old", "new"), requests)
+        assertEquals(ConnectionFailure.Unreachable, host.connectionFailure)
     }
 
     @Test

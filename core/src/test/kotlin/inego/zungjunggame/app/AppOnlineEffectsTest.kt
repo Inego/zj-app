@@ -3,6 +3,7 @@ package inego.zungjunggame.app
 import inego.zungjunggame.engine.GameConfig
 import inego.zungjunggame.features.online.hub.OnlineHubCodec
 import inego.zungjunggame.features.online.hub.OnlineHubState
+import inego.zungjunggame.net.AuthException
 import inego.zungjunggame.net.AuthLogin
 import inego.zungjunggame.net.AuthSession
 import inego.zungjunggame.net.AuthUser
@@ -24,6 +25,8 @@ import inego.zungjunggame.net.ShadowRankedPoolCounts
 import inego.zungjunggame.net.ShadowRankedPoolWire
 import inego.zungjunggame.net.ShadowRankedStartClient
 import inego.zungjunggame.net.ShadowRankedStartWire
+import inego.zungjunggame.net.TableTicket
+import inego.zungjunggame.net.TableTicketException
 import inego.zungjunggame.online.AccountController
 import inego.zungjunggame.online.FakePlayHost
 import inego.zungjunggame.online.OnlineAwayPort
@@ -41,7 +44,11 @@ import inego.zungjunggame.platform.PresenceScheduler
 import inego.zungjunggame.runtime.RouteController
 import inego.zungjunggame.runtime.RouteIds
 import inego.zungjunggame.runtime.RouteSpecs
+import inego.zungjunggame.session.FakeWebSocketClient
 import inego.zungjunggame.session.SessionRegistry
+import inego.zungjunggame.session.hosts.ConnectionStatus
+import inego.zungjunggame.session.online.ConnectionFailure
+import inego.zungjunggame.session.online.OnlinePlayHost
 import inego.zungjunggame.state.DefaultStateStore
 import inego.zungjunggame.state.InMemoryStateBackend
 import inego.zungjunggame.state.StateSlot
@@ -131,7 +138,7 @@ class AppOnlineEffectsTest {
             { StubComponent(ComponentId(it.key.value)) },
             { RouteSpecs.specFor(it) },
         )
-        private val auth = AuthSession(
+        val auth = AuthSession(
             StateSlot(DefaultStateStore(InMemoryStateBackend()), AuthPersistedSessionKey),
         )
         val sender = RecordingPresenceSender()
@@ -145,7 +152,24 @@ class AppOnlineEffectsTest {
         )
         var platformVisible = true
         val noticeRequests = mutableListOf<String>()
-        private val coordinator = OnlineCoordinator(
+        val tickets = mutableListOf<String>()
+        val refreshes = mutableListOf<(Result<AuthLogin>) -> Unit>()
+        val coordinator: OnlineCoordinator = OnlineCoordinator(
+            hostFactory = { id, token, _, leave ->
+                OnlinePlayHost(
+                    id, token, FakeWebSocketClient(), leave,
+                    resolveToken = { auth.token },
+                    requestTicket = { _, used, done ->
+                        tickets.add(used)
+                        when {
+                            used == "tok" -> done(Result.failure(TableTicketException(401, "expired")))
+                            id == "retired" -> done(Result.failure(TableTicketException(404, "gone")))
+                            else -> done(Result.success(TableTicket("ticket", id, 0)))
+                        }
+                    },
+                )
+            },
+            onTicketUnauthorized = { account.onUnauthorized(it) },
             authSession = auth,
             presenceClient = presence,
             onlineTableId = StateSlot(
@@ -172,13 +196,18 @@ class AppOnlineEffectsTest {
             },
             sessionKind = { SessionKind.Menu },
             tablePort = object : OnlineTablePort {
-                override fun tableJoined(origin: OnlineTab) {}
-                override fun tableExited() {}
+                override fun tableJoined(origin: OnlineTab) = transitions.onlineTable(origin)
+                override fun tableExited() = transitions.dismissTable()
             },
             onRestoreLocalHost = { FakePlayHost() },
         )
         private val routes = RouteController(router)
-        private val account = AccountController(
+        var now = 0L
+        val account: AccountController = AccountController(
+            clock = { now },
+            refreshRequester = { _, done -> refreshes.add(done) },
+            onSessionEstablished = { effects.sessionEstablished() },
+            onSessionDropped = { coordinator.onSessionDropped() },
             authSession = auth,
             presenceClient = presence,
             view = FakeView(),
@@ -198,7 +227,7 @@ class AppOnlineEffectsTest {
             onlineHostSource = { coordinator.onlineHost },
             handSource = { null },
         )
-        val effects = AppOnlineEffects(
+        val effects: AppOnlineEffects = AppOnlineEffects(
             onlineCoordinator = coordinator,
             accountController = account,
             sessionRegistry = registry,
@@ -244,6 +273,72 @@ class AppOnlineEffectsTest {
         fun enterTable(origin: OnlineTab) = transitions.onlineTable(origin)
 
         fun onHub(): Boolean = router.stack.contains(Route.Layer(RouteIds.ONLINE_HUB).key)
+    }
+
+    @Test
+    fun ticketRecoveryThenRetiredTableReturnsToHubWithRotatedLogin() {
+        val env = Env()
+        env.signIn()
+        env.coordinator.enterOnlineTable("retired", origin = OnlineTab.ShadowRanked)
+        val host = assertNotNull(env.coordinator.onlineHost)
+        assertEquals(ConnectionStatus.Reconnecting, host.connectionStatus)
+        assertEquals(1, env.refreshes.size, "the ticket starts recovery on its own")
+        // A heartbeat joining the same recovery must not send a second refresh.
+        env.presence.onUnauthorized?.invoke("tok")
+        val login = AuthLogin("fresh", assertNotNull(env.auth.user), "rotated")
+        env.refreshes.single()(Result.success(login))
+        assertEquals(listOf("tok", "fresh"), env.tickets)
+        assertEquals(ConnectionFailure.TableUnavailable, host.connectionFailure)
+        env.effects.returnHome()
+        assertTrue(env.onHub())
+        assertEquals("fresh", env.auth.token)
+        assertEquals("rotated", env.auth.refreshToken)
+    }
+
+    @Test
+    fun liveTableWaitsForAccountRetryAfterTransientRefreshFailure() {
+        val env = Env()
+        env.signIn()
+        env.coordinator.enterOnlineTable("live")
+        env.refreshes.single()(Result.failure(AuthException("timeout")))
+        val host = assertNotNull(env.coordinator.onlineHost)
+        host.onAppResumed()
+        assertEquals(ConnectionStatus.Reconnecting, host.connectionStatus)
+        assertEquals(listOf("tok"), env.tickets)
+        assertEquals("refresh", env.auth.refreshToken)
+
+        env.now = AccountController.REFRESH_RETRY_MS
+        env.account.tick()
+        val login = AuthLogin("fresh", assertNotNull(env.auth.user), "rotated")
+        env.refreshes[1](Result.success(login))
+        assertEquals(listOf("tok", "fresh"), env.tickets)
+        assertEquals(ConnectionStatus.Connected, host.connectionStatus)
+    }
+
+    @Test
+    fun ticketRecoveryRejectedByAccountReturnsToLogin() {
+        val env = Env()
+        env.signIn()
+        env.coordinator.enterOnlineTable("live")
+        env.refreshes.single()(Result.failure(AuthException("revoked", unauthorized = true)))
+        assertEquals(ConnectionFailure.Authentication, env.coordinator.onlineHost?.connectionFailure)
+        assertEquals(listOf("tok"), env.tickets)
+        env.effects.returnHome()
+        assertFalse(env.onHub())
+        assertFalse(env.auth.isSignedIn)
+    }
+
+    @Test
+    fun leavingDuringRefreshDoesNotReconnectOrClearTheSession() {
+        val env = Env()
+        env.signIn()
+        env.coordinator.enterOnlineTable("live")
+        env.effects.connectCancel()
+        val login = AuthLogin("fresh", assertNotNull(env.auth.user), "rotated")
+        env.refreshes.single()(Result.success(login))
+        assertEquals(listOf("tok"), env.tickets)
+        assertTrue(env.onHub())
+        assertEquals("fresh", env.auth.token)
     }
 
     @Test

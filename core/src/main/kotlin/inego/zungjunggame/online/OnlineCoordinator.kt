@@ -48,6 +48,7 @@ class OnlineCoordinator(
     private val hostFactory: (tableId: String, token: String, startsAway: Boolean, onLeave: () -> Unit) -> OnlinePlayHost = { id, tok, startsAway, onLeave ->
         OnlinePlayHost(id, tok, onLeaveCallback = onLeave, resolveToken = { authSession.token }, initialAway = startsAway)
     },
+    private val onTicketUnauthorized: ((String) -> Unit)? = null,
     private val away: OnlineAwayPort,
     private val sessionKind: () -> SessionKind,
     /** Screen/board surfaces of the live table; see [OnlineTablePort]. */
@@ -362,6 +363,7 @@ class OnlineCoordinator(
         val host = hostFactory(tableId, token, startsAway) {
             onHostExited(generation)
         }
+        host.onTicketUnauthorized = onTicketUnauthorized
         host.onMatchLive = { stopLookingForLiveMatch() }
         onlineHost = host
         rememberTable(tableId)
@@ -416,19 +418,13 @@ class OnlineCoordinator(
         tablePort.tableExited()
     }
 
-    /**
-     * The session this client restored is gone, and the table the boot restored was
-     * never attached: the context stands for a seat this client can no longer ask for,
-     * so it comes down and the hub it was entered from is what is left.
-     *
-     * Only that state is touched. A live match owns its own path — the host's reconnect
-     * and the connect card's sign-in — and a stack that is not `Online` has no table
-     * context to take down. Until this fires, the context is *pending*, not gone: the
-     * boot cannot ask a table endpoint before the access token exists, so a credential
-     * that is still refreshing must not be read as a dead seat.
-     */
-    fun abandonRestoredTable() {
-        if (onlineHost != null) return
+    /** A hosted match keeps its seat. Only an unadopted restored table comes down. */
+    fun onSessionDropped() {
+        val host = onlineHost
+        if (host != null) {
+            host.onSessionChanged()
+            return
+        }
         if (sessionKind() != SessionKind.Online) return
         leaveOnlineTable()
     }

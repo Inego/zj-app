@@ -696,6 +696,7 @@ class AppGraph(
                 onlineTableId = state.onlineTableId,
                 notificationPrefs = NotificationPrefsClient(state.notificationPrefs),
                 onNoticesChanged = { onlineEffects.onNoticesUpdated() },
+                onTicketUnauthorized = { used -> accountController.onUnauthorized(used) },
                 away = onlineAway,
                 sessionKind = { sessionRegistry.kind },
                 tablePort = onlineTablePort,
@@ -795,7 +796,7 @@ class AppGraph(
             // Distinct from log-out: an expiry must not forfeit a live match (the host's
             // reconnect and the connect card own that), but it does mean a restored table
             // that never attached has no session left to adopt it.
-            onSessionDropped = { onlineCoordinator.abandonRestoredTable() },
+            onSessionDropped = { onlineCoordinator.onSessionDropped() },
         )
         // A leaderboard request with a present but invalid token is the same 401 the
         // other authenticated reads report, so it runs the one refresh path.

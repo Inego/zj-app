@@ -73,6 +73,10 @@ class OnlinePlayHost(
      */
     var onMatchLive: (() -> Unit)? = null
 
+    /** Reports the credential actually refused to the shared account refresh gate. */
+    var onTicketUnauthorized: ((String) -> Unit)? = null
+    private var awaitingAccess = false
+
     private val reqCounter = AtomicLong(0L)
 
     val sequencer = PresentationSequencer()
@@ -527,7 +531,8 @@ class OnlinePlayHost(
         reconnect()
     }
 
-    private fun beginTicketConnect(status: ConnectionStatus) {
+    private fun beginTicketConnect(status: ConnectionStatus, allowRefresh: Boolean = true) {
+        awaitingAccess = false
         socketGen += 1
         val gen = socketGen
         reconnectScheduled = false
@@ -539,9 +544,8 @@ class OnlinePlayHost(
             wsClient.close()
         }
         val access = resolveToken()?.takeIf { it.isNotBlank() }
-            ?: token.takeIf { it.isNotBlank() }
         if (access == null) {
-            handleTicketFailure(TableTicketException(401, "Missing access token"))
+            markReconnectRequired(ConnectionFailure.Authentication)
             return
         }
         logOnline("ticket request table=$tableId gen=$gen status=$status")
@@ -552,7 +556,7 @@ class OnlinePlayHost(
                     connectWithTicket(ticket)
                 },
                 onFailure = { err ->
-                    handleTicketFailure(err)
+                    handleTicketFailure(err, access, allowRefresh)
                 },
             )
         }
@@ -600,13 +604,33 @@ class OnlinePlayHost(
         armReconnect()
     }
 
-    private fun handleTicketFailure(err: Throwable) {
+    /** The account either recovered or dropped the session while this ticket waited. */
+    fun onSessionChanged() {
+        if (!awaitingAccess || isDone()) return
+        beginTicketConnect(ConnectionStatus.Reconnecting, allowRefresh = false)
+    }
+
+    private fun handleTicketFailure(err: Throwable, usedAccess: String, allowRefresh: Boolean) {
         connectionStatus = ConnectionStatus.Disconnected
         logOnline("ticket failed table=$tableId: ${err.message}")
         logOnlineError("ticket failed table=$tableId", err)
         if (isDone()) return
         if (err is TableTicketException && err.httpStatus == 401) {
-            markReconnectRequired(ConnectionFailure.Authentication)
+            val current = resolveToken()
+            val recover = onTicketUnauthorized
+            when {
+                current.isNullOrBlank() -> markReconnectRequired(ConnectionFailure.Authentication)
+                // Stop after one recovery. A ticket alone cannot prove session expiry.
+                !allowRefresh -> markReconnectRequired(ConnectionFailure.Unreachable)
+                current != usedAccess -> beginTicketConnect(ConnectionStatus.Reconnecting, allowRefresh = false)
+                recover == null -> markReconnectRequired(ConnectionFailure.Unreachable)
+                else -> {
+                    // Set this before reporting: account recovery may finish synchronously.
+                    awaitingAccess = true
+                    connectionStatus = ConnectionStatus.Reconnecting
+                    recover(usedAccess)
+                }
+            }
             return
         }
         if (err is TableTicketException && err.tableGone) {
