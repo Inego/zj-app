@@ -226,3 +226,13 @@ dependencies {
 jar {
   duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
+
+
+tasks.register('verifyPracticeReplay', JavaExec) {
+  group = 'verification'
+  description = 'Replay the frozen Rust practice traces in the Kotlin engine.'
+  dependsOn testClasses
+  classpath = sourceSets.test.runtimeClasspath
+  mainClass = 'inego.zungjunggame.engine.PracticeReplayParity'
+  args rootProject.file('../zj-server/tests/fixtures/practice').absolutePath
+}
