@@ -29,9 +29,7 @@ import inego.zungjunggame.state.StateKey
  * board restore matches free-play hydrate. Not the authoring format for
  * scenarios.
  *
- * A payload written by an older version is not migrated: its embedded game state
- * used the old meld layout, so [decode] accepts only [version] and a mid-lesson
- * save from an older build falls back to the key's default.
+ * The v14 migration preserves shared walls. Earlier meld layouts are unsupported.
  */
 object TutorialSessionSnapshotSchema : Schema<TutorialSessionSnapshot> {
     /**
@@ -52,8 +50,10 @@ object TutorialSessionSnapshotSchema : Schema<TutorialSessionSnapshot> {
      *   state; a v12 payload still decodes, its TOC fields discarded.
      * v14: the embedded game state's player melds became an ordered exposure log
      *   ([SessionSnapshotSchema] v7); older payloads predate that layout and drop.
+     * v15: wall mode and personal quarter cursors.
      */
-    override val version: Int = 14
+    override val version: Int = 15
+    override val migrations = listOf(SessionSnapshotSchema.sharedWallMigration(14))
 
     private const val MAGIC: Int = 0x5A4A5431 // "ZJT1"
 
@@ -78,6 +78,7 @@ object TutorialSessionSnapshotSchema : Schema<TutorialSessionSnapshot> {
             d.writeBoolean(value.quizAwaitingAdvance)
             writeQuizInteraction(d, value.quizInteraction)
             writeWallBuildDeals(d, value.wallBuildDeals)
+            SessionSnapshotSchema.writeWallCursor(d, value.game)
         }
         return out.toByteArray()
     }
@@ -110,6 +111,7 @@ object TutorialSessionSnapshotSchema : Schema<TutorialSessionSnapshot> {
                 val quizAwaitingAdvance = d.readBoolean()
                 val quizInteraction = readQuizInteraction(d)
                 val wallBuildDeals = readWallBuildDeals(d)
+                SessionSnapshotSchema.readWallCursor(d, game)
                 TutorialSessionSnapshot(
                     lessonId = lessonId,
                     stepIndex = stepIndex,

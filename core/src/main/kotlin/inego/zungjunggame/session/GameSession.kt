@@ -2,6 +2,7 @@ package inego.zungjunggame.session
 
 import inego.zungjunggame.ui.stack.SessionKind
 import inego.zungjunggame.engine.GameState
+import inego.zungjunggame.engine.WallMode
 import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.SessionScoreTable
@@ -144,7 +145,7 @@ class GameSession(
         val old = state ?: return DealResult.Inactive
         if (old.isTerminal()) return DealResult.Inactive
         choiceRng = Random(dealSeed xor CHOICE_RNG_MIX)
-        _state = GameState.generateRandom(Random(dealSeed), old.eastSeat, old.allowChickenHands)
+        _state = GameState.fromWallOrder(old.wall, old.eastSeat, old.allowChickenHands, old.wallMode)
         syncMatchContext()
         persist()
         return DealResult.Dealt(restored = false)
@@ -167,6 +168,7 @@ class GameSession(
         _state = GameState.generateRandom(
             Random(dealSeed),
             eastSeat = nextEastSeat,
+            wallMode = WallMode.PERSONAL,
             allowChickenHands = gameConfig.rules.allowChickenHands,
         )
         // Next hand: dealer / East advances to the next seat.

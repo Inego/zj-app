@@ -10,8 +10,12 @@ import kotlin.random.Random
  */
 class GameState {
     // --- wall ----------------------------------------------------------
-    val wall = IntArray(WALL_SIZE)
-    var liveWallSize: Int = 0
+    internal val drawWall = DrawWall()
+    val wall get() = drawWall.order
+    val wallMode get() = drawWall.mode
+    var liveWallSize: Int
+        get() = drawWall.remaining
+        internal set(value) = drawWall.resetShared(value)
     val publicHistory = PublicHandHistory()
 
     // --- per-player ----------------------------------------------------
@@ -134,8 +138,7 @@ class GameState {
      * Used by Monte Carlo playouts that reuse a working [GameState].
      */
     fun copyFrom(source: GameState) {
-        System.arraycopy(source.wall, 0, wall, 0, WALL_SIZE)
-        liveWallSize = source.liveWallSize
+        drawWall.copyFrom(source.drawWall)
         publicHistory.restore(source.publicHistory.complete, source.publicHistory.events)
         for (p in 0 until NUM_PLAYERS) {
             players[p].copyFrom(source.players[p])
@@ -192,7 +195,7 @@ class GameState {
      */
     fun hydrateFrom(layout: GameStateLayout) {
         System.arraycopy(layout.wall, 0, wall, 0, WALL_SIZE)
-        liveWallSize = layout.liveWallSize
+        drawWall.restore(layout.liveWallSize, layout.personalCursor)
         publicHistory.restore(complete = false)
         for (p in 0 until NUM_PLAYERS) {
             val pl = layout.players[p]
@@ -402,6 +405,7 @@ class GameState {
     fun applyChoiceWithUndo(choice: Choice): GameStateUndo {
         val undo = GameStateUndo()
         undo.liveWallSize = liveWallSize
+        undo.personalCursor = drawWall.snapshot()
         undo.publicHistorySize = publicHistory.events.size
         undo.lastDiscarder = lastDiscarder
         undo.lastDiscarded = lastDiscarded
@@ -481,7 +485,7 @@ class GameState {
             }
         }
 
-        liveWallSize = undo.liveWallSize
+        drawWall.restore(undo.liveWallSize, undo.personalCursor)
         publicHistory.truncate(undo.publicHistorySize)
         lastDiscarder = undo.lastDiscarder
         lastDiscarded = undo.lastDiscarded
@@ -830,11 +834,8 @@ class GameState {
     }
 
     private fun drawWallTileToPlayer(player: Int, undo: GameStateUndo? = null) {
-        check(liveWallSize > 0)
-        val drawIndex = LIVE_WALL_DRAWABLE_SIZE - liveWallSize
-        val tile = wall[drawIndex]
+        val tile = drawWall.draw(player)
         addConcealedTile(player, tile, undo)
-        --liveWallSize
         lastDrawnTile = tile
         lastDrawnPlayer = player
         // The draw that empties the live wall is the seabed (9.1.1 / riverbed 9.1.2).
@@ -1283,8 +1284,8 @@ class GameState {
         /**
          * Deal a new hand from a fixed wall order (draw sequence).
          *
-         * [wallOrder] is the full [WALL_SIZE]-tile multiset in the order draws will
-         * consume it: index 0 is the first draw, then 1, 2, … (see [drawWallTileToPlayer]).
+         * [wallOrder] contains all [WALL_SIZE] tiles. Shared orders are sequential.
+         * Personal orders store the four original seat quarters, then the dead wall.
          * Opening deal takes 13 tiles for seats 0..3 in order, then one extra for East.
          *
          * Used for scripted tutorial deals and tests. Validates the multiset once at
@@ -1300,6 +1301,7 @@ class GameState {
             wallOrder: IntArray,
             eastSeat: Int = 0,
             allowChickenHands: Boolean = false,
+            wallMode: WallMode = WallMode.SHARED,
         ): GameState {
             requireValidWallOrder(wallOrder)
             val dealer = ((eastSeat % NUM_PLAYERS) + NUM_PLAYERS) % NUM_PLAYERS
@@ -1307,6 +1309,8 @@ class GameState {
             gs.eastSeat = dealer
             gs.allowChickenHands = allowChickenHands
             System.arraycopy(wallOrder, 0, gs.wall, 0, WALL_SIZE)
+            val cursor = if (wallMode == WallMode.PERSONAL) WallCursor.opening() else null
+            gs.drawWall.restore(LIVE_WALL_DRAWABLE_SIZE, cursor)
             dealOpeningHand(gs, dealer)
             return gs
         }
@@ -1434,10 +1438,9 @@ class GameState {
          */
         private fun requireValidLayoutMultiset(layout: GameStateLayout) {
             val counts = IntArray(NUM_TILE_TYPES)
-            val drawIndex = LIVE_WALL_DRAWABLE_SIZE - layout.liveWallSize
-            require(drawIndex in 0..LIVE_WALL_DRAWABLE_SIZE) {
-                "drawIndex $drawIndex from liveWallSize ${layout.liveWallSize}"
-            }
+            val source = DrawWall()
+            source.restore(layout.liveWallSize, layout.personalCursor)
+            if (layout.personalCursor != null) requireValidWallOrder(layout.wall)
             for (i in 0 until WALL_SIZE) {
                 val tile = layout.wall[i]
                 require(tile in 0 until NUM_TILE_TYPES) {
@@ -1445,7 +1448,7 @@ class GameState {
                 }
             }
             // Undrawn live wall + dead wall still in the wall array.
-            for (i in drawIndex until WALL_SIZE) {
+            source.forEachUndrawn(includeDead = true) { i ->
                 counts[layout.wall[i]]++
             }
             for (p in 0 until NUM_PLAYERS) {
@@ -1525,6 +1528,7 @@ class GameState {
             rng: Random = Random(System.nanoTime()),
             eastSeat: Int = 0,
             allowChickenHands: Boolean = false,
+            wallMode: WallMode = WallMode.SHARED,
         ): GameState {
             val wall = IntArray(WALL_SIZE)
             System.arraycopy(CANONICAL_WALL, 0, wall, 0, WALL_SIZE)
@@ -1537,7 +1541,7 @@ class GameState {
                 wall[j] = tmp
             }
 
-            return fromWallOrder(wall, eastSeat = eastSeat, allowChickenHands = allowChickenHands)
+            return fromWallOrder(wall, eastSeat, allowChickenHands, wallMode)
         }
 
         /**
@@ -1549,7 +1553,6 @@ class GameState {
             for (p in 0 until NUM_PLAYERS) gs.discards[p].clear()
             gs.initializeUnknownTileCounts()
             gs.publicHistory.restore(complete = true)
-            gs.liveWallSize = LIVE_WALL_DRAWABLE_SIZE
 
             for (player in 0 until NUM_PLAYERS) {
                 repeat(13) { gs.drawWallTileToPlayer(player) }

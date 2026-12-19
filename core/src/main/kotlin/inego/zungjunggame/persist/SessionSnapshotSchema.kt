@@ -5,6 +5,7 @@ import inego.zungjunggame.engine.Choice
 import inego.zungjunggame.engine.ChoiceKind
 import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.GameState
+import inego.zungjunggame.engine.WallCursor
 import inego.zungjunggame.engine.GameStateLayout
 import inego.zungjunggame.engine.HandScoreComponent
 import inego.zungjunggame.engine.HandScoreRow
@@ -53,8 +54,9 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
      * v9: hint mode, the payload's tail field (v8 migrates as Standard bot).
      * v10: fastBots flag, the payload's tail field (v9 migrates as false).
      * v11: public hand history (v10 migrates with incomplete history).
+     * v12: wall mode and personal quarter cursors.
      */
-    override val version: Int = 11
+    override val version: Int = 12
 
     private const val MAGIC: Int = 0x5A4A5331 // "ZJS1"
 
@@ -75,6 +77,7 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
             d.writeUTF(value.hintMode.id)
             d.writeBoolean(value.fastBots)
             writePublicHistory(d, value.game.publicHistory)
+            writeWallCursor(d, value.game)
         }
         return out.toByteArray()
     }
@@ -117,7 +120,38 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
                 MigrationResult.Migrated(migrated)
             }
         },
+        sharedWallMigration(11),
     )
+
+    // Both codecs append the wall tag after the old payload. Legacy hands
+    // already contain their full shared order and remaining count.
+    internal fun sharedWallMigration(previous: Int) = Migration { from, bytes ->
+        if (from != previous || bytes.size < 8) MigrationResult.Drop
+        else appendTailBoolean(bytes, false, previous + 1)
+    }
+
+    internal fun writeWallCursor(d: DataOutputStream, game: GameState) {
+        val cursor = game.drawWall.snapshot()
+        d.writeBoolean(cursor != null)
+        if (cursor != null) {
+            writeIntArray(d, cursor.front)
+            writeIntArray(d, cursor.back)
+        }
+    }
+
+    internal fun readWallCursor(d: DataInputStream, game: GameState) {
+        when (d.readUnsignedByte()) {
+            0 -> return
+            1 -> {
+                val front = IntArray(NUM_PLAYERS)
+                val back = IntArray(NUM_PLAYERS)
+                readIntArrayInto(d, front)
+                readIntArrayInto(d, back)
+                game.drawWall.restore(game.liveWallSize, WallCursor(front, back))
+            }
+            else -> throw IllegalArgumentException("Unknown wall mode")
+        }
+    }
 
     private fun appendTailUtf(bytes: ByteArray, value: String, targetVersion: Int): MigrationResult {
         val out = ByteArrayOutputStream(bytes.size + 2 + value.length)
@@ -161,6 +195,7 @@ object SessionSnapshotSchema : Schema<SessionSnapshot> {
                 val hintMode = HintMode.fromId(d.readUTF())
                 val fastBots = d.readBoolean()
                 readPublicHistory(d, game.publicHistory)
+                readWallCursor(d, game)
                 SessionSnapshot(
                     scoreRows = scoreRows,
                     game = game,

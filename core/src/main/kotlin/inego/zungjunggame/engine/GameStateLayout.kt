@@ -106,6 +106,7 @@ class GameStateLayout(
     val seabedPlayer: Int = -1,
     /** See [GameState.handEnded]. A win always ends the hand, hence the default. */
     val handEnded: Boolean = handScore > 0,
+    val personalCursor: WallCursor? = null,
 ) {
     val wall: IntArray = wall.copyOf()
     val players: Array<PlayerLayout> = Array(NUM_PLAYERS) { players[it] }
@@ -151,6 +152,7 @@ class GameStateLayout(
         /** Snapshot a live [GameState] (arrays are copied). */
         fun from(state: GameState): GameStateLayout = GameStateLayout(
             wall = state.wall,
+            personalCursor = state.drawWall.snapshot(),
             liveWallSize = state.liveWallSize,
             players = Array(NUM_PLAYERS) { PlayerLayout.from(state.players[it]) },
             unknownTileCountsByPlayer = state.unknownTileCountsByPlayer,

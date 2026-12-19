@@ -272,6 +272,7 @@ class EvEngine(
 
         val work = if (needsKongWork) {
             kongWork.copyFrom(state)
+            kongWork.sampleHiddenTiles(actor)
             kongWork
         } else {
             null

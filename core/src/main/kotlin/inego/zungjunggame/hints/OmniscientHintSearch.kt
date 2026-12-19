@@ -998,12 +998,7 @@ class OmniscientHintSearch(
         val concealed = openMelds == 0
 
         liveCounts.fill(0)
-        val wall = state.wall
-        val liveWall = state.liveWallSize
-        for (i in 0 until liveWall) {
-            val t = wall[i]
-            if (t in 0 until NUM_TILE_TYPES) liveCounts[t]++
-        }
+        state.drawWall.forEachUndrawn(includeDead = false) { liveCounts[state.wall[it]]++ }
         for (p in 0 until NUM_PLAYERS) {
             val c = state.players[p].concealed
             for (t in 0 until NUM_TILE_TYPES) liveCounts[t] += c[t]
@@ -1582,9 +1577,7 @@ class OmniscientHintSearch(
         ) {
             return false
         }
-        for (i in 0 until a.liveWallSize) {
-            if (a.wall[i] != b.wall[i]) return false
-        }
+        if (!a.drawWall.sameFuture(b.drawWall)) return false
         for (p in 0 until NUM_PLAYERS) {
             val pa = a.players[p]
             val pb = b.players[p]

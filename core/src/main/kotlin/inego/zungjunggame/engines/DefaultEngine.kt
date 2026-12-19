@@ -1002,6 +1002,7 @@ class DefaultEngine(
 
             val work = if (needsWork) {
                 kongWork.copyFrom(state)
+                kongWork.sampleHiddenTiles(actor)
                 kongWork
             } else {
                 null

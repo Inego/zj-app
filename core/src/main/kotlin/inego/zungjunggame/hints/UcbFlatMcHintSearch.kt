@@ -48,7 +48,7 @@ class UcbFlatMcHintSearch(
     /** Working buffers owned by the worker thread (created on start). */
     private var choices: Array<Choice> = emptyArray()
     private var arms: Array<McHintArmStats> = emptyArray()
-    private var rootAfterChoice: Array<GameState> = emptyArray()
+    private lateinit var root: GameState
     private var totalPlayouts: Int = 0
 
     val isRunning: Boolean
@@ -74,28 +74,29 @@ class UcbFlatMcHintSearch(
         val rootCopy = liveState.copy()
         val choiceArr = rootChoices.toTypedArray()
         val armArr = Array(choiceArr.size) { McHintArmStats() }
-        val afterArr = Array(choiceArr.size) { GameState() }
         val determinizer = UnknownTileDeterminizer()
         // Clone so the worker's rank scratch/cache never races the UI engine.
         val playout = McPlayoutRunner(engine.clone())
         val work = GameState()
         val rng = Random(rngSeed)
 
-        // Prepare post-choice roots once (on caller thread — small, deterministic apply).
+        // Probe terminal actions on a sample so even a kong cannot read a real draw.
+        val probe = rootCopy.copy()
+        determinizer.determinize(probe, humanSeat, rng)
         val terminalScorer = McPlayoutRunner(engine)
         for (i in choiceArr.indices) {
-            afterArr[i].copyFrom(rootCopy)
-            afterArr[i].applyChoice(choiceArr[i])
-            if (afterArr[i].isTerminal()) {
+            work.copyFrom(probe)
+            work.applyChoice(choiceArr[i])
+            if (work.isTerminal()) {
                 armArr[i].terminalRoot = true
-                val r = terminalScorer.terminalResult(afterArr[i], humanSeat)
+                val r = terminalScorer.terminalResult(work, humanSeat)
                 armArr[i].record(r.scoreDelta, r.won, r.handValue)
             }
         }
 
         choices = choiceArr
         arms = armArr
-        rootAfterChoice = afterArr
+        root = rootCopy
         totalPlayouts = armArr.count { it.terminalRoot }
         publishSnapshot()
 
@@ -196,8 +197,9 @@ class UcbFlatMcHintSearch(
         work: GameState,
         rng: Random,
     ) {
-        work.copyFrom(rootAfterChoice[armIndex])
+        work.copyFrom(root)
         determinizer.determinize(work, humanSeat, rng)
+        work.applyChoice(choices[armIndex])
         val r = playout.runToTerminal(work, humanSeat)
         arms[armIndex].record(r.scoreDelta, r.won, r.handValue)
         totalPlayouts++

@@ -1,6 +1,7 @@
 package inego.zungjunggame.tutorial
 
 import inego.zungjunggame.engine.GameState
+import inego.zungjunggame.engine.WallMode
 import inego.zungjunggame.engine.GameStateLayout
 
 /**
@@ -13,11 +14,12 @@ sealed class ScenarioLayoutSpec {
         val wall: IntArray,
         val eastSeat: Int = 0,
         val allowChickenHands: Boolean = false,
+        val wallMode: WallMode = WallMode.SHARED,
     ) : ScenarioLayoutSpec() {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is WallOrder) return false
-            return eastSeat == other.eastSeat &&
+            return wallMode == other.wallMode && eastSeat == other.eastSeat &&
                 allowChickenHands == other.allowChickenHands &&
                 wall.contentEquals(other.wall)
         }
@@ -26,7 +28,7 @@ sealed class ScenarioLayoutSpec {
             var result = wall.contentHashCode()
             result = 31 * result + eastSeat
             result = 31 * result + allowChickenHands.hashCode()
-            return result
+            return 31 * result + wallMode.hashCode()
         }
     }
 
@@ -43,6 +45,7 @@ sealed class ScenarioLayoutSpec {
     fun materialize(): GameState = when (this) {
         is WallOrder -> GameState.fromWallOrder(
             wallOrder = wall,
+            wallMode = wallMode,
             eastSeat = eastSeat,
             allowChickenHands = allowChickenHands,
         )

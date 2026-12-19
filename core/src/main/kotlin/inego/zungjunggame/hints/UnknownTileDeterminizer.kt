@@ -2,7 +2,6 @@ package inego.zungjunggame.hints
 
 import inego.zungjunggame.engine.DEAD_WALL_SIZE
 import inego.zungjunggame.engine.GameState
-import inego.zungjunggame.engine.LIVE_WALL_DRAWABLE_SIZE
 import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.engine.WALL_SIZE
@@ -15,7 +14,7 @@ import kotlin.random.Random
  * remaining live + dead wall are unknown. This shuffles that multiset and
  * rewrites those slots in place. Public info (observer hand, open melds,
  * rivers, pending discard) is preserved. [GameState.unknownTileCountsByPlayer]
- * is left unchanged (information structure is the same).
+ * is rebuilt for each sampled opponent.
  *
  * Reuses an internal tile pool to avoid per-call allocations.
  */
@@ -31,32 +30,14 @@ class UnknownTileDeterminizer {
     fun determinize(state: GameState, observerSeat: Int, rng: Random) {
         require(observerSeat in 0 until NUM_PLAYERS)
 
-        val firstWallSlot = LIVE_WALL_DRAWABLE_SIZE - state.liveWallSize
-        // Remaining live draws + full dead wall (never drawn under current rules).
-        check(firstWallSlot in 0..LIVE_WALL_DRAWABLE_SIZE)
-        check(firstWallSlot + state.liveWallSize + DEAD_WALL_SIZE == WALL_SIZE)
-
+        // Canonical order makes a seeded sample independent of hidden allocation.
+        val unknown = state.unknownTileCountsByPlayer[observerSeat]
         var poolSize = 0
-
-        for (i in firstWallSlot until WALL_SIZE) {
-            pool[poolSize++] = state.wall[i]
-        }
-
+        for (t in unknown.indices) repeat(unknown[t]) { pool[poolSize++] = t }
         for (p in 0 until NUM_PLAYERS) {
-            if (p == observerSeat) {
-                handSizes[p] = 0
-                continue
-            }
-            var size = 0
-            val concealed = state.players[p].concealed
-            for (t in 0 until NUM_TILE_TYPES) {
-                val c = concealed[t]
-                if (c <= 0) continue
-                repeat(c) { pool[poolSize++] = t }
-                size += c
-            }
-            handSizes[p] = size
+            handSizes[p] = if (p == observerSeat) 0 else state.players[p].concealed.sum()
         }
+        require(poolSize == handSizes.sum() + state.liveWallSize + DEAD_WALL_SIZE)
 
         // Fisher–Yates
         for (i in poolSize - 1 downTo 1) {
@@ -75,13 +56,17 @@ class UnknownTileDeterminizer {
             for (k in 0 until n) {
                 ps.concealed[pool[idx++]]++
             }
+            for (t in 0 until NUM_TILE_TYPES) {
+                state.unknownTileCountsByPlayer[p][t] =
+                    unknown[t] + state.players[observerSeat].concealed[t] - ps.concealed[t]
+            }
             // Force active-tile cache rebuild on next ensure.
             ps.activeConcealedTileCount = -1
             // Invalidate hu-score caches for this seat (revision mismatch).
             state.handRevisions[p]++
         }
 
-        for (i in firstWallSlot until WALL_SIZE) {
+        state.drawWall.forEachUndrawn(includeDead = true) { i ->
             state.wall[i] = pool[idx++]
         }
         check(idx == poolSize) {

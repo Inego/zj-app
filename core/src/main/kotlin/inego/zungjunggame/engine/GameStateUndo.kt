@@ -51,6 +51,7 @@ class HuScoreCacheEntry {
 class GameStateUndo {
     var publicHistorySize: Int = 0
     var liveWallSize: Int = 0
+    internal var personalCursor: WallCursor? = null
     var lastDiscarder: Int = -1
     var lastDiscarded: Int = -1
     var lastDrawnTile: Int = -1
