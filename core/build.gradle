@@ -74,6 +74,9 @@ tasks.named('test') {
     .withPropertyName('i18nAssets')
     .withPathSensitivity(PathSensitivity.RELATIVE)
 
+  // Task 2.2 golden parity: -PreverseGolden=<kotlin-golden.json>; absent = tests skip.
+  systemProperty 'zj.reverseGolden', providers.gradleProperty('reverseGolden').getOrElse('')
+
   testLogging {
     events "failed", "skipped"
     exceptionFormat = "full"

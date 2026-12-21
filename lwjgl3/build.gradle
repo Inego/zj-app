@@ -280,6 +280,10 @@ run {
 
 test {
   jvmArgs += "--enable-native-access=ALL-UNNAMED"
+  // Task 2.2 ORT parity: -PreverseGolden=<kotlin-golden.json> -PreverseOnnxDir=<fp16w dir>;
+  // absent = tests skip.
+  systemProperty 'zj.reverseGolden', providers.gradleProperty('reverseGolden').getOrElse('')
+  systemProperty 'zj.reverseOnnxDir', providers.gradleProperty('reverseOnnxDir').getOrElse('')
 }
 
 jar {
