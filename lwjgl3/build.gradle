@@ -286,6 +286,9 @@ test {
   systemProperty 'zj.reverseOnnxDir', providers.gradleProperty('reverseOnnxDir').getOrElse('')
   systemProperty 'zj.reverseItems', providers.gradleProperty('reverseItems').getOrElse('')
   systemProperty 'zj.zjpracticeBin', providers.gradleProperty('zjpracticeBin').getOrElse('')
+  // Task 3.1 exercise e2e live-opponent leg: -PcoachOnnx=<v3-xl-coach-fp16w.onnx>;
+  // absent falls back to the default onnx-models path when present.
+  systemProperty 'zj.coachOnnx', providers.gradleProperty('coachOnnx').getOrElse('')
 }
 
 jar {
