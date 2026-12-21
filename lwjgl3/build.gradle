@@ -284,6 +284,8 @@ test {
   // absent = tests skip.
   systemProperty 'zj.reverseGolden', providers.gradleProperty('reverseGolden').getOrElse('')
   systemProperty 'zj.reverseOnnxDir', providers.gradleProperty('reverseOnnxDir').getOrElse('')
+  systemProperty 'zj.reverseItems', providers.gradleProperty('reverseItems').getOrElse('')
+  systemProperty 'zj.zjpracticeBin', providers.gradleProperty('zjpracticeBin').getOrElse('')
 }
 
 jar {
