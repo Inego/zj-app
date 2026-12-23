@@ -274,6 +274,12 @@ run {
   jvmArgs += desktopCrashJvmArgs
   systemProperty 'zj.nnTiming', providers.gradleProperty('nnTiming').getOrElse('false')
   systemProperty 'zj.coachLog', providers.gradleProperty('coachLog').getOrElse('true')
+  // Pattern Practice's reverse graphs are bundled Desktop resources
+  // (src/main/resources/reverse/), like the main NN model: a plain run needs
+  // no parameter. -PreverseOnnxDir=<dir> (or ZJ_REVERSE_ONNX_DIR) still
+  // overrides the bundle for local model swaps.
+  def reverseOnnxDir = providers.gradleProperty('reverseOnnxDir').getOrElse('').trim()
+  if (reverseOnnxDir) systemProperty 'zj.reverseOnnxDir', reverseOnnxDir
   if (desktopDataDir) args("--data-dir=${desktopDataDir}".toString())
   if (os.contains('mac')) jvmArgs += "-XstartOnFirstThread"
 }

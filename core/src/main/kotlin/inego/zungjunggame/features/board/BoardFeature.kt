@@ -29,6 +29,7 @@ object BoardFeature {
     private val CONTEXT_IDS = listOf(
         RouteIds.LOCAL_BOARD,
         RouteIds.ONLINE_TABLE,
+        RouteIds.PRACTICE_BOARD,
     )
     private val OVERLAY_IDS = listOf(
         RouteIds.TUTORIAL_LESSON,

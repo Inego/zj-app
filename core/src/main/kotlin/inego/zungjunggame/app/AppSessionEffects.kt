@@ -77,15 +77,21 @@ internal class AppSessionEffects(
     }
 
     override fun hint() {
-        freePlayPresenter.highlightEngineHint(hand)
+        if (kind == SessionKind.Practice) {
+            practiceHint()
+        } else {
+            freePlayPresenter.highlightEngineHint(hand)
+        }
     }
 
     override fun aiAssist() {
-        freePlayHost.aiAssistHuman(hand)
+        if (kind == SessionKind.FreePlay) {
+            freePlayHost.aiAssistHuman(hand)
+        }
     }
 
     override fun requestNextHand() {
-        if (kind == SessionKind.Online) {
+        if (kind == SessionKind.Online || kind == SessionKind.Practice) {
             sessionRegistry.playHost.requestNextHand()
         } else {
             freePlayHost.requestNextHand(hand)
@@ -150,6 +156,9 @@ internal class AppSessionEffects(
                 refreshAccount()
                 onlineCoordinator.parkOnlineTable()
             }
+            // Practice owns no persisted session: leaving drops the exercise
+            // and generation, and the pop below takes the board with it.
+            SessionKind.Practice -> leavePractice()
             SessionKind.Menu -> Unit
         }
         // Leaving a context for the main menu *is* popping back to the floor.
@@ -192,6 +201,12 @@ internal class AppSessionEffects(
 
     /** Live lesson exit, resolved by the graph (`SessionKind.Tutorial` only). */
     internal var exitTutorial: () -> Unit = {}
+
+    /** Practice exit, resolved by the graph (`SessionKind.Practice` only). */
+    internal var leavePractice: () -> Unit = {}
+
+    /** Practice reference hint, resolved by the graph (`SessionKind.Practice` only). */
+    internal var practiceHint: () -> Unit = {}
 
     /** Drop the shared confirm card; the question leaves with the route that carried it. */
     internal fun dismissConfirm() {
@@ -238,7 +253,7 @@ internal class AppSessionEffects(
 
         if (visualId >= 0) table.preferVisualForNextMatch(visualId)
         if (!activePlayHost.submitDiscard(tileType, null, isDrawn)) return false
-        if (onlineCoordinator.onlineHost == null) freePlayHost.onHumanBoardApplied()
+        if (kind == SessionKind.FreePlay) freePlayHost.onHumanBoardApplied()
         return true
     }
 
@@ -248,7 +263,7 @@ internal class AppSessionEffects(
         val view = activePlayHost.tableView ?: return false
         if (!view.isHumanInteractiveTurn) return false
         if (!activePlayHost.submitChoice(choice)) return false
-        if (onlineCoordinator.onlineHost == null) freePlayHost.onHumanBoardApplied()
+        if (kind == SessionKind.FreePlay) freePlayHost.onHumanBoardApplied()
         return true
     }
 }

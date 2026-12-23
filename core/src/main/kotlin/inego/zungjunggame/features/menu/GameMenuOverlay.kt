@@ -40,6 +40,7 @@ enum class MenuContext {
     LocalGame,
     Tutorial,
     OnlinePlay,
+    Practice,
     ;
 
     companion object {
@@ -48,6 +49,7 @@ enum class MenuContext {
             SessionKind.FreePlay -> LocalGame
             SessionKind.Tutorial -> Tutorial
             SessionKind.Online -> OnlinePlay
+            SessionKind.Practice -> Practice
         }
     }
 }
@@ -290,6 +292,10 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
         Players,
         /** Permanently leave a running online table (confirmed). */
         Forfeit,
+        /** Open the Pattern Practice setup card (root menu). */
+        PatternPractice,
+        /** Restart the current practice hand (practice menu). */
+        PracticeRestart,
         /** Leave the current child context and return to the root menu. */
         ExitToMainMenu,
         /** Dismiss the chrome card over a running context; its top-right ✕. */
@@ -1330,6 +1336,9 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
             showExit: Boolean = canExit(),
             /** Whether an account is signed in; **Play online** needs one. */
             signedIn: Boolean = false,
+            /** Whether this build has the reverse-generation backend installed. */
+            showPatternPractice: Boolean =
+                inego.zungjunggame.practice.ReverseBackendProvider.enabled,
         ): List<MenuItem> = buildList {
             when (context) {
                 MenuContext.Root -> {
@@ -1340,6 +1349,9 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                     add(MenuItem(Action.Players, L10n.get("menu.online"), enabled = signedIn))
                     add(MenuItem(Action.PlayAgainstBots, L10n.get("menu.play_against_bots")))
                     add(MenuItem(Action.Tutorial, L10n.get("menu.tutorial")))
+                    if (showPatternPractice) {
+                        add(MenuItem(Action.PatternPractice, L10n.get("menu.pattern_practice")))
+                    }
                     addSharedUtilityRows()
                     add(MenuItem(Action.About, L10n.get("menu.about")))
                     if (showExit) {
@@ -1364,6 +1376,12 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }
                 MenuContext.Tutorial -> {
+                    addSharedUtilityRows()
+                    add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
+                }
+                MenuContext.Practice -> {
+                    add(MenuItem(Action.PatternPractice, L10n.get("practice.change_patterns")))
+                    add(MenuItem(Action.PracticeRestart, L10n.get("practice.restart")))
                     addSharedUtilityRows()
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }

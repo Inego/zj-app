@@ -55,6 +55,52 @@ object PatternCatalog {
 
     val SUPPORTED: Set<String> = ALL.toSet()
 
+    /**
+     * Base points per pattern, mirroring `ScoringDetail` (the value served
+     * for [VALUE_HONOR_SETS] is per set). Display data for pickers; scoring
+     * itself always comes from the scoring engine.
+     */
+    val BASE_POINTS: Map<String, Int> = mapOf(
+        PatternIds.ALL_SEQUENCES to 5,
+        PatternIds.CONCEALED_HAND to 5,
+        PatternIds.NO_TERMINALS to 5,
+        PatternIds.MIXED_ONE_SUIT to 40,
+        PatternIds.PURE_ONE_SUIT to 80,
+        PatternIds.NINE_GATES to 480,
+        PatternIds.VALUE_HONOR_SETS to 10,
+        PatternIds.SMALL_THREE_DRAGONS to 40,
+        PatternIds.BIG_THREE_DRAGONS to 130,
+        PatternIds.SMALL_THREE_WINDS to 30,
+        PatternIds.BIG_THREE_WINDS to 120,
+        PatternIds.SMALL_FOUR_WINDS to 320,
+        PatternIds.BIG_FOUR_WINDS to 400,
+        PatternIds.ALL_HONORS to 320,
+        PatternIds.ALL_TRIPLETS to 30,
+        PatternIds.TWO_CONCEALED_TRIPLETS to 5,
+        PatternIds.THREE_CONCEALED_TRIPLETS to 30,
+        PatternIds.FOUR_CONCEALED_TRIPLETS to 125,
+        PatternIds.ONE_KONG to 5,
+        PatternIds.TWO_KONGS to 20,
+        PatternIds.THREE_KONGS to 120,
+        PatternIds.FOUR_KONGS to 480,
+        PatternIds.TWO_IDENTICAL_SEQUENCES to 10,
+        PatternIds.TWO_IDENTICAL_SEQUENCES_TWICE to 60,
+        PatternIds.THREE_IDENTICAL_SEQUENCES to 120,
+        PatternIds.FOUR_IDENTICAL_SEQUENCES to 480,
+        PatternIds.THREE_SIMILAR_SEQUENCES to 35,
+        PatternIds.SMALL_THREE_SIMILAR_TRIPLETS to 30,
+        PatternIds.THREE_SIMILAR_TRIPLETS to 120,
+        PatternIds.NINE_TILE_STRAIGHT to 40,
+        PatternIds.THREE_CONSECUTIVE_TRIPLETS to 100,
+        PatternIds.FOUR_CONSECUTIVE_TRIPLETS to 200,
+        PatternIds.MIXED_LESSER_TERMINALS to 40,
+        PatternIds.PURE_LESSER_TERMINALS to 50,
+        PatternIds.MIXED_GREATER_TERMINALS to 100,
+        PatternIds.PURE_GREATER_TERMINALS to 400,
+        PatternIds.THIRTEEN_TERMINALS to 160,
+        PatternIds.SEVEN_PAIRS to 30,
+    )
+
     /** Patterns at/above the listed-limit threshold: when present they are
      *  the only scoring component (ScoringDetail ScoreBuildState), so they
      *  cannot be combined with any other goal. */

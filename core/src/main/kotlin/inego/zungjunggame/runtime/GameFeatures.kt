@@ -18,6 +18,8 @@ import inego.zungjunggame.features.neural.NeuralLoadFeature
 import inego.zungjunggame.features.notices.NoticesFeature
 import inego.zungjunggame.features.online.OnlineConnectFeature
 import inego.zungjunggame.features.online.hub.OnlineHubFeature
+import inego.zungjunggame.features.practice.PracticeHudFeature
+import inego.zungjunggame.features.practice.PracticeSetupFeature
 import inego.zungjunggame.features.ratinghistory.RatingHistoryFeature
 import inego.zungjunggame.features.reference.ReferenceFeature
 import inego.zungjunggame.features.score.ScoreBreakdownFeature
@@ -47,6 +49,7 @@ object GameFeatures {
         // must carry a question (see [ConfirmPrompt]).
         ConfirmPrompt.AbandonHand.route(),
         Route.Layer(RouteIds.ONLINE_TABLE),
+        Route.Layer(RouteIds.PRACTICE_BOARD),
         Route.Overlay(RouteIds.TUTORIAL_LESSON),
         Route.Modal(RouteIds.GAME_MENU),
         Route.Modal(RouteIds.LANGUAGE_PICKER),
@@ -75,6 +78,8 @@ object GameFeatures {
         Route.Overlay(RouteIds.TUTORIAL_COACH),
         Route.Overlay(RouteIds.TUTORIAL_QUIZ),
         Route.Layer(RouteIds.TUTORIAL_SHELL),
+        Route.Modal(RouteIds.PRACTICE_SETUP),
+        Route.Overlay(RouteIds.PRACTICE_HUD),
     )
 
     /** The [RouteIds] catalog id a route instance corresponds to. */
@@ -216,6 +221,19 @@ object GameFeatures {
             deps.tutorialShell,
             deps.camera,
             deps.routeUiState,
+        )
+        PracticeSetupFeature.register(
+            registry,
+            deps.practiceSetupOverlay,
+            deps.practiceSetupFallback,
+            deps.practiceGenerationState,
+            deps.camera,
+            deps.routeUiState,
+        )
+        PracticeHudFeature.register(
+            registry,
+            deps.practiceHudOverlay,
+            deps.practiceHudState,
         )
 
         for (route in FEATURE_ROUTES) registry.specFor(route)

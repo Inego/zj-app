@@ -112,6 +112,27 @@ interface SessionEffects {
     fun confirmNo()
 }
 
+/** Pattern Practice setup, generation, and in-hand commands. */
+interface PracticeEffects {
+    /** Raise the setup card over the current context. */
+    fun openSetup()
+
+    /** Start generating from the setup route's stored draft. */
+    fun startGeneration()
+
+    fun cancelGeneration()
+
+    /** Dismiss the setup card. */
+    fun closeSetup()
+
+    fun hint()
+    fun undo()
+    fun restart()
+    fun newDeal()
+    /** Leave practice entirely (board exit seam). */
+    fun leave()
+}
+
 /** Interactive tutorial host commands. */
 interface TutorialEffects {
     fun applyPrimary()

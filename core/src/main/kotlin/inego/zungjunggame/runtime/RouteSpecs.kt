@@ -2,6 +2,7 @@ package inego.zungjunggame.runtime
 
 import inego.zungjunggame.features.local.SetupCardCodec
 import inego.zungjunggame.features.menu.GameMenuCardCodec
+import inego.zungjunggame.features.practice.PracticeSetupCodec
 import inego.zungjunggame.features.online.hub.OnlineHubCodec
 import inego.zungjunggame.features.notices.NoticesCodec
 import inego.zungjunggame.features.ratinghistory.RatingHistoryCodec
@@ -42,6 +43,7 @@ object RouteSpecs {
         RouteIds.NEW_GAME_SETUP,
         RouteIds.CHANGE_DISPLAY_NAME,
         RouteIds.SPECIAL_KEY,
+        RouteIds.PRACTICE_SETUP,
     )
 
     /**
@@ -77,6 +79,10 @@ object RouteSpecs {
         RouteIds.TUTORIAL_LESSON,
         RouteIds.TUTORIAL_COACH,
         RouteIds.TUTORIAL_QUIZ,
+        // The practice setup draft is session-local, and the HUD is announced
+        // by the practice host while its exercise is up: neither persists.
+        RouteIds.PRACTICE_SETUP,
+        RouteIds.PRACTICE_HUD,
     )
 
     /**
@@ -88,6 +94,7 @@ object RouteSpecs {
         RouteIds.LOCAL_BOARD,
         RouteIds.ONLINE_TABLE,
         RouteIds.TUTORIAL_SHELL,
+        RouteIds.PRACTICE_BOARD,
     )
 
     /**
@@ -136,6 +143,8 @@ object RouteSpecs {
         RouteIds.GAME_MENU to GameMenuCardCodec,
         // The local setup card's draft and body scroll (rounds + chicken + offset).
         RouteIds.NEW_GAME_SETUP to SetupCardCodec,
+        // The practice setup card's combo, difficulty, mode, and body scroll.
+        RouteIds.PRACTICE_SETUP to PracticeSetupCodec,
         // The unified Online screen: its tab, scroll offset, and the Shadow
         // Ranked draft it holds.
         RouteIds.ONLINE_HUB to OnlineHubCodec,
@@ -166,6 +175,7 @@ object RouteSpecs {
         RouteIds.LOCAL_BOARD to SessionKind.FreePlay,
         RouteIds.ONLINE_TABLE to SessionKind.Online,
         RouteIds.TUTORIAL_SHELL to SessionKind.Tutorial,
+        RouteIds.PRACTICE_BOARD to SessionKind.Practice,
     )
 
     /**
@@ -189,7 +199,9 @@ object RouteSpecs {
             } else {
                 ContentPolicy.Normal
             },
-        ).state(route.id)
+            // A practice exercise is generated, never restored: the board
+            // layer itself does not persist across launches.
+        ).persisting(route.id != RouteIds.PRACTICE_BOARD).state(route.id)
 
         is Route.Modal -> {
             val defaults = LayerSpec.defaultsFor(LayerRole.Modal)
@@ -233,6 +245,11 @@ object RouteSpecs {
                 )
 
             RouteIds.HINT_BUTTON -> LayerSpec.defaultsFor(LayerRole.Overlay)
+                .copy(ownsInput = false)
+
+            // The practice HUD claims presses only on its own controls, so
+            // tile clicks and claim buttons pass straight to the board.
+            RouteIds.PRACTICE_HUD -> LayerSpec.defaultsFor(LayerRole.Overlay)
                 .copy(ownsInput = false)
 
             // The game it covers is not open yet, so the card takes the whole

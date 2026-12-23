@@ -54,6 +54,30 @@ sealed interface Intent {
     /** Open the tutorial shell from the root menu. */
     data object OpenTutorial : Intent
 
+    /** Open the Pattern Practice setup card (root menu / practice menu rows). */
+    data object OpenPracticeSetup : Intent
+
+    /** Start generating an exercise from the practice setup card's draft. */
+    data object PracticeStartGeneration : Intent
+
+    /** Cancel an in-flight practice generation. */
+    data object PracticeCancelGeneration : Intent
+
+    /** Dismiss the practice setup card without starting. */
+    data object PracticeCloseSetup : Intent
+
+    /** Publish the reference-line hint on the practice board. */
+    data object PracticeHint : Intent
+
+    /** Undo the last practice player move. */
+    data object PracticeUndo : Intent
+
+    /** Restart the current practice hand from its opening deal. */
+    data object PracticeRestart : Intent
+
+    /** Generate a fresh practice deal for the current spec. */
+    data object PracticeNewDeal : Intent
+
     /** The player parked the hand-end card at ([x], [y]) from its centered rest pose. */
     data class ParkScoreBreakdown(val x: Float, val y: Float) : Intent
 

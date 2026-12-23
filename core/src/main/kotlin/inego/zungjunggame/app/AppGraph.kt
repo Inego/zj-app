@@ -107,6 +107,8 @@ import inego.zungjunggame.features.leaderboard.LeaderboardOverlay
 import inego.zungjunggame.features.leaderboard.LeaderboardRenderInput
 import inego.zungjunggame.features.local.NewGameSetupOverlay
 import inego.zungjunggame.features.local.SetupCardCodec
+import inego.zungjunggame.features.practice.PracticeHudOverlay
+import inego.zungjunggame.features.practice.PracticeSetupOverlay
 import inego.zungjunggame.features.online.OnlineConnectOverlay
 import inego.zungjunggame.features.online.OnlineSettlementPresenter
 import inego.zungjunggame.features.ratinghistory.RatingHistoryOverlay
@@ -151,6 +153,7 @@ import inego.zungjunggame.session.hosts.FreePlayScoreTablePort
 import inego.zungjunggame.session.hosts.FreePlaySetupPort
 import inego.zungjunggame.session.hosts.TableHandApply
 import inego.zungjunggame.session.hosts.LocalPlayHost
+import inego.zungjunggame.session.board.NonHumanPicker
 import inego.zungjunggame.session.board.NonHumanTurnStepper
 import inego.zungjunggame.session.snapshots.SessionSnapshot
 import inego.zungjunggame.ui.stack.SessionKind
@@ -250,6 +253,8 @@ class AppGraph(
     private val tutorialCoach = scope.own("tutorialCoach") {
         TutorialCoachOverlay(sharedTileAssets = { tileAssets })
     }
+    private val practiceSetupOverlay = scope.own("practiceSetup") { PracticeSetupOverlay() }
+    private val practiceHudOverlay = scope.own("practiceHud") { PracticeHudOverlay() }
     /**
      * The single HINT button every entry shares. Its [UiChip] is the resource, so
      * the scope owns the chip and this overlay is the view over it; lazy because the
@@ -409,6 +414,8 @@ class AppGraph(
         lateinit var localPlayHost: LocalPlayHost
         lateinit var tutorialHost: TutorialHost
         lateinit var tutorialPlayHost: TutorialPlayHost
+        lateinit var practiceHost: PracticeHost
+        lateinit var practicePlayHost: PracticePlayHost
         lateinit var onlineCoordinator: OnlineCoordinator
         lateinit var accountController: AccountController
         // Declared before the online table port so its hub tab seam can resolve the
@@ -460,6 +467,7 @@ class AppGraph(
             onlineHostSource = { onlineCoordinator.onlineHost },
             handSource = { tutorialHost.runner ?: freePlayHost.session },
             onlineTableIdSource = { onlineCoordinator.onlineHost?.tableId },
+            practiceHostSource = { practicePlayHost.takeIf { it.isActive } },
         )
 
         // The online base is the ONLINE_HUB context layer. [onlineEffects] is built
@@ -538,6 +546,7 @@ class AppGraph(
         // the routes and the paint range owns the overlays. The router is built
         // below, so it is resolved lazily.
         val tutorialRoutes = tutorialRoutesPort { routerHolder[0] }
+        val practiceRoutes = practiceRoutesPort { routerHolder[0] }
 
         // S17: the away-during-match overlay is stack-owned. The online
         // coordinator announces show/hide; this pushes/removes the AWAY route and
@@ -833,6 +842,42 @@ class AppGraph(
             onLeave = { tutorialHost.exit() },
         )
 
+        // Pattern Practice (Task 3.2): its own emitter/stepper pair, because
+        // the shared ones apply through the free-play board; the practice
+        // stepper's picker steps the exercise session itself instead.
+        val practiceEmitter = LocalEventEmitter(
+            sequencer = PresentationSequencer(),
+            mySeat = { practicePlayHost.humanSeat },
+            handNumber = { 1 },
+        )
+        val practiceStepper = NonHumanTurnStepper(
+            isHumanInteractiveTurn = { state ->
+                TableViewState.fromGameState(state, practicePlayHost.humanSeat).isHumanInteractiveTurn
+            },
+            isAnimating = { table.isAnimating() },
+            picker = NonHumanPicker { state -> practicePlayHost.applyStepOne(state) },
+            timing = BotTiming(),
+            isHumanSeat = { seat -> seat == practicePlayHost.humanSeat },
+            fastBots = { practiceHost.currentFastBots },
+        )
+        practicePlayHost = PracticePlayHost(
+            emitter = practiceEmitter,
+            stepper = practiceStepper,
+            onNextHand = { practiceHost.newDeal() },
+            onLeave = { practiceHost.leave() },
+        )
+        val practiceEngineProvider: () -> PlayingEngine = {
+            bundledModels.keys.firstOrNull()?.let { neuralEngine(it) } ?: strongEngine
+        }
+        practiceHost = scope.own("practiceHost") {
+            PracticeHost(
+                playHost = practicePlayHost,
+                engineProvider = practiceEngineProvider,
+                routes = practiceRoutes,
+                breakdown = breakdownPort,
+            )
+        }
+
         viewport.update(Gdx.graphics.width, Gdx.graphics.height, true)
 
         // ---- additions ----------------------------------------------------------
@@ -886,6 +931,17 @@ class AppGraph(
             return TableApply(id = "fp:$id", kind = kind)
         }
 
+        fun practiceTableApply(): TableApply {
+            val id = practicePlayHost.tableHandApplyId
+            val kind = when (practicePlayHost.tableHandApply) {
+                TableHandApply.None -> return TableApply.None
+                TableHandApply.Reset -> TableApplyKind.Reset
+                TableHandApply.Restored -> TableApplyKind.Restored
+            }
+            if (id == 0L) return TableApply.None
+            return TableApply(id = "pr:$id", kind = kind)
+        }
+
         /**
          * The board apply for the online table the player is entering, resolved
          * the moment the connection's `TableJoined` says which moment it is.
@@ -936,10 +992,15 @@ class AppGraph(
                     SessionKind.Tutorial -> tutorial.table.apply
                     SessionKind.FreePlay -> freePlayTableApply()
                     SessionKind.Online -> onlineTableApply()
+                    SessionKind.Practice -> practiceTableApply()
                     SessionKind.Menu -> TableApply.None
                 },
             )
-            return boardTableInputs(session, origin, freePlay, online, chrome)
+            return boardTableInputs(
+                session, origin, freePlay, online, chrome,
+                practiceHints = practicePlayHost.hintState,
+                practiceHintsEnabled = practiceHost.hintAvailable(),
+            )
         }
 
         val boardChrome = BoardChrome { canvas, c, snapshot, felt ->
@@ -970,7 +1031,7 @@ class AppGraph(
                     )
                 }
 
-                SessionKind.Tutorial -> Unit
+                SessionKind.Tutorial, SessionKind.Practice -> Unit
             }
         }
         val gameMenuRenderInput = { route: Route ->
@@ -1168,6 +1229,11 @@ class AppGraph(
                 tutorialCoachOverlay = { tutorialCoach },
                 tutorialQuizOverlay = { tutorialQuiz },
                 tutorialShell = { tutorialShell },
+                practiceSetupOverlay = { practiceSetupOverlay },
+                practiceSetupFallback = { practiceHost.setupFallback() },
+                practiceGenerationState = { practiceHost.generationUiState() },
+                practiceHudOverlay = { practiceHudOverlay },
+                practiceHudState = { practiceHost.hudUiState() },
                 routeUiState = routeUiState,
             ),
         )
@@ -1280,6 +1346,14 @@ class AppGraph(
             tutorialHost = tutorialHost,
             sessionRegistry = sessionRegistry,
         )
+        val practiceEffects = AppPracticeEffects(
+            host = practiceHost,
+            playHost = practicePlayHost,
+            routes = practiceRoutes,
+            routeUiState = routeUiState,
+        )
+        sessionEffects.leavePractice = { practiceEffects.leave() }
+        sessionEffects.practiceHint = { practiceEffects.hint() }
         val accountEffects = AppAccountEffects(
             accountController = accountController,
             transitions = transitions,
@@ -1387,6 +1461,7 @@ class AppGraph(
             prefs = prefsEffects,
             session = sessionEffects,
             tutorial = tutorialEffects,
+            practice = practiceEffects,
             online = onlineEffects,
             account = accountEffects,
             sessionKind = { sessionRegistry.kind },
@@ -1424,6 +1499,7 @@ class AppGraph(
                         }
                         SessionKind.FreePlay, SessionKind.Tutorial ->
                             snapshot.hand?.let { freePlayPresenter.buildPresentation(it) }
+                        SessionKind.Practice -> practiceHost.buildScoreBreakdown()
                         SessionKind.Menu -> null
                     },
                 )
@@ -1479,6 +1555,8 @@ class AppGraph(
             soundPlayer = soundPlayer,
             presenceScheduler = presenceScheduler,
             neuralGate = neuralGate,
+            practiceHost = practiceHost,
+            practicePlayHost = practicePlayHost,
             pollNotices = { onlineEffects.pollNotices() },
             startupIntent = startupIntent,
         )

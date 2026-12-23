@@ -14,6 +14,7 @@ import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.handend.HandEndActionChrome
 import inego.zungjunggame.render.handend.HandEndActionHit
+import inego.zungjunggame.render.handend.HandEndChipSpec
 import inego.zungjunggame.render.online.RatingLine
 import inego.zungjunggame.render.seats.NameTone
 import inego.zungjunggame.render.seats.PlayerLabels
@@ -244,6 +245,10 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
     private var ratingLines: List<RatingLine> = emptyList()
     /** The Shadow Ranked comparison section, or null. */
     private var comparison: ShadowRankedComparison? = null
+    /** Pattern Practice summary section, or null. */
+    private var practice: PracticeScoreSummary? = null
+    /** Explicit footer action rows, or null for the standard hand-end chips. */
+    private var customActionRows: List<List<HandEndChipSpec>>? = null
     private var primaryAction: HandEndAction = HandEndAction.NextHand
     private var primaryLabel: String = ""
     private var secondaryAction: HandEndAction? = null
@@ -298,6 +303,8 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
             settlement = emptyList()
             ratingLines = emptyList()
             comparison = null
+            practice = null
+            customActionRows = null
             primaryAction = HandEndAction.NextHand
             primaryLabel = ""
             secondaryAction = null
@@ -327,6 +334,8 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
         primaryTimeLeftMs = content.primaryTimeLeftMs
         ratingLines = content.ratingLines
         comparison = content.comparison
+        practice = content.practice
+        customActionRows = content.customActionRows
         secondaryAction = content.secondaryAction
         secondaryLabel = content.secondaryLabel.orEmpty()
     }
@@ -726,6 +735,8 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
                 settlement = settlement,
                 ratingLines = ratingLines,
                 comparison = comparison,
+                practice = practice,
+                customActionRows = customActionRows,
                 primaryAction = primaryAction,
                 primaryLabel = primaryLabel,
                 secondaryAction = secondaryAction,
@@ -767,6 +778,7 @@ class ScoreBreakdownOverlay : Disposable, ParkableChrome, GestureSurface<ScoreBr
             settlement = settlement,
             ratingLines = ratingLines,
             comparison = comparison,
+            practice = practice,
             collapsed = collapsed,
             grabbing = grabHighlightActive(pointerWorldX, pointerWorldY),
             pointerWorldX = pointerWorldX,

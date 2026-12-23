@@ -60,7 +60,16 @@ class PracticeExerciseSession(
     val playerSeat: Int,
     val driver: PracticeOpponentDriver,
     referenceEvents: List<RevEvent> = emptyList(),
+    autoAdvance: Boolean = true,
 ) {
+    /**
+     * When true (default, Task 3.1 behavior), opponents are stepped
+     * synchronously inside [submitPlayerChoice]/construction. When false,
+     * the host drives opponents one at a time via [stepOneNonHuman] so it
+     * can pace animations (see PracticePlayHost).
+     */
+    var autoAdvance: Boolean = autoAdvance
+        private set
     constructor(exercise: PracticeExercise, driver: PracticeOpponentDriver) : this(
         deal = exercise.trace.deal,
         requiredPatterns = exercise.spec.requiredPatterns,
@@ -103,6 +112,12 @@ class PracticeExerciseSession(
     /** True while applied choices still match the reference line. */
     val onReferenceLine: Boolean get() = onLine
 
+    /** True when there is a player decision to undo to. */
+    val canUndo: Boolean get() = decisions.isNotEmpty()
+
+    /** True when a goal-breaking exposure is currently on the line. */
+    val isGoalBroken: Boolean get() = goalBroken
+
     /** Index of the next unconsumed reference event (diagnostics/tests). */
     val referenceEventIndex: Int get() = refIndex
 
@@ -111,7 +126,7 @@ class PracticeExerciseSession(
     private data class RefSnapshot(val refIndex: Int, val refReactBids: List<BidChoice?>?, val onLine: Boolean)
 
     init {
-        advanceToPlayerTurn()
+        if (autoAdvance) advanceToPlayerTurn()
     }
 
     private fun freshOpening(): GameState = GameState.fromWallOrder(
@@ -176,7 +191,39 @@ class PracticeExerciseSession(
         if (state.isTerminal()) resolveTerminal()
     }
 
-    fun submitPlayerChoice(choice: Choice): MoveOutcome {
+    /** True when the next decision is a non-trivial player decision. */
+    fun isAwaitingPlayerDecision(): Boolean {
+        if (state.isTerminal()) return false
+        val buf = state.enumerateChoicesInto(choiceBuffer)
+        if (buf.isEmpty()) return false
+        return isPlayerDecision(buf)
+    }
+
+    /**
+     * Applies exactly one non-human choice (including a trivial pass,
+     * whoever the actor is). Returns the applied choice, or null when the
+     * hand is terminal or a player decision is next.
+     */
+    fun stepOneNonHuman(): Choice? {
+        if (state.isTerminal()) {
+            resolveTerminal()
+            return null
+        }
+        val buf = state.enumerateChoicesInto(choiceBuffer)
+        if (buf.isEmpty()) return null
+        if (isPlayerDecision(buf)) return null
+        val choice = opponentChoice(buf)
+        commitApplied(choice, wasPlayerDecision = false, refBefore = null)
+        if (state.isTerminal()) resolveTerminal()
+        return choice
+    }
+
+    /** Commits a player choice without stepping opponents (paced hosts). */
+    fun submitPlayerChoiceStep(choice: Choice): MoveOutcome = commitPlayerChoice(choice, advance = false)
+
+    fun submitPlayerChoice(choice: Choice): MoveOutcome = commitPlayerChoice(choice, advance = autoAdvance)
+
+    private fun commitPlayerChoice(choice: Choice, advance: Boolean): MoveOutcome {
         if (state.isTerminal()) {
             return MoveOutcome(status, lastError, applied = false)
         }
@@ -210,7 +257,11 @@ class PracticeExerciseSession(
 
         commitApplied(canonical, wasPlayerDecision, refBefore)
         playerMoves++
-        advanceToPlayerTurn()
+        if (advance) {
+            advanceToPlayerTurn()
+        } else if (state.isTerminal()) {
+            resolveTerminal()
+        }
         return MoveOutcome(status, error, applied = true)
     }
 
@@ -235,7 +286,8 @@ class PracticeExerciseSession(
         return true
     }
 
-    fun restartFromOpening() {
+    fun restartFromOpening(autoAdvance: Boolean = true) {
+        this.autoAdvance = autoAdvance
         state = freshOpening()
         history.clear()
         decisions.clear()
@@ -251,7 +303,7 @@ class PracticeExerciseSession(
         lastError = null
         achievedScore = null
         retryCount++
-        advanceToPlayerTurn()
+        if (autoAdvance) advanceToPlayerTurn()
     }
 
     // ------------------------------------------------------------ internals

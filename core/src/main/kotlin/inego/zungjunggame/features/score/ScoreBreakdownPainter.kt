@@ -22,6 +22,8 @@ import inego.zungjunggame.ui.Rect
 import inego.zungjunggame.render.ui.OverlayBodyScroll
 import inego.zungjunggame.render.ui.OverlayChrome
 import inego.zungjunggame.render.ui.AppPalette
+import inego.zungjunggame.render.ui.UiIcons
+import inego.zungjunggame.render.ui.UiPlate
 
 /**
  * Draws a measured [ScoreBreakdownLayout]: card chrome, the compact winner name,
@@ -53,6 +55,7 @@ internal class ScoreBreakdownPainter(
         settlement: List<SettlementSeatLine>,
         ratingLines: List<RatingLine>,
         comparison: ShadowRankedComparison?,
+        practice: PracticeScoreSummary? = null,
         collapsed: Boolean,
         grabbing: Boolean,
         pointerWorldX: Float,
@@ -120,6 +123,7 @@ internal class ScoreBreakdownPainter(
                 settlement,
                 ratingLines,
                 comparison,
+                practice,
                 components,
                 totalLabel,
                 titleFont,
@@ -288,6 +292,7 @@ internal class ScoreBreakdownPainter(
         settlement: List<SettlementSeatLine>,
         ratingLines: List<RatingLine>,
         comparison: ShadowRankedComparison?,
+        practice: PracticeScoreSummary?,
         components: List<HandScoreComponent>,
         totalLabel: String,
         titleFont: BitmapFont,
@@ -353,6 +358,72 @@ internal class ScoreBreakdownPainter(
         body.drawBody(batch, camera, px, pointerWorldX, pointerWorldY) {
             var yTop = body.contentTop
 
+            // Pattern Practice verdict, attempt counters, and any New Deal error.
+            val practiceMetrics = layout.practice
+            if (practice != null && practiceMetrics != null) {
+                val verdictColor = if (practice.solved) AppPalette.success else AppPalette.danger
+                if (yTop >= viewBottom && yTop - practiceMetrics.verdictH <= viewTop) {
+                    Fonts.withFaceScale(titleFont, bodyScale) {
+                        titleFont.color.set(fade(verdictColor, expandedAlpha))
+                        titleFont.draw(
+                            batch,
+                            practice.verdictLabel,
+                            contentLeft,
+                            yTop,
+                            contentRight - contentLeft,
+                            Align.center,
+                            false,
+                        )
+                        titleFont.color = Color.WHITE
+                    }
+                }
+                yTop -= practiceMetrics.verdictH + practiceMetrics.verdictGap
+
+                if (yTop >= viewBottom && yTop - practiceMetrics.countersH <= viewTop) {
+                    Fonts.withFaceScale(rowFont, bodyScale) {
+                        rowFont.color.set(fade(AppPalette.inkMuted, expandedAlpha))
+                        rowFont.draw(
+                            batch,
+                            practice.countersLabel,
+                            contentLeft,
+                            yTop,
+                            contentRight - contentLeft,
+                            Align.center,
+                            false,
+                        )
+                        rowFont.color = Color.WHITE
+                    }
+                }
+                yTop -= practiceMetrics.countersH + practiceMetrics.countersGap
+
+                val genError = practice.generationError
+                if (genError != null && practiceMetrics.errorH > 0f) {
+                    if (yTop >= viewBottom && yTop - practiceMetrics.errorH <= viewTop) {
+                        val stripBottom = yTop - practiceMetrics.errorH
+                        OverlayChrome.drawPanel(
+                            batch, px, contentLeft, stripBottom, contentRight - contentLeft, practiceMetrics.errorH,
+                            AppPalette.tint(AppPalette.danger, 0.35f * expandedAlpha),
+                            fade(AppPalette.danger, expandedAlpha),
+                        )
+                        Fonts.withFaceScale(rowFont, bodyScale) {
+                            val textTop = stripBottom + (practiceMetrics.errorH + rowFont.capHeight) * 0.5f
+                            rowFont.color.set(fade(Color.WHITE, expandedAlpha))
+                            rowFont.draw(
+                                batch,
+                                genError,
+                                contentLeft + Fonts.px(6f) * bodyScale,
+                                textTop,
+                                (contentRight - contentLeft - Fonts.px(12f) * bodyScale).coerceAtLeast(1f),
+                                Align.center,
+                                false,
+                            )
+                            rowFont.color = Color.WHITE
+                        }
+                    }
+                    yTop -= practiceMetrics.errorH + practiceMetrics.errorGap
+                }
+            }
+
             // Place line only when no rating table is present. With a rating
             // table, that table paints the place as its own caption.
             val result = layout.result
@@ -415,23 +486,42 @@ internal class ScoreBreakdownPainter(
                 }
                 yTop -= emptyH
             } else {
+                val badgeGutter = practiceMetrics?.patternBadgeGutter ?: 0f
                 for (component in components) {
                     val name = ScoreBreakdownText.patternDisplayName(component)
+                    val isMetTarget = practice != null && component.id in practice.metTargetIds
                     val center = yTop - rowFont.capHeight * bodyScale * 0.5f
                     val top = minOf(viewTop, center + pattern.rowH * 0.5f)
                     val bottom = maxOf(viewBottom, center - pattern.rowH * 0.5f)
                     if (top > bottom) {
+                        val nameLeft = contentLeft + badgeGutter
                         val width = Fonts.textWidth(rowFont, name) * bodyScale
-                        val rect = Rect(contentLeft, bottom, width, top - bottom)
+                        val rect = Rect(
+                            if (isMetTarget) contentLeft else nameLeft,
+                            bottom,
+                            if (isMetTarget) badgeGutter + width else width,
+                            top - bottom,
+                        )
                         val live = expandedAlpha >= 0.999f
                         if (live) patternLinks += ScoreBreakdownInfoGeometry(rect, component.id)
                         val hovered = live && rect.contains(hoverX, hoverY)
                         UiCursor.overLink(hovered)
+                        if (isMetTarget && practiceMetrics != null && practiceMetrics.badgeSide > 0f) {
+                            drawPracticeTargetBadge(
+                                batch, px,
+                                left = contentLeft,
+                                centerY = center,
+                                side = practiceMetrics.badgeSide,
+                                met = true,
+                                alpha = expandedAlpha,
+                            )
+                        }
+                        val baseNameColor = if (isMetTarget) AppPalette.success else AppPalette.infoInkSoft
                         drawNameScoreRow(
                             batch, rowFont, name, component.points.toString(),
-                            contentLeft, contentRight, pattern.scoreSample, yTop,
-                            nameColor = if (hovered) Color.WHITE else AppPalette.infoInkSoft,
-                            scoreColor = AppPalette.inkSoft,
+                            nameLeft, contentRight, pattern.scoreSample, yTop,
+                            nameColor = if (hovered) Color.WHITE else baseNameColor,
+                            scoreColor = if (isMetTarget) AppPalette.success else AppPalette.inkSoft,
                             alpha = expandedAlpha,
                             scale = bodyScale,
                         )
@@ -623,7 +713,7 @@ internal class ScoreBreakdownPainter(
 
             val comparisonMetrics = layout.comparison
             if (comparison != null && comparisonMetrics != null) {
-                comparisonTable.draw(
+                yTop = comparisonTable.draw(
                     batch = batch,
                     px = px,
                     comparison = comparison,
@@ -638,6 +728,57 @@ internal class ScoreBreakdownPainter(
                     alpha = expandedAlpha,
                     fontScale = bodyScale,
                 )
+            }
+
+            if (practice != null && practiceMetrics != null && practice.showTargetsSection) {
+                yTop -= practiceMetrics.targetsGap
+                if (yTop >= viewBottom && yTop <= viewTop + pattern.dividerH) {
+                    batch.setColor(AppPalette.tint(AppPalette.panelRim, 0.28f * expandedAlpha))
+                    batch.draw(px, contentLeft, yTop - pattern.dividerH, contentRight - contentLeft, pattern.dividerH)
+                    batch.setColor(Color.WHITE)
+                }
+                yTop -= pattern.dividerH + practiceMetrics.targetsTitleGapTop
+                if (yTop >= viewBottom && yTop - practiceMetrics.targetsTitleH <= viewTop) {
+                    Fonts.withFaceScale(totalFont, bodyScale) {
+                        Fonts.drawText(
+                            batch, totalFont, L10n.get("practice.selected"),
+                            contentLeft, yTop, fade(AppPalette.inkSoft, expandedAlpha),
+                        )
+                    }
+                }
+                yTop -= practiceMetrics.targetsTitleH + practiceMetrics.targetsTitleGapBottom
+                val targetLeft = contentLeft + practiceMetrics.targetBadgeGutter
+                for (target in practice.targets) {
+                    val center = yTop - rowFont.capHeight * bodyScale * 0.5f
+                    val top = minOf(viewTop, center + pattern.rowH * 0.5f)
+                    val bottom = maxOf(viewBottom, center - pattern.rowH * 0.5f)
+                    if (top > bottom) {
+                        val width = Fonts.textWidth(rowFont, target.name) * bodyScale
+                        val rect = Rect(contentLeft, bottom, practiceMetrics.targetBadgeGutter + width, top - bottom)
+                        val live = expandedAlpha >= 0.999f
+                        if (live) patternLinks += ScoreBreakdownInfoGeometry(rect, target.id)
+                        val hovered = live && rect.contains(hoverX, hoverY)
+                        UiCursor.overLink(hovered)
+                        drawPracticeTargetBadge(
+                            batch, px,
+                            left = contentLeft,
+                            centerY = center,
+                            side = practiceMetrics.badgeSide,
+                            met = target.met,
+                            alpha = expandedAlpha,
+                        )
+                        val ink = when {
+                            hovered -> Color.WHITE
+                            target.met -> AppPalette.success
+                            else -> AppPalette.danger
+                        }
+                        Fonts.withFaceScale(rowFont, bodyScale) {
+                            Fonts.drawText(batch, rowFont, target.name, targetLeft, yTop, fade(ink, expandedAlpha))
+                        }
+                    }
+                    yTop -= pattern.rowH + pattern.rowGap
+                }
+                yTop += pattern.rowGap
             }
         }
     }
@@ -698,6 +839,32 @@ internal class ScoreBreakdownPainter(
             font.color.set(fade(scoreColor, alpha))
             font.draw(batch, score, contentRight - scoreColW, baselineY, scoreColW, Align.right, false)
             font.color = Color.WHITE
+        }
+    }
+
+    /** Draws a met-target check square or missed-target cross icon without bitmap-font Unicode glyphs. */
+    private fun drawPracticeTargetBadge(
+        batch: SpriteBatch,
+        px: Texture,
+        left: Float,
+        centerY: Float,
+        side: Float,
+        met: Boolean,
+        alpha: Float,
+    ) {
+        val bottom = centerY - side * 0.5f
+        if (met) {
+            val ink = fade(AppPalette.success, alpha)
+            val outline = maxOf(1.2f, side * 0.13f)
+            UiPlate.drawFrame(batch, px, left, bottom, side, side, ink.r, ink.g, ink.b, ink.a, outline)
+            val inset = side * 0.24f
+            batch.setColor(ink)
+            batch.draw(px, left + inset, bottom + inset, side - inset * 2f, side - inset * 2f)
+            batch.setColor(Color.WHITE)
+        } else {
+            batch.setColor(fade(AppPalette.danger, alpha))
+            batch.draw(UiIcons.close, left, bottom, side, side)
+            batch.setColor(Color.WHITE)
         }
     }
 

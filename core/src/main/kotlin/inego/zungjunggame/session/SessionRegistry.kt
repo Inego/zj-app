@@ -27,11 +27,13 @@ class SessionRegistry(
     private val onlineHostSource: () -> PlayHost?,
     private val handSource: () -> LiveHand?,
     private val onlineTableIdSource: () -> String? = { null },
+    private val practiceHostSource: () -> PlayHost? = { null },
 ) {
     val onlineHost: PlayHost? get() = onlineHostSource()
 
-    /** Online host when present, else tutorial, else the local fallback host. */
-    val activeHost: PlayHost? get() = onlineHostSource() ?: tutorialHostSource() ?: localHostSource()
+    /** Online host when present, else an active practice host, else tutorial, else the local fallback host. */
+    val activeHost: PlayHost?
+        get() = onlineHostSource() ?: practiceHostSource() ?: tutorialHostSource() ?: localHostSource()
 
     /** The host that currently owns the board, falling back to the local host. */
     val playHost: PlayHost
@@ -45,6 +47,7 @@ class SessionRegistry(
             SessionKind.Online -> onlineHostSource() != null
             SessionKind.Tutorial -> handSource()?.active == true
             SessionKind.FreePlay -> handSource()?.let { it.active && it.state != null } == true
+            SessionKind.Practice -> practiceHostSource() != null
             SessionKind.Menu -> false
         }
 
