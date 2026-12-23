@@ -82,7 +82,8 @@ object HandEndActionChrome {
     fun isPrimary(action: HandEndAction): Boolean =
         action == HandEndAction.NextHand ||
             action == HandEndAction.NewGame ||
-            action == HandEndAction.PlayAgain
+            action == HandEndAction.PlayAgain ||
+            action == HandEndAction.PracticeNewDeal
 
     /** Appends `  N` seconds when [remainingMs] is a live countdown. */
     fun withCountdown(base: String, remainingMs: Long?): String {

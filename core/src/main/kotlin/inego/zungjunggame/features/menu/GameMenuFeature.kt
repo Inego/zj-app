@@ -107,6 +107,8 @@ object GameMenuActions : RouteActions {
     const val DROPDOWN_RATING_HISTORY = "menu.dropdown.ratingHistory"
     const val DROPDOWN_LOG_OUT = "menu.dropdown.logOut"
     const val NOTICES = "menu.notices"
+    const val PATTERN_PRACTICE = "menu.patternPractice"
+    const val PRACTICE_RESTART = "menu.practiceRestart"
 
     /** Stable action id for a legacy menu row. */
     fun idFor(action: GameMenuOverlay.Action): String = when (action) {
@@ -130,6 +132,8 @@ object GameMenuActions : RouteActions {
         GameMenuOverlay.Action.Close -> CLOSE
         GameMenuOverlay.Action.Exit -> EXIT
         GameMenuOverlay.Action.Notices -> NOTICES
+        GameMenuOverlay.Action.PatternPractice -> PATTERN_PRACTICE
+        GameMenuOverlay.Action.PracticeRestart -> PRACTICE_RESTART
     }
 
     /**
@@ -172,6 +176,8 @@ object GameMenuActions : RouteActions {
         DROPDOWN_RATING_HISTORY -> Intent.OpenRatingHistory(RatingHistoryTarget.Self)
         DROPDOWN_LOG_OUT -> Intent.LogOut
         NOTICES -> Intent.ViewNotices
+        PATTERN_PRACTICE -> Intent.OpenPracticeSetup
+        PRACTICE_RESTART -> Intent.PracticeRestart
         else -> null
     }
 

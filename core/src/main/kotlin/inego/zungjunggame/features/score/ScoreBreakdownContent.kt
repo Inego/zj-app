@@ -2,6 +2,7 @@ package inego.zungjunggame.features.score
 
 import inego.zungjunggame.engine.HandScoreDetails
 import inego.zungjunggame.render.handend.HandEndAction
+import inego.zungjunggame.render.handend.HandEndChipSpec
 import inego.zungjunggame.render.online.RatingLine
 import inego.zungjunggame.render.seats.NameTone
 
@@ -66,4 +67,14 @@ data class ScoreBreakdownContent(
      * paints it as its own table, below the ratings.
      */
     val comparison: ShadowRankedComparison? = null,
+    /**
+     * Pattern Practice finish summary (verdict, counters, target checklist,
+     * New Deal error). Null for every non-practice hand-end card.
+     */
+    val practice: PracticeScoreSummary? = null,
+    /**
+     * Explicit footer chip rows (top-to-bottom). Null keeps the standard
+     * Scores / primary / secondary rows built by [inego.zungjunggame.render.handend.HandEndActionChrome].
+     */
+    val customActionRows: List<List<HandEndChipSpec>>? = null,
 )

@@ -39,6 +39,7 @@ class AppDispatcher(
     private val stack: () -> Stack,
     private val backOf: (Route) -> Intent?,
     private val log: (String) -> Unit = {},
+    private val practice: PracticeEffects? = null,
 ) : IntentSink {
 
     override fun emit(intent: Intent) {
@@ -82,6 +83,14 @@ class AppDispatcher(
             Intent.PlayAgain -> online.playAgain()
             Intent.PlayAgainstBots -> session.enterFromRoot()
             Intent.OpenTutorial -> tutorial.openFromRoot()
+            Intent.OpenPracticeSetup -> practice?.openSetup() ?: return false
+            Intent.PracticeStartGeneration -> practice?.startGeneration() ?: return false
+            Intent.PracticeCancelGeneration -> practice?.cancelGeneration() ?: return false
+            Intent.PracticeCloseSetup -> practice?.closeSetup() ?: return false
+            Intent.PracticeHint -> practice?.hint() ?: return false
+            Intent.PracticeUndo -> practice?.undo() ?: return false
+            Intent.PracticeRestart -> practice?.restart() ?: return false
+            Intent.PracticeNewDeal -> practice?.newDeal() ?: return false
 
             Intent.StartSearch, Intent.CancelSearch -> online.primary()
             // Rejoin is its own effect: the hub's rejoin band is offered from the

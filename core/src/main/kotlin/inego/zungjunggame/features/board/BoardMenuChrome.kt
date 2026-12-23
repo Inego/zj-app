@@ -30,7 +30,7 @@ internal object BoardMenuChrome {
      * Tutorial lessons leave the corner to the lesson chrome.
      */
     fun presentIn(kind: SessionKind): Boolean = when (kind) {
-        SessionKind.FreePlay, SessionKind.Online -> true
+        SessionKind.FreePlay, SessionKind.Online, SessionKind.Practice -> true
         SessionKind.Tutorial, SessionKind.Menu -> false
     }
 

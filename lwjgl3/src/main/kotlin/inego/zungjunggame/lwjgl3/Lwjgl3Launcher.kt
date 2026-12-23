@@ -17,13 +17,72 @@ import inego.zungjunggame.platform.DesktopCrashHook
 import inego.zungjunggame.platform.DesktopGoogleAuthProvider
 import inego.zungjunggame.platform.DesktopPresenceScheduler
 import inego.zungjunggame.platform.GoogleAuthProvider
+import inego.zungjunggame.platform.JvmPracticeGenerationRunner
 import inego.zungjunggame.platform.JvmWebSocketClient
 import inego.zungjunggame.platform.McHints
 import inego.zungjunggame.platform.OrtCpuInference
 import inego.zungjunggame.platform.WebSocketClient
+import inego.zungjunggame.practice.ReverseBackendProvider
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+
+private val reverseGraphFiles = listOf(
+    "stage1_encode.onnx",
+    "stage1_step.onnx",
+    "stage2_encode.onnx",
+    "stage2_state.onnx",
+    "stage2_step.onnx",
+)
+
+/**
+ * Installs the Pattern Practice generation backend over the fp16w reverse
+ * graphs bundled as Desktop resources (`reverse/` on the lwjgl3 classpath,
+ * beside the icons) — the same arrangement as the main NN model: committed
+ * binaries the app loads internally, so a plain `:lwjgl3:run` needs no
+ * launch parameter. An external directory (`-Dzj.reverseOnnxDir=…`, forwarded
+ * from `-PreverseOnnxDir`, or `ZJ_REVERSE_ONNX_DIR`) still overrides the
+ * bundle when set, for local model swaps. The bytes are read lazily on the
+ * runner's worker thread and the sessions opened there, disposed with the
+ * practice host's scope. Only a build that somehow lost the resources (and
+ * set no override) falls back to [ReverseBackendProvider.unavailableReason]
+ * on the setup card instead of a dead Start button.
+ */
+private fun installPracticeGeneration() {
+    ReverseBackendProvider.enabled = true
+    val externalDir = System.getProperty("zj.reverseOnnxDir")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("ZJ_REVERSE_ONNX_DIR")?.takeIf { it.isNotBlank() }
+    if (externalDir != null) {
+        val dir = File(externalDir)
+        val missingExternal = reverseGraphFiles.filter { name -> !File(dir, name).isFile }
+        if (missingExternal.isEmpty()) {
+            ReverseBackendProvider.runnerFactory = { JvmPracticeGenerationRunner(dir) }
+            return
+        }
+        ReverseBackendProvider.unavailableReason =
+            "Reverse models missing from $externalDir: ${missingExternal.joinToString(", ")}"
+        return
+    }
+    val loader = JvmPracticeGenerationRunner::class.java.classLoader
+    val missing = reverseGraphFiles.filter { name ->
+        loader.getResource("reverse/$name") == null
+    }
+    if (missing.isNotEmpty()) {
+        ReverseBackendProvider.unavailableReason =
+            "Bundled reverse models missing from desktop resources: ${missing.joinToString(", ")}"
+        return
+    }
+    ReverseBackendProvider.runnerFactory = {
+        JvmPracticeGenerationRunner {
+            reverseGraphFiles.associate { name ->
+                name.removeSuffix(".onnx") to
+                    requireNotNull(loader.getResourceAsStream("reverse/$name")) { "missing reverse/$name" }
+                        .use { it.readBytes() }
+            }
+        }
+    }
+}
 
 /** Launches the desktop (LWJGL3) application. */
 fun main(args: Array<String>) {
@@ -91,6 +150,7 @@ fun main(args: Array<String>) {
         bundledThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4),
     )
     McHints.enabled = true
+    installPracticeGeneration()
 
     // Restore last window size / maximize / fullscreen before the window opens.
     // `platform.window` is read before libGDX exists, so it goes through the

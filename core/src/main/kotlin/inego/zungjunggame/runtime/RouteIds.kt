@@ -15,6 +15,7 @@ object RouteIds {
     const val ONLINE_HUB = "online_hub"
     const val ONLINE_TABLE = "online_table"
     const val TUTORIAL_SHELL = "tutorial_shell"
+    const val PRACTICE_BOARD = "practice_board"
 
     // Modals
     const val CONFIRM = "confirm"
@@ -37,6 +38,7 @@ object RouteIds {
     const val SPECIAL_KEY = "special_key"
     const val STARTING_LEVEL = "starting_level"
     const val ONLINE_CONNECT = "online_connect"
+    const val PRACTICE_SETUP = "practice_setup"
 
     // Overlays / tools
     const val REFERENCE = "reference"
@@ -51,6 +53,9 @@ object RouteIds {
     const val TUTORIAL_COACH = "tutorial_coach"
     const val TUTORIAL_QUIZ = "tutorial_quiz"
 
+    // Pattern Practice presentation (the in-hand HUD over the practice board)
+    const val PRACTICE_HUD = "practice_hud"
+
     /** Ordered catalog of every id, grouped by kind; the exhaustiveness-test source of truth. */
     val all: List<String> = listOf(
         // The floor
@@ -61,6 +66,7 @@ object RouteIds {
         ONLINE_HUB,
         ONLINE_TABLE,
         TUTORIAL_SHELL,
+        PRACTICE_BOARD,
         // Modals
         CONFIRM,
         GAME_MENU,
@@ -81,6 +87,7 @@ object RouteIds {
         SPECIAL_KEY,
         STARTING_LEVEL,
         ONLINE_CONNECT,
+        PRACTICE_SETUP,
         // Overlays / tools
         REFERENCE,
         SCORE_BREAKDOWN,
@@ -91,6 +98,8 @@ object RouteIds {
         TUTORIAL_LESSON,
         TUTORIAL_COACH,
         TUTORIAL_QUIZ,
+        // Pattern Practice presentation
+        PRACTICE_HUD,
     )
 
     /**

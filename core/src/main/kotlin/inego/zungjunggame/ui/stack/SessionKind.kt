@@ -22,4 +22,7 @@ enum class SessionKind {
 
     /** Online multiplayer game via `OnlinePlayHost`. */
     Online,
+
+    /** Generated pattern-practice exercise via `PracticePlayHost`; never persists a free-play/tutorial save. */
+    Practice,
 }

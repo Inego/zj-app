@@ -10,6 +10,7 @@ import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.handend.HandEndActionChrome
+import inego.zungjunggame.render.handend.HandEndChipSpec
 import inego.zungjunggame.render.handend.HandEndPlacedChip
 import inego.zungjunggame.render.ui.OverlayViewport
 import inego.zungjunggame.ui.Rect
@@ -43,6 +44,10 @@ internal data class ScoreBreakdownMeasureInput(
     val ratingLines: List<RatingLine>,
     /** The Shadow Ranked summary, or null for an ordinary card. */
     val comparison: ShadowRankedComparison?,
+    /** Pattern Practice summary, or null for an ordinary card. */
+    val practice: PracticeScoreSummary? = null,
+    /** Explicit footer chip rows, or null for the standard hand-end chips. */
+    val customActionRows: List<List<HandEndChipSpec>>? = null,
     val primaryAction: HandEndAction,
     val primaryLabel: String,
     val secondaryAction: HandEndAction?,
@@ -97,6 +102,7 @@ private data class BodyPlan(
     val chromeH: Float,
     val bodyContentH: Float,
     val comparisonMetrics: ShadowRankedComparisonTable.Metrics?,
+    val practiceMetrics: ScoreBreakdownLayout.PracticeMetrics?,
 )
 
 /**
@@ -126,7 +132,25 @@ internal data class ScoreBreakdownLayout(
     val duration: Duration,
     /** The Shadow Ranked table, or null when there is none. */
     val comparison: ShadowRankedComparisonTable.Metrics?,
+    /** Pattern Practice summary metrics, or null when there is none. */
+    val practice: PracticeMetrics? = null,
 ) {
+    data class PracticeMetrics(
+        val verdictH: Float,
+        val verdictGap: Float,
+        val countersH: Float,
+        val countersGap: Float,
+        val errorH: Float,
+        val errorGap: Float,
+        val badgeSide: Float,
+        val badgeGap: Float,
+        val patternBadgeGutter: Float,
+        val targetBadgeGutter: Float,
+        val targetsGap: Float,
+        val targetsTitleGapTop: Float,
+        val targetsTitleH: Float,
+        val targetsTitleGapBottom: Float,
+    )
     data class Panel(val left: Float, val bottom: Float, val w: Float, val h: Float)
     data class Block(val left: Float, val bottom: Float, val w: Float, val h: Float)
 
@@ -273,6 +297,14 @@ internal data class ScoreBreakdownLayout(
             val components = input.details.components
             val totalLabel = L10n.get("scores.total")
             val comparisonInput = input.comparison
+            val practiceInput = input.practice
+            val practiceBadgeSide = Fonts.px(11f)
+            val practiceBadgeGap = Fonts.px(7f)
+            val patternHasPracticeBadges = practiceInput != null &&
+                practiceInput.metTargetIds.isNotEmpty() &&
+                components.any { it.id in practiceInput.metTargetIds }
+            val patternBadgeGutterRaw = if (patternHasPracticeBadges) practiceBadgeSide + practiceBadgeGap else 0f
+            val targetBadgeGutterRaw = practiceBadgeSide + practiceBadgeGap
             // Which line the place is, and which row owns it. One decision, so the
             // height below and the painter cannot disagree about whether a body row
             // was spent. When a rating table is present the place is that table's
@@ -292,7 +324,10 @@ internal data class ScoreBreakdownLayout(
             val totalLabelW = Fonts.textWidth(totalFont, totalLabel)
             var patternNameW = 0f
             for (c in components) {
-                patternNameW = max(patternNameW, Fonts.textWidth(rowFont, ScoreBreakdownText.patternDisplayName(c)))
+                patternNameW = max(
+                    patternNameW,
+                    patternBadgeGutterRaw + Fonts.textWidth(rowFont, ScoreBreakdownText.patternDisplayName(c)),
+                )
             }
             val nameColW = max(totalLabelW, patternNameW)
 
@@ -424,6 +459,20 @@ internal data class ScoreBreakdownLayout(
                 ShadowRankedComparisonTable.columns(it, glyph, totalFont, settleFont)
             }
             val comparisonRawW = comparisonColumns?.contentW ?: 0f
+            var practiceRawW = 0f
+            if (practiceInput != null) {
+                practiceRawW = max(practiceRawW, Fonts.textWidth(titleFont, practiceInput.verdictLabel))
+                practiceRawW = max(practiceRawW, Fonts.textWidth(rowFont, practiceInput.countersLabel))
+                practiceInput.generationError?.let { err ->
+                    practiceRawW = max(practiceRawW, Fonts.textWidth(rowFont, err) + Fonts.px(16f))
+                }
+                if (practiceInput.showTargetsSection) {
+                    practiceRawW = max(practiceRawW, Fonts.textWidth(totalFont, L10n.get("practice.selected")))
+                    for (t in practiceInput.targets) {
+                        practiceRawW = max(practiceRawW, targetBadgeGutterRaw + Fonts.textWidth(rowFont, t.name))
+                    }
+                }
+            }
             // The header's text block must clear the corner control it shares its
             // band with. Sizing the card from the text alone would let a long name
             // run under that control whenever the world does not cap the card.
@@ -436,6 +485,7 @@ internal data class ScoreBreakdownLayout(
                 resultContentW,
                 durationContentW,
                 comparisonRawW,
+                practiceRawW,
             )
             val expandedW = max(Fonts.px(280f), widestContent + pad * 2f)
                 .coerceAtMost(minOf(input.screenW * 0.92f, avail.width))
@@ -467,6 +517,7 @@ internal data class ScoreBreakdownLayout(
                     settleScale,
                     Fonts.fitScale(titleBlockW, titleAreaW),
                     Fonts.fitScale(comparisonColumns?.columnsW ?: 0f, innerW),
+                    Fonts.fitScale(practiceRawW, innerW),
                 )
             }
 
@@ -549,6 +600,56 @@ internal data class ScoreBreakdownLayout(
                 }
                 val comparisonBlock = comparisonMetrics?.blockH ?: 0f
 
+                val practiceMetrics = if (practiceInput != null) {
+                    val verdictH = titleFont.lineHeight * scale
+                    val verdictGap = Fonts.px(4f) * scale
+                    val countersH = rowFont.lineHeight * scale
+                    val countersGap = Fonts.px(12f) * scale
+                    val errorH = if (practiceInput.generationError != null) {
+                        rowFont.lineHeight * scale + Fonts.px(8f) * scale
+                    } else {
+                        0f
+                    }
+                    val errorGap = if (errorH > 0f) Fonts.px(8f) * scale else 0f
+                    val scaledBadgeSide = practiceBadgeSide * scale
+                    val scaledBadgeGap = practiceBadgeGap * scale
+                    PracticeMetrics(
+                        verdictH = verdictH,
+                        verdictGap = verdictGap,
+                        countersH = countersH,
+                        countersGap = countersGap,
+                        errorH = errorH,
+                        errorGap = errorGap,
+                        badgeSide = scaledBadgeSide,
+                        badgeGap = scaledBadgeGap,
+                        patternBadgeGutter = if (patternHasPracticeBadges) scaledBadgeSide + scaledBadgeGap else 0f,
+                        targetBadgeGutter = scaledBadgeSide + scaledBadgeGap,
+                        targetsGap = Fonts.px(14f) * scale,
+                        targetsTitleGapTop = Fonts.px(10f) * scale,
+                        targetsTitleH = totalH,
+                        targetsTitleGapBottom = Fonts.px(6f) * scale,
+                    )
+                } else {
+                    null
+                }
+                val practiceTopBlock = if (practiceMetrics != null) {
+                    practiceMetrics.verdictH + practiceMetrics.verdictGap +
+                        practiceMetrics.countersH + practiceMetrics.countersGap +
+                        practiceMetrics.errorH + practiceMetrics.errorGap
+                } else {
+                    0f
+                }
+                val practiceTargetsBlock = if (practiceInput != null && practiceMetrics != null &&
+                    practiceInput.showTargetsSection
+                ) {
+                    val tn = practiceInput.targets.size
+                    val tRows = if (tn == 0) 0f else tn * rowH + (tn - 1) * scaledRowGap
+                    practiceMetrics.targetsGap + scaledDividerH + practiceMetrics.targetsTitleGapTop +
+                        practiceMetrics.targetsTitleH + practiceMetrics.targetsTitleGapBottom + tRows
+                } else {
+                    0f
+                }
+
                 // The title and the corner control share one header band. The band
                 // is as tall as the taller of the two and held off the card's edge
                 // by the control's own corner inset, so the control has a margin on
@@ -578,12 +679,13 @@ internal data class ScoreBreakdownLayout(
                 // The first icon may hang above its row; a result or duration line
                 // already supplies that leading, so reserve only the uncovered rest.
                 val patternTopInset =
-                    (patternOverhang - resultBlock - durationBlock).coerceAtLeast(0f)
+                    (patternOverhang - practiceTopBlock - resultBlock - durationBlock).coerceAtLeast(0f)
                 // The last row's box is a face line tall, while its glyphs stop at
                 // the face's descent. Cut that leading: the card cannot end one
                 // line's leading below the last inked row, or its bottom would read
                 // looser than its sides. The trailing box is clipped and holds no ink.
                 val tailFont = when {
+                    practiceInput != null && practiceInput.showTargetsSection -> rowFont
                     // The comparison's closing rating line is measured down to its
                     // ink; with no rating line its footer row ends the body.
                     comparisonMetrics != null ->
@@ -592,9 +694,9 @@ internal data class ScoreBreakdownLayout(
                     else -> totalFont
                 }
                 val tailLeading = tailFont?.let { trailingLeading(it, scale) } ?: 0f
-                val bodyContentH = resultBlock + durationBlock + patternTopInset + rowsBlock +
+                val bodyContentH = practiceTopBlock + resultBlock + durationBlock + patternTopInset + rowsBlock +
                     scaledTotalGap + scaledDividerH + scaledTotalGap + totalH + settleBlock +
-                    ratingBlock + comparisonBlock - tailLeading
+                    ratingBlock + comparisonBlock + practiceTargetsBlock - tailLeading
 
                 return BodyPlan(
                     headlineH = headlineH,
@@ -620,6 +722,7 @@ internal data class ScoreBreakdownLayout(
                     chromeH = chromeH,
                     bodyContentH = bodyContentH,
                     comparisonMetrics = comparisonMetrics,
+                    practiceMetrics = practiceMetrics,
                 )
             }
 
@@ -682,29 +785,30 @@ internal data class ScoreBreakdownLayout(
 
             val touch = InputProfile.detect() == InputProfile.Touch
             val actionGap = if (touch) Fonts.px(14f) else Fonts.px(12f)
-            val mainActions = if (input.showActions) {
-                HandEndActionChrome.chipSpecs(
-                    primaryAction = input.primaryAction,
-                    primaryLabel = input.primaryLabel.ifEmpty { L10n.get("hand.next") },
-                    primaryEnabled = input.primaryEnabled,
-                    showScoreTable = input.showScoreTable,
-                    showComparison = input.comparison != null,
-                    primaryTimeLeftMs = input.primaryTimeLeftMs,
-                )
-            } else {
+            val customRows = input.customActionRows
+            val actionRows = if (!input.showActions) {
                 emptyList()
-            }
-            val secondaryActions = if (input.showActions) {
-                HandEndActionChrome.underRowSpecs(
-                    input.secondaryAction,
-                    input.secondaryLabel.ifEmpty { L10n.get("hand.back_home") },
-                )
+            } else if (customRows != null) {
+                customRows.filter { it.isNotEmpty() }
             } else {
-                emptyList()
+                listOf(
+                    HandEndActionChrome.chipSpecs(
+                        primaryAction = input.primaryAction,
+                        primaryLabel = input.primaryLabel.ifEmpty { L10n.get("hand.next") },
+                        primaryEnabled = input.primaryEnabled,
+                        showScoreTable = input.showScoreTable,
+                        showComparison = input.comparison != null,
+                        primaryTimeLeftMs = input.primaryTimeLeftMs,
+                    ),
+                    HandEndActionChrome.underRowSpecs(
+                        input.secondaryAction,
+                        input.secondaryLabel.ifEmpty { L10n.get("hand.back_home") },
+                    ),
+                ).filter { it.isNotEmpty() }
             }
             val footer = HandEndActionChrome.measureChipBlock(
                 glyph,
-                listOf(mainActions, secondaryActions),
+                actionRows,
                 touch,
                 maxRowW = avail.width,
             )
@@ -712,9 +816,9 @@ internal data class ScoreBreakdownLayout(
             val widthPlan = if (widthScale == 1f) naturalPlan else bodyPlan(widthScale)
             // Choose against both fold endpoints, before applying the park or the
             // scroll. Folding and dragging then keep the same arrangement.
-            val heightConstrained = !portrait && mainActions.isNotEmpty() &&
+            val allActions = actionRows.flatten()
+            val heightConstrained = !portrait && allActions.isNotEmpty() &&
                 widthPlan.chromeH + widthPlan.bodyContentH + actionGap + footer.height > avail.height
-            val allActions = mainActions + secondaryActions
             val side = if (heightConstrained) {
                 HandEndActionChrome.measureChipBlock(glyph, allActions.map { listOf(it) }, touch)
                     .takeIf {
@@ -724,7 +828,7 @@ internal data class ScoreBreakdownLayout(
             } else {
                 null
             }
-            val chipBlock = side ?: if (heightConstrained && secondaryActions.isNotEmpty()) {
+            val chipBlock = side ?: if (heightConstrained && actionRows.size > 1) {
                 HandEndActionChrome.measureChipBlock(glyph, listOf(allActions), touch)
                     .takeIf { it.width <= avail.width } ?: footer
             } else {
@@ -935,6 +1039,7 @@ internal data class ScoreBreakdownLayout(
                     ),
                 ),
                 comparison = comparisonPlaced,
+                practice = plan.practiceMetrics,
             )
         }
 

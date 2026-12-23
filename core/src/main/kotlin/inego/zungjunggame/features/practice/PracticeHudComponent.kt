@@ -1,0 +1,50 @@
+package inego.zungjunggame.features.practice
+
+import inego.zungjunggame.ui.Canvas
+import inego.zungjunggame.ui.Component
+import inego.zungjunggame.ui.ComponentAction
+import inego.zungjunggame.ui.ComponentId
+import inego.zungjunggame.ui.Frame
+import inego.zungjunggame.ui.GestureBridge
+import inego.zungjunggame.ui.Layout
+import inego.zungjunggame.ui.stack.Route
+
+/**
+ * The practice HUD as a stack overlay component: the overlay is
+ * controlled (its snapshot arrives from the practice host each frame),
+ * only its own control rects are gesture regions, and a press resolves
+ * through the bridge to a feature action.
+ */
+class PracticeHudComponent(
+    route: Route,
+    private val overlay: PracticeHudOverlay = PracticeHudOverlay(),
+    private val hudState: () -> PracticeHudUiState? = { null },
+    private val actions: (PracticeHudVerdict) -> ComponentAction? = PracticeHudActions::actionFor,
+) : GestureBridge<PracticeHudVerdict>(
+    surface = { overlay },
+    actionFor = { verdict -> actions(verdict) },
+),
+    Component {
+    override val id: ComponentId = ComponentId(route.key.value)
+
+    override fun layout(frame: Frame): Layout {
+        val geometry = overlay.measureGeometry()
+        return Layout(
+            panel = geometry.gestureRects.firstOrNull(),
+            gestureRegions = geometry.gestureRects,
+            scrollable = false,
+        )
+    }
+
+    override fun draw(frame: Frame, canvas: Canvas) {
+        val c = frame.constraints
+        overlay.render(
+            batch = canvas.batch,
+            screenW = c.worldWidth,
+            screenH = c.worldHeight,
+            state = hudState(),
+            pointerWorldX = c.pointerX,
+            pointerWorldY = c.pointerY,
+        )
+    }
+}

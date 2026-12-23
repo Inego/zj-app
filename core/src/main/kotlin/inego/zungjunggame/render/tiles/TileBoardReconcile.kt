@@ -168,6 +168,7 @@ internal object HandSlideMatchStrategy : TileBoardMatchStrategy {
         val seats = (context.tiles.map { it.seatIndex } + context.desired.map { it.seatIndex }).distinct()
         for (seat in seats) {
             matchHandToRiverOrMeld(context, seat)
+            matchRiverOrMeldToHand(context, seat)
             matchRemainingHandSlots(context, seat)
         }
     }
@@ -192,6 +193,40 @@ internal object HandSlideMatchStrategy : TileBoardMatchStrategy {
             .sortedWith(
                 compareBy<Int> { if (context.desired[it].slotKey.kind == SlotKind.River) 0 else 1 }
                     .thenBy { context.desired[it].slotKey.index },
+            )
+
+        for (i in 0 until minOf(visualIndices.size, desiredIndices.size)) {
+            context.use(visualIndices[i], desiredIndices[i])
+        }
+    }
+
+    /**
+     * Mirror of [matchHandToRiverOrMeld] for undo: returns an opponent's open
+     * river/meld tile back into that seat's hidden hand/drawn slot so it flies
+     * back and flips closed instead of vanishing and respawning from the wall.
+     */
+    private fun matchRiverOrMeldToHand(context: TileBoardReconcileContext, seat: Int) {
+        val visualIndices = context.tiles.indices
+            .filter { index ->
+                !context.isVisualUsed(index) &&
+                    context.tiles[index].seatIndex == seat &&
+                    context.tiles[index].tileType >= 0 &&
+                    context.tiles[index].slotKey.kind in setOf(SlotKind.River, SlotKind.Meld)
+            }
+            .sortedWith(
+                compareByDescending<Int> { if (context.tiles[it].slotKey.kind == SlotKind.River) 1 else 0 }
+                    .thenByDescending { context.tiles[it].slotKey.index },
+            )
+        val desiredIndices = context.desired.indices
+            .filter { index ->
+                !context.isDesiredUsed(index) &&
+                    context.desired[index].seatIndex == seat &&
+                    context.desired[index].tileType < 0 &&
+                    context.desired[index].slotKey.kind in setOf(SlotKind.Drawn, SlotKind.Hand)
+            }
+            .sortedWith(
+                compareByDescending<Int> { context.desired[it].slotKey.kind == SlotKind.Drawn }
+                    .thenByDescending { context.desired[it].slotKey.index },
             )
 
         for (i in 0 until minOf(visualIndices.size, desiredIndices.size)) {

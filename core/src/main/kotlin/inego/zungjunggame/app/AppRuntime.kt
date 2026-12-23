@@ -99,6 +99,9 @@ class AppRuntime internal constructor(
      * this frame sees; null keeps hosts without neural policies unchanged.
      */
     private val neuralGate: NeuralLoadGate? = null,
+    /** Practice generation/exercise lifecycle; null on builds without the wiring. */
+    private val practiceHost: PracticeHost? = null,
+    private val practicePlayHost: PracticePlayHost? = null,
     /** Refresh the notice inbox and present a fresh notice. */
     private val pollNotices: () -> Unit = {},
     /** The one intent a web launch deep link asked for; the runtime fires it once. */
@@ -330,6 +333,9 @@ class AppRuntime internal constructor(
         accountController.tick(nowMs)
         onlineCoordinator.tick(nowMs)
         onlineCoordinator.reconcilePresence()
+        // A finished generation installs its exercise and lands the board
+        // route before this frame's snapshot/paint, so play starts at once.
+        practiceHost?.tickGeneration()
         emitStartupIntent()
 
         val frame = sessionRegistry.frame()
@@ -353,6 +359,10 @@ class AppRuntime internal constructor(
 
             SessionKind.Online if frame.onlineHost != null -> {
                 frame.onlineHost.let { onlineSettlementPresenter.sync(it.snapshot) }
+            }
+
+            SessionKind.Practice if practiceHost != null -> {
+                practiceHost.syncHandEndBreakdown()
             }
 
             else -> {
@@ -427,6 +437,9 @@ class AppRuntime internal constructor(
             frame.kind == SessionKind.FreePlay &&
             frame.liveHand.active &&
             freePlayHost.tryStepAi(frame.liveHand)
+        val practiceStepped = !localAutomationBlocked &&
+            frame.kind == SessionKind.Practice &&
+            practicePlayHost?.tickStepping() == true
         // A server batch is several snapshots. The idle gate holds the next one
         // until the step just shown has had a chance to move, and [tryPresent]
         // returns false for that hold while the queue is still owed a present.
@@ -456,10 +469,14 @@ class AppRuntime internal constructor(
         // below — a lesson drives the same board, so it paces the same way.
         freePlayHost.tryPresent(!table.isAnimating())
         val localPresentationPending = freePlayHost.needsPresentFrame()
+        practicePlayHost?.tryPresent(!table.isAnimating())
+        val practicePending = practicePlayHost?.needsFrame() == true ||
+            practiceHost?.generating == true
         // The one place cues become sound: hosts only describe what happened, the
         // player owns the samples and the enabled/level gate.
         frame.onlineHost?.consumePendingSoundCues()?.forEach(soundPlayer::play)
         freePlayHost.consumePendingSoundCues().forEach(soundPlayer::play)
+        practicePlayHost?.consumePendingSoundCues()?.forEach(soundPlayer::play)
         // A cue may defer a layer (the stolen sting runs before the claim it
         // interrupts), and dispatch rides the frame loop — so the queue is drained
         // here, and `pendingWork` below keeps frames coming for it. Without that a
@@ -471,7 +488,8 @@ class AppRuntime internal constructor(
         scheduleNextPresent(
             frame.playHost,
             pendingWork = aiFramePending || freePlayStepped || presentationPending ||
-                localPresentationPending || soundPlayer.hasScheduled(),
+                localPresentationPending || practiceStepped || practicePending ||
+                soundPlayer.hasScheduled(),
         )
     }
 
@@ -696,7 +714,8 @@ class AppRuntime internal constructor(
         return KeyboardContext(
             textFieldActive = textFieldActive(),
             gameActive = kind == SessionKind.Tutorial || sessionRegistry.boardHosted,
-            allowHint = kind == SessionKind.FreePlay,
+            allowHint = kind == SessionKind.FreePlay ||
+                (kind == SessionKind.Practice && practiceHost?.hintAvailable() == true),
             allowNextHand = allowNextHand,
             referenceVisible = isReferenceOpen(),
             scoreTableVisible = scoreTableVisible,
@@ -705,7 +724,8 @@ class AppRuntime internal constructor(
             nonHuDecline = view?.nonHuDecline,
             // Enter advances only at hand end: mid-hand the same call asks to
             // abandon the hand, which a stray Enter must never do.
-            nextHandReady = allowNextHand && view?.isTerminal == true && !scoreTableVisible,
+            nextHandReady = (allowNextHand || (kind == SessionKind.Practice && practiceHost?.generating != true)) &&
+                view?.isTerminal == true && !scoreTableVisible,
         )
     }
     /** True while the reference browser route is on the stack. */

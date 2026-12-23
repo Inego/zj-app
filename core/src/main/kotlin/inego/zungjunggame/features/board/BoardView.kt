@@ -67,6 +67,8 @@ fun boardTableInputs(
     freePlay: FreePlayRenderFacts,
     online: OnlineRenderFacts?,
     chrome: TableChrome = TableChrome(),
+    practiceHints: TableHintState = TableHintState.Empty,
+    practiceHintsEnabled: Boolean = false,
 ): TableRenderInputs {
     val kind = session.kind
     val humanSeat = (session.table?.humanSeat ?: session.hand?.humanSeat ?: 0).coerceAtLeast(0)
@@ -98,6 +100,11 @@ fun boardTableInputs(
             hintsEnabled = false,
             discardOrigin = origin,
         )
+        kind == SessionKind.Practice -> TableRenderInputs(
+            humanSeat = humanSeat,
+            hintsEnabled = practiceHintsEnabled,
+            discardOrigin = origin,
+        )
         else -> TableRenderInputs(
             humanSeat = humanSeat,
             hintsEnabled = kind == SessionKind.FreePlay && freePlay.hintsEnabled,
@@ -105,15 +112,19 @@ fun boardTableInputs(
         )
     }
     val allowChicken = session.table?.allowChickenHands ?: session.hand?.state?.allowChickenHands ?: false
+    val hintSource = when (kind) {
+        SessionKind.Practice -> practiceHints
+        else -> freePlay.hints
+    }
     val filteredHints = if (session.boardHosted &&
-        kind == SessionKind.FreePlay &&
+        (kind == SessionKind.FreePlay || kind == SessionKind.Practice) &&
         scores.hintsEnabled &&
         interact == TableInteract.Play &&
-        !freePlay.hints.isEmpty
+        !hintSource.isEmpty
     ) {
         val tableView = boardTableView(session, emptySet())
         if (tableView != null) {
-            freePlay.hints.filterForTurn(
+            hintSource.filterForTurn(
                 legalChoices = tableView.myChoices.asList(),
                 isHumanInteractive = tableView.isHumanInteractiveTurn,
                 hintsEnabled = true,
