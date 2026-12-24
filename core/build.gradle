@@ -237,5 +237,5 @@ tasks.register('verifyPracticeReplay', JavaExec) {
   dependsOn testClasses
   classpath = sourceSets.test.runtimeClasspath
   mainClass = 'inego.zungjunggame.engine.PracticeReplayParity'
-  args rootProject.file('../zj-server/tests/fixtures/practice').absolutePath
+  args rootProject.file('../zj-nn/rust/tests/fixtures/practice').absolutePath
 }
