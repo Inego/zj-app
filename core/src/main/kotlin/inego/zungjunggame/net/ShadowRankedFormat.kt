@@ -65,38 +65,25 @@ object ShadowRankedFormat {
     fun scoreLine(scores: List<ChallengeScoreRow>): String =
         scores.joinToString(" · ") { row -> "${scoreName(row)} ${signedScore(row.score)}" }
 
-    /** Localized label for a server bot tier id (e.g. `"beginner"` -> `"Beginner Bot"`). */
-    fun botLabel(botLevel: String?): String {
-        val tier = when (botLevel?.trim()?.lowercase()) {
-            "novice" -> L10n.get("setup.bots.novice")
-            "beginner" -> L10n.get("setup.bots.beginner")
-            "intermediate" -> L10n.get("setup.bots.intermediate")
-            "standard" -> L10n.get("setup.bots.standard")
-            "advanced" -> return L10n.get("shadowRanked.bot.advanced")
-            "strong" -> L10n.get("setup.strong")
-            "neural" -> L10n.get("setup.bots.neural")
-            else -> null
-        }
-        val botWord = L10n.get("shadowRanked.score_bot")
-        return if (tier != null) "$tier $botWord" else botWord
-    }
+    fun botLabel(botLevel: String?, short: Boolean = false): String {
+        val id = botLevel?.trim()?.lowercase().orEmpty()
+        val bot = L10n.get("shadowRanked.score_bot")
+        if (id.isEmpty()) return bot
+        if (short) return L10n.getOrNull("shadowRanked.bot_short.$id") ?: bot
 
-    /** Shortened localized label for a server bot tier id (e.g. `"intermediate"` -> `"Interm. b."`). */
-    fun botLabelShort(botLevel: String?): String = when (botLevel?.trim()?.lowercase()) {
-        "novice" -> L10n.get("shadowRanked.bot_short.novice")
-        "beginner" -> L10n.get("shadowRanked.bot_short.beginner")
-        "intermediate" -> L10n.get("shadowRanked.bot_short.intermediate")
-        "standard" -> L10n.get("shadowRanked.bot_short.standard")
-        "advanced" -> L10n.get("shadowRanked.bot_short.advanced")
-        "strong" -> L10n.get("shadowRanked.bot_short.strong")
-        "neural" -> L10n.get("shadowRanked.bot_short.neural")
-        else -> L10n.get("shadowRanked.score_bot")
+        // Online-only tiers can supply a complete phrase in the locale's word order.
+        val tier = when (id) {
+            "novice", "beginner", "intermediate", "standard", "neural" -> L10n.get("setup.bots.$id")
+            "strong" -> L10n.get("setup.strong")
+            else -> return L10n.getOrNull("shadowRanked.bot.$id") ?: bot
+        }
+        return "$tier $bot"
     }
 
     fun scoreName(row: ChallengeScoreRow): String {
         val name = row.name
         return when {
-            row.isBot -> botLabelShort(row.botLevel)
+            row.isBot -> botLabel(row.botLevel, short = true)
             row.isYou -> L10n.get("shadowRanked.score_you")
             name.isNullOrEmpty() -> L10n.get("shadowRanked.name_unspecified")
             else -> name
@@ -117,7 +104,7 @@ object ShadowRankedFormat {
         botLevel: String? = null,
         short: Boolean = false,
     ): String = when {
-        isBot -> if (short) botLabelShort(botLevel) else botLabel(botLevel)
+        isBot -> botLabel(botLevel, short)
         isYou -> L10n.get("shadowRanked.score_you")
         name.isNullOrEmpty() -> L10n.get("shadowRanked.name_unspecified")
         else -> name
