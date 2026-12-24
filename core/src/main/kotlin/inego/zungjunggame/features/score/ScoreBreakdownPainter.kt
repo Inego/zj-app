@@ -17,7 +17,6 @@ import inego.zungjunggame.render.seats.NameTone
 import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.render.online.RatingLine
 import inego.zungjunggame.render.ui.CollapseButton
-import inego.zungjunggame.platform.UiCursor
 import inego.zungjunggame.ui.Rect
 import inego.zungjunggame.render.ui.OverlayBodyScroll
 import inego.zungjunggame.render.ui.OverlayChrome
@@ -505,7 +504,6 @@ internal class ScoreBreakdownPainter(
                         val live = expandedAlpha >= 0.999f
                         if (live) patternLinks += ScoreBreakdownInfoGeometry(rect, component.id)
                         val hovered = live && rect.contains(hoverX, hoverY)
-                        UiCursor.overLink(hovered)
                         if (isMetTarget && practiceMetrics != null && practiceMetrics.badgeSide > 0f) {
                             drawPracticeTargetBadge(
                                 batch, px,
@@ -516,11 +514,10 @@ internal class ScoreBreakdownPainter(
                                 alpha = expandedAlpha,
                             )
                         }
-                        val baseNameColor = if (isMetTarget) AppPalette.success else AppPalette.infoInkSoft
                         drawNameScoreRow(
                             batch, rowFont, name, component.points.toString(),
                             nameLeft, contentRight, pattern.scoreSample, yTop,
-                            nameColor = if (hovered) Color.WHITE else baseNameColor,
+                            nameColor = if (isMetTarget) patternLinkInk(hovered, AppPalette.success) else patternLinkInk(hovered),
                             scoreColor = if (isMetTarget) AppPalette.success else AppPalette.inkSoft,
                             alpha = expandedAlpha,
                             scale = bodyScale,
@@ -758,7 +755,6 @@ internal class ScoreBreakdownPainter(
                         val live = expandedAlpha >= 0.999f
                         if (live) patternLinks += ScoreBreakdownInfoGeometry(rect, target.id)
                         val hovered = live && rect.contains(hoverX, hoverY)
-                        UiCursor.overLink(hovered)
                         drawPracticeTargetBadge(
                             batch, px,
                             left = contentLeft,
@@ -767,11 +763,7 @@ internal class ScoreBreakdownPainter(
                             met = target.met,
                             alpha = expandedAlpha,
                         )
-                        val ink = when {
-                            hovered -> Color.WHITE
-                            target.met -> AppPalette.success
-                            else -> AppPalette.danger
-                        }
+                        val ink = patternLinkInk(hovered, if (target.met) AppPalette.success else AppPalette.danger)
                         Fonts.withFaceScale(rowFont, bodyScale) {
                             Fonts.drawText(batch, rowFont, target.name, targetLeft, yTop, fade(ink, expandedAlpha))
                         }

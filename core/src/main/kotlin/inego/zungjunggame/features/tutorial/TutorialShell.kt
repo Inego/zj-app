@@ -1,5 +1,6 @@
 package inego.zungjunggame.features.tutorial
 
+import inego.zungjunggame.features.board.BoardMenuChrome
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Texture
@@ -96,6 +97,7 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
     private val tocColumn = TocBrowserColumn()
 
     /** The context's game-menu control; painted over the lesson in every beat. */
+    private val coinButton = CloseButton(CloseButton.Style.Coin)
     private val menuButton = CloseButton(CloseButton.Style.Menu)
 
     /** True while a tutorial lesson session is hosted. */
@@ -171,7 +173,7 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
      * pipeline's, and the widget's own [onPointerDown] answer.
      */
     fun hitTestsChrome(worldX: Float, worldY: Float): Boolean {
-        return active && (tocColumn.hitsColumn(worldX, worldY) || menuButton.contains(worldX, worldY))
+        return active && (tocColumn.hitsColumn(worldX, worldY) || coinButton.contains(worldX, worldY) || menuButton.contains(worldX, worldY))
     }
 
     override fun onScroll(amountY: Float, x: Float, y: Float): Boolean {
@@ -283,7 +285,11 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
         // One menu control for the whole tutorial context, floating over the
         // lesson's top-right corner like the board menu in free play. It claims
         // no band: the lesson keeps the full content zone behind it.
-        menuButton.layoutTopRight(panelLeft, panelBottom, panelW, panelH)
+        val side = BoardMenuChrome.buttonSide()
+        val inset = CloseButton.cornerInset()
+        menuButton.layoutAt(panelLeft + panelW - inset - side, panelBottom + panelH - inset - side, side)
+        val coin = BoardMenuChrome.coin(Rect(menuButton.leftX, menuButton.bottomY, menuButton.side, menuButton.side))
+        coinButton.layoutAt(coin.left, coin.bottom, coin.width)
     }
 
     /** GL-free snapshot of the shell's rects from the last [layout]. */
@@ -306,7 +312,7 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
         return TutorialShellGeometry(
             body = body,
             content = content,
-            reserved = tocColumn.pressReservedRects(),
+            reserved = tocColumn.pressReservedRects() + listOfNotNull(menu?.let(BoardMenuChrome::reservation)),
             menu = menu,
         )
     }
@@ -325,6 +331,7 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
         Fonts.ensureCreated()
         val px = whitePixel()
         tocColumn.render(batch, camera, px, frameScrollY, pointerWorldX, pointerWorldY)
+        coinButton.render(batch, px, pointerWorldX, pointerWorldY)
         menuButton.render(batch, px, pointerWorldX, pointerWorldY)
         updateDesktopCursor(pointerWorldX, pointerWorldY)
     }

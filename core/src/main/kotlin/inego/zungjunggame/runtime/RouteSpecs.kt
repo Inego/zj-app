@@ -30,6 +30,7 @@ object RouteSpecs {
      */
     private val DISMISSABLE_MODALS = setOf(
         RouteIds.CONFIRM,
+        RouteIds.PATTERN_SCORES,
         RouteIds.SCORE_TABLE,
         RouteIds.MATCH_HISTORY,
         RouteIds.LEADERBOARD,
@@ -151,6 +152,7 @@ object RouteSpecs {
         // The tutorial shell's TOC scroll, drawer, and pull-tab position.
         RouteIds.TUTORIAL_SHELL to TutorialShellCodec,
         // Body scroll, one codec for every scrollable layer.
+        RouteIds.PATTERN_SCORES to RouteScrollCodec,
         RouteIds.SCORE_TABLE to RouteScrollCodec,
         RouteIds.MATCH_HISTORY to RouteScrollCodec,
         RouteIds.LEADERBOARD to RouteScrollCodec,

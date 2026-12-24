@@ -64,6 +64,7 @@ object BoardActions : RouteActions {
 
         // Same intent the system-back path raises: the menu card's own gate decides
         // whether a card is pushed or the surface already is the menu.
+        "patternScores.open" -> Intent.PushRoute(Route.Modal(RouteIds.PATTERN_SCORES))
         MENU -> Intent.ShowMenu
 
         SCORE_BREAKDOWN -> Intent.PushRoute(Route.Modal(RouteIds.SCORE_TABLE))

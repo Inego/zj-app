@@ -24,6 +24,15 @@ import kotlin.math.max
  * itself.
  */
 internal object BoardMenuChrome {
+    fun coin(menu: Rect) = menu.copy(left = menu.left - menu.width - CloseButton.siblingGap())
+
+    fun reservation(menu: Rect): Rect {
+        val left = coin(menu).left
+        return Rect(left, menu.bottom, menu.right - left, menu.height)
+    }
+
+    fun menu(bounds: Rect) = Rect(bounds.right - bounds.height, bounds.bottom, bounds.height, bounds.height)
+
 
     /**
      * Whether the menu button paints and answers taps on [kind]'s board.

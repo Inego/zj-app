@@ -33,54 +33,6 @@ class PatternTargetSynthesizerTest {
         }
     }
 
-    @Test
-    fun invalidCombosRejected() {
-        val invalid = listOf(
-            emptySet(),
-            setOf(PatternIds.FINAL_DRAW),
-            setOf(PatternIds.CHICKEN_HAND),
-            setOf(PatternIds.MIXED_ONE_SUIT, PatternIds.PURE_ONE_SUIT),
-            setOf(PatternIds.ONE_KONG, PatternIds.TWO_KONGS),
-            setOf(PatternIds.SMALL_THREE_DRAGONS, PatternIds.BIG_THREE_DRAGONS),
-            setOf(PatternIds.SMALL_THREE_WINDS, PatternIds.BIG_FOUR_WINDS),
-            setOf(PatternIds.ALL_SEQUENCES, PatternIds.ALL_TRIPLETS),
-            setOf(PatternIds.NO_TERMINALS, PatternIds.ALL_HONORS),
-            setOf(PatternIds.NO_TERMINALS, PatternIds.MIXED_LESSER_TERMINALS),
-            setOf(PatternIds.NO_TERMINALS, PatternIds.VALUE_HONOR_SETS),
-            setOf(PatternIds.SEVEN_PAIRS, PatternIds.ONE_KONG),
-            setOf(PatternIds.SEVEN_PAIRS, PatternIds.ALL_TRIPLETS),
-            setOf(PatternIds.SEVEN_PAIRS, PatternIds.CONCEALED_HAND),
-            setOf(PatternIds.NINE_GATES, PatternIds.PURE_ONE_SUIT),
-            setOf(PatternIds.BIG_FOUR_WINDS, PatternIds.ALL_TRIPLETS),
-            setOf(PatternIds.ALL_HONORS, PatternIds.ALL_TRIPLETS),
-            setOf(PatternIds.FOUR_CONCEALED_TRIPLETS, PatternIds.ALL_TRIPLETS),
-            setOf(PatternIds.THIRTEEN_TERMINALS, PatternIds.NO_TERMINALS),
-            setOf(PatternIds.TWO_CONCEALED_TRIPLETS, PatternIds.THREE_CONCEALED_TRIPLETS),
-            setOf(PatternIds.ALL_TRIPLETS, PatternIds.TWO_IDENTICAL_SEQUENCES),
-            setOf(PatternIds.ALL_SEQUENCES, PatternIds.THREE_CONCEALED_TRIPLETS),
-            setOf(PatternIds.BIG_THREE_DRAGONS, PatternIds.BIG_THREE_WINDS),
-            setOf(PatternIds.PURE_ONE_SUIT, PatternIds.SMALL_THREE_SIMILAR_TRIPLETS),
-            setOf(PatternIds.PURE_ONE_SUIT, PatternIds.THREE_SIMILAR_TRIPLETS),
-            setOf(PatternIds.MIXED_ONE_SUIT, PatternIds.SMALL_THREE_SIMILAR_TRIPLETS),
-            setOf(PatternIds.MIXED_ONE_SUIT, PatternIds.THREE_SIMILAR_TRIPLETS),
-            setOf(PatternIds.CONCEALED_HAND, PatternIds.THREE_IDENTICAL_SEQUENCES),
-        )
-        for (combo in invalid) {
-            val result = PatternCatalog.validateCombo(combo)
-            assertTrue(result is ComboValidation.Invalid, "$combo must be Invalid, was $result")
-        }
-        // Spot-check valid combos the builder must accept.
-        val valid = listOf(
-            setOf(PatternIds.ALL_SEQUENCES, PatternIds.NO_TERMINALS),
-            setOf(PatternIds.NO_TERMINALS, PatternIds.SEVEN_PAIRS),
-            setOf(PatternIds.CONCEALED_HAND, PatternIds.THREE_CONCEALED_TRIPLETS),
-            setOf(PatternIds.ALL_TRIPLETS, PatternIds.TWO_KONGS),
-        )
-        for (combo in valid) {
-            assertEquals(ComboValidation.Valid, PatternCatalog.validateCombo(combo), "$combo must be Valid")
-        }
-    }
-
     // ------------------------------------------------------------- synthesizer
 
     private fun assertSynthesizes(patterns: Set<String>, seed: Int) {

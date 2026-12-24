@@ -1,6 +1,7 @@
 package inego.zungjunggame.practice
 
 import inego.zungjunggame.engine.PatternIds
+import inego.zungjunggame.engine.PatternValues
 
 /**
  * Supported structural patterns for synthesized practice goals: every
@@ -55,65 +56,20 @@ object PatternCatalog {
 
     val SUPPORTED: Set<String> = ALL.toSet()
 
-    /**
-     * Base points per pattern, mirroring `ScoringDetail` (the value served
-     * for [VALUE_HONOR_SETS] is per set). Display data for pickers; scoring
-     * itself always comes from the scoring engine.
-     */
-    val BASE_POINTS: Map<String, Int> = mapOf(
-        PatternIds.ALL_SEQUENCES to 5,
-        PatternIds.CONCEALED_HAND to 5,
-        PatternIds.NO_TERMINALS to 5,
-        PatternIds.MIXED_ONE_SUIT to 40,
-        PatternIds.PURE_ONE_SUIT to 80,
-        PatternIds.NINE_GATES to 480,
-        PatternIds.VALUE_HONOR_SETS to 10,
-        PatternIds.SMALL_THREE_DRAGONS to 40,
-        PatternIds.BIG_THREE_DRAGONS to 130,
-        PatternIds.SMALL_THREE_WINDS to 30,
-        PatternIds.BIG_THREE_WINDS to 120,
-        PatternIds.SMALL_FOUR_WINDS to 320,
-        PatternIds.BIG_FOUR_WINDS to 400,
-        PatternIds.ALL_HONORS to 320,
-        PatternIds.ALL_TRIPLETS to 30,
-        PatternIds.TWO_CONCEALED_TRIPLETS to 5,
-        PatternIds.THREE_CONCEALED_TRIPLETS to 30,
-        PatternIds.FOUR_CONCEALED_TRIPLETS to 125,
-        PatternIds.ONE_KONG to 5,
-        PatternIds.TWO_KONGS to 20,
-        PatternIds.THREE_KONGS to 120,
-        PatternIds.FOUR_KONGS to 480,
-        PatternIds.TWO_IDENTICAL_SEQUENCES to 10,
-        PatternIds.TWO_IDENTICAL_SEQUENCES_TWICE to 60,
-        PatternIds.THREE_IDENTICAL_SEQUENCES to 120,
-        PatternIds.FOUR_IDENTICAL_SEQUENCES to 480,
-        PatternIds.THREE_SIMILAR_SEQUENCES to 35,
-        PatternIds.SMALL_THREE_SIMILAR_TRIPLETS to 30,
-        PatternIds.THREE_SIMILAR_TRIPLETS to 120,
-        PatternIds.NINE_TILE_STRAIGHT to 40,
-        PatternIds.THREE_CONSECUTIVE_TRIPLETS to 100,
-        PatternIds.FOUR_CONSECUTIVE_TRIPLETS to 200,
-        PatternIds.MIXED_LESSER_TERMINALS to 40,
-        PatternIds.PURE_LESSER_TERMINALS to 50,
-        PatternIds.MIXED_GREATER_TERMINALS to 100,
-        PatternIds.PURE_GREATER_TERMINALS to 400,
-        PatternIds.THIRTEEN_TERMINALS to 160,
-        PatternIds.SEVEN_PAIRS to 30,
-    )
+    fun toggle(current: PracticeGoals, id: String, count: Int = 1): PracticeGoals {
+        if (id == PatternIds.VALUE_HONOR_SETS) {
+            return if (current.minimumValueHonors == count) PracticeGoals(current.patterns - id)
+            else PracticeGoals(current.patterns + id, count)
+        }
+        if (id in current.patterns) return current.copy(patterns = current.patterns - id)
+        val peers = TIER_GROUPS.firstOrNull { id in it }.orEmpty()
+        return current.copy(patterns = current.patterns - peers + id)
+    }
 
     /** Patterns at/above the listed-limit threshold: when present they are
      *  the only scoring component (ScoringDetail ScoreBuildState), so they
      *  cannot be combined with any other goal. */
-    val LISTED_LIMIT: Set<String> = setOf(
-        PatternIds.NINE_GATES,
-        PatternIds.BIG_FOUR_WINDS,
-        PatternIds.ALL_HONORS,
-        PatternIds.FOUR_CONCEALED_TRIPLETS,
-        PatternIds.FOUR_KONGS,
-        PatternIds.FOUR_IDENTICAL_SEQUENCES,
-        PatternIds.PURE_GREATER_TERMINALS,
-        PatternIds.THIRTEEN_TERMINALS,
-    )
+    val LISTED_LIMIT = PatternValues.BASE_POINTS.filterValues { it >= 320 }.keys
 
     /** Mutually exclusive tier groups (at most one member per hand). */
     private val TIER_GROUPS: List<Set<String>> = listOf(
@@ -165,13 +121,19 @@ object PatternCatalog {
         PatternIds.THREE_SIMILAR_SEQUENCES, PatternIds.NINE_TILE_STRAIGHT,
     )
 
-    fun validateCombo(patterns: Set<String>): ComboValidation {
+    fun validateCombo(patterns: Set<String>) = validateCombo(PracticeGoals(patterns))
+
+    fun validateCombo(goals: PracticeGoals): ComboValidation {
+        val patterns = goals.patterns
         if (patterns.isEmpty()) return ComboValidation.Invalid("empty pattern set")
         val unsupported = patterns - SUPPORTED
         if (unsupported.isNotEmpty()) {
             return ComboValidation.Invalid("unsupported pattern(s): ${unsupported.sorted().joinToString(",")}")
         }
         if (patterns.size > 1) {
+            if (PatternIds.THIRTEEN_TERMINALS in patterns) {
+                return ComboValidation.Invalid("Thirteen Terminals cannot score other structural patterns")
+            }
             val listed = patterns intersect LISTED_LIMIT
             if (listed.isNotEmpty()) {
                 return ComboValidation.Invalid(
@@ -189,6 +151,15 @@ object PatternCatalog {
         }
         fun has(id: String) = id in patterns
         fun anyOf(ids: Set<String>) = patterns.any { it in ids }
+
+        if (goals.minimumValueHonors > 0) {
+            if (has(PatternIds.PURE_LESSER_TERMINALS)) {
+                return ComboValidation.Invalid("Pure Lesser Terminals cannot contain Value Honors")
+            }
+            if (has(PatternIds.SMALL_THREE_DRAGONS) && goals.minimumValueHonors == 4) {
+                return ComboValidation.Invalid("Small Three Dragons needs a dragon pair")
+            }
+        }
 
         // SEVEN_PAIRS / THIRTEEN_TERMINALS shape constraints. Irregular hands
         // have no sets, so any set-shaped goal is impossible; CONCEALED_HAND
@@ -288,16 +259,6 @@ object PatternCatalog {
             )
         }
 
-        // A concealed hand keeps every triplet concealed, so a concealed-
-        // triplet tier below four contradicts ALL_TRIPLETS.
-        if (has(PatternIds.CONCEALED_HAND) && has(PatternIds.ALL_TRIPLETS) &&
-            (has(PatternIds.TWO_CONCEALED_TRIPLETS) || has(PatternIds.THREE_CONCEALED_TRIPLETS))
-        ) {
-            return ComboValidation.Invalid(
-                "CONCEALED_HAND + ALL_TRIPLETS implies FOUR_CONCEALED_TRIPLETS, contradicting the requested tier",
-            )
-        }
-
         // Higher identical-sequence tiers cannot overlap similar/straight
         // skeletons (only TWO_IDENTICAL can, by duplicating one chow).
         if ((has(PatternIds.TWO_IDENTICAL_SEQUENCES_TWICE) || has(PatternIds.THREE_IDENTICAL_SEQUENCES)) &&
@@ -312,7 +273,15 @@ object PatternCatalog {
         // must fit in four sets. ALL_SEQUENCES/ALL_TRIPLETS are global type
         // constraints, not extra sets, so they are not counted here.
         val chowSlots = chowSlotRequirement(patterns)
-        val tripletSlots = tripletSlotRequirement(patterns)
+        val tripletSlots = tripletSlotRequirement(goals)
+        // Regular practice hands are constructed as self-draws. In a concealed
+        // hand every required triplet (including a Value Honor) is concealed.
+        if (has(PatternIds.CONCEALED_HAND) &&
+            (has(PatternIds.TWO_CONCEALED_TRIPLETS) && tripletSlots > 2 ||
+                has(PatternIds.THREE_CONCEALED_TRIPLETS) && tripletSlots > 3)
+        ) {
+            return ComboValidation.Invalid("The hand would require at least $tripletSlots concealed triplets")
+        }
         if (chowSlots + tripletSlots > 4) {
             return ComboValidation.Invalid(
                 "pattern skeletons need $chowSlots chow sets and $tripletSlots triplet sets (only 4 sets exist)",
@@ -328,6 +297,9 @@ object PatternCatalog {
             return ComboValidation.Invalid(
                 "conflicting pair requirements: ${pairCategories.joinToString(",")}",
             )
+        }
+        if (honorSlots(goals) == 4 && (has(PatternIds.SMALL_THREE_WINDS) || has(PatternIds.SMALL_THREE_DRAGONS))) {
+            return ComboValidation.Invalid("Four honor sets and an honor pair score only All Honors")
         }
         return ComboValidation.Valid
     }
@@ -349,23 +321,36 @@ object PatternCatalog {
             slots = maxOf(slots, base)
         }
         if (PatternIds.ALL_SEQUENCES in patterns) slots = maxOf(slots, 4)
+        if (PatternIds.MIXED_LESSER_TERMINALS in patterns || PatternIds.PURE_LESSER_TERMINALS in patterns) {
+            slots = maxOf(slots, 1)
+        }
         return slots
     }
 
     /** Minimum triplet-type sets (kongs count as triplet sets here). */
-    private fun tripletSlotRequirement(patterns: Set<String>): Int {
+    private fun tripletSlotRequirement(goals: PracticeGoals): Int {
+        val patterns = goals.patterns
         var suited = 0
         if (PatternIds.THREE_SIMILAR_TRIPLETS in patterns) suited = maxOf(suited, 3)
         if (PatternIds.THREE_CONSECUTIVE_TRIPLETS in patterns) suited = maxOf(suited, 3)
         if (PatternIds.FOUR_CONSECUTIVE_TRIPLETS in patterns) suited = maxOf(suited, 4)
         if (PatternIds.SMALL_THREE_SIMILAR_TRIPLETS in patterns) suited = maxOf(suited, 2)
-        if (PatternIds.TWO_CONCEALED_TRIPLETS in patterns) suited = maxOf(suited, 2)
-        if (PatternIds.THREE_CONCEALED_TRIPLETS in patterns) suited = maxOf(suited, 3)
-        if (PatternIds.FOUR_CONCEALED_TRIPLETS in patterns) suited = maxOf(suited, 4)
+        // A kong or concealed triplet can itself be one of the required honor sets.
+        var total = suited + honorSlots(goals)
+        if (PatternIds.ONE_KONG in patterns) total = maxOf(total, 1)
+        if (PatternIds.TWO_CONCEALED_TRIPLETS in patterns || PatternIds.TWO_KONGS in patterns) total = maxOf(total, 2)
+        if (PatternIds.THREE_CONCEALED_TRIPLETS in patterns || PatternIds.THREE_KONGS in patterns) total = maxOf(total, 3)
+        if (PatternIds.FOUR_CONCEALED_TRIPLETS in patterns || PatternIds.ALL_TRIPLETS in patterns) total = maxOf(total, 4)
         if (PatternIds.MIXED_GREATER_TERMINALS in patterns || PatternIds.PURE_GREATER_TERMINALS in patterns) {
-            suited = maxOf(suited, 4)
+            total = maxOf(total, 4)
         }
-        if (PatternIds.ALL_HONORS in patterns) suited = maxOf(suited, 0) // counted as honor slots below
+        return total
+    }
+
+    /** All required dragons and at most one required wind can also earn Value Honor. */
+    private fun honorSlots(goals: PracticeGoals): Int {
+        val patterns = goals.patterns
+        if (PatternIds.ALL_HONORS in patterns) return 4
         var dragons = 0
         if (PatternIds.BIG_THREE_DRAGONS in patterns) dragons = 3
         if (PatternIds.SMALL_THREE_DRAGONS in patterns) dragons = maxOf(dragons, 2)
@@ -374,11 +359,8 @@ object PatternCatalog {
         if (PatternIds.SMALL_FOUR_WINDS in patterns) winds = maxOf(winds, 3)
         if (PatternIds.BIG_THREE_WINDS in patterns) winds = maxOf(winds, 3)
         if (PatternIds.SMALL_THREE_WINDS in patterns) winds = maxOf(winds, 2)
-        var honors = 0
-        if (PatternIds.ALL_HONORS in patterns) honors = 4
-        var total = suited + dragons + winds + honors
-        if (PatternIds.ALL_TRIPLETS in patterns) total = maxOf(total, 4)
-        return total
+        val overlap = dragons + minOf(1, winds)
+        return dragons + winds + (goals.minimumValueHonors - overlap).coerceAtLeast(0)
     }
 }
 

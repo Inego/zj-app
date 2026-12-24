@@ -151,6 +151,7 @@ class BoardComponent(
      * [BoardMenuChrome]. A tutorial board lesson draws no button here — the
      * tutorial shell owns the context's menu control.
      */
+    private val coinButton = CloseButton(CloseButton.Style.Coin)
     private val menuButton = CloseButton(CloseButton.Style.Menu)
 
     override fun motion(frame: Frame) {
@@ -293,11 +294,14 @@ class BoardComponent(
                 // Board chrome, not a route: the same rect the measure pass
                 // publishes, painted after the table so parked HINT / claim chrome
                 // cannot cover it. The HUD in [chrome] keeps its text left of it.
-                if (menuPresent && drawnLayout != null) menuRect = viewport.topRightChrome
+                if (menuPresent && drawnLayout != null) menuRect = viewport.topRightChrome?.let(BoardMenuChrome::menu)
             }
         }
         chrome.draw(canvas, c, snapshot, drawnLayout?.feltChrome())
         menuRect?.let { rect ->
+            val coin = BoardMenuChrome.coin(rect)
+            coinButton.layoutAt(coin.left, coin.bottom, coin.width)
+            coinButton.render(canvas.batch, WhitePixel.get(), c.pointerX, c.pointerY)
             menuButton.layoutAt(rect.left, rect.bottom, rect.width)
             menuButton.render(
                 batch = canvas.batch,
@@ -411,7 +415,7 @@ internal fun boardViewport(
         height = area.height,
         safeInsets = BoardMenuChrome.tableInsets(area.width, area.height, safe, menu),
         bottomReservePx = area.bottomReserve,
-        topRightChrome = menu,
+        topRightChrome = menu?.let(BoardMenuChrome::reservation),
         topHud = menuPresent,
         parkBounds = boardParkBounds(area, safe),
     )
@@ -449,7 +453,7 @@ object DefaultBoardMeasure : BoardMeasure {
         val menuPresent = BoardMenuChrome.presentIn(session.kind)
         val board = table()
         val viewport = boardViewport(area, c.worldHeight, safeInsets, menuPresent)
-        val menu = viewport.topRightChrome
+        val menu = viewport.topRightChrome?.let(BoardMenuChrome::menu)
         val tableView = boardTableView(session, view.inputs.revealedSeats)
         val boxes = board.refreshHits(
             tableView,
@@ -464,6 +468,7 @@ object DefaultBoardMeasure : BoardMeasure {
         // alongside a hosted table view and only on the board contexts that own
         // one, so the region and the pixels agree.
         if (menuPresent && tableView != null && menu != null) {
+            regions += BoardRegion(BoardMenuChrome.coin(menu), ComponentAction("patternScores.open"), RANK_MENU)
             regions += BoardRegion(
                 rect = menu,
                 action = ComponentAction(BoardActions.MENU),

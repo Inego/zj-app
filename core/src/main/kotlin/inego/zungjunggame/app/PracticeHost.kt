@@ -3,13 +3,13 @@ package inego.zungjunggame.app
 import com.badlogic.gdx.utils.Disposable
 import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.NUM_PLAYERS
-import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engines.PlayingEngine
 import inego.zungjunggame.features.practice.PracticeDifficultyChoice
 import inego.zungjunggame.features.practice.PracticeGenerationUiState
 import inego.zungjunggame.features.practice.PracticeHudUiState
 import inego.zungjunggame.features.practice.PracticeSetupState
+import inego.zungjunggame.features.practice.targetName
 import inego.zungjunggame.features.score.PracticeScoreSummary
 import inego.zungjunggame.features.score.PracticeTargetRow
 import inego.zungjunggame.features.score.ScoreBreakdownContent
@@ -140,7 +140,7 @@ internal class PracticeHost(
     fun setupFallback(): PracticeSetupState {
         val spec = currentSpec ?: return PracticeSetupState(fastBots = currentFastBots)
         return PracticeSetupState(
-            patterns = orderedPatterns(spec.requiredPatterns),
+            goals = spec.goals,
             difficulty = difficultyChoice(spec.difficulty.liveRange),
             fastBots = currentFastBots,
         )
@@ -157,7 +157,7 @@ internal class PracticeHost(
         val session = playHost.session ?: return null
         val spec = currentSpec
         return PracticeHudUiState(
-            patterns = orderedPatterns(session.requiredPatterns),
+            goals = session.goals,
             difficulty = difficultyChoice(spec?.difficulty?.liveRange),
             moves = session.playerMoves,
             errors = session.errorCount,
@@ -206,18 +206,13 @@ internal class PracticeHost(
         val details = session.achievedScore ?: Scoring.computeHandScoreDetails(state)
         // Only check off required targets when the player actually won the hand;
         // an opponent win or goal-broken hand never credits the player's targets.
-        val playerAchievedIds = if (session.status == ExerciseStatus.SOLVED ||
-            session.status == ExerciseStatus.FAILED_WRONG_WIN
-        ) {
-            details.components.map { it.id }.toSet()
-        } else {
-            emptySet()
-        }
-        val targets = orderedPatterns(session.requiredPatterns).map { id ->
+        val creditWin = session.status == ExerciseStatus.SOLVED || session.status == ExerciseStatus.FAILED_WRONG_WIN
+        val goals = session.goals
+        val targets = PatternCatalog.ALL.filter { it in goals.patterns }.map { id ->
             PracticeTargetRow(
                 id = id,
-                name = practicePatternName(id),
-                met = id in playerAchievedIds,
+                name = goals.targetName(id),
+                met = creditWin && goals.met(id, details),
             )
         }
         val verdictKey = when (session.status) {
@@ -278,16 +273,6 @@ internal class PracticeHost(
         }
     }
 
-    private fun practicePatternName(id: String): String =
-        if (id == PatternIds.VALUE_HONOR_SETS) {
-            L10n.getOrNull("reference.page.$id.title") ?: L10n.get(id)
-        } else {
-            L10n.get(id)
-        }
-
-    private fun orderedPatterns(patterns: Set<String>): List<String> =
-        PatternCatalog.ALL.filter { it in patterns }
-
     private fun difficultyChoice(range: IntRange?): PracticeDifficultyChoice =
         PracticeDifficultyChoice.entries.firstOrNull { it.difficulty.liveRange == range }
             ?: PracticeDifficultyChoice.Medium
@@ -304,14 +289,7 @@ internal class PracticeHost(
         // while the player stays on it and answer with the live engine the
         // moment play leaves it — no mode choice to make or remember.
         val driver = GuidedWithFallback(exercise.trace.events, engineProvider())
-        val session = PracticeExerciseSession(
-            deal = exercise.trace.deal,
-            requiredPatterns = exercise.spec.requiredPatterns,
-            playerSeat = exercise.spec.playerSeat,
-            driver = driver,
-            referenceEvents = driver.referenceEvents,
-            autoAdvance = false,
-        )
+        val session = PracticeExerciseSession(exercise, driver, autoAdvance = false)
         playHost.installSession(session)
         breakdown.hide()
         routes.showBoard()

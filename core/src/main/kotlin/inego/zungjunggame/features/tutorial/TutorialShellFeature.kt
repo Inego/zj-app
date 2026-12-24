@@ -85,6 +85,7 @@ object TutorialShellActions : RouteActions {
 
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
         NAV_SELECT -> (action.payload[KEY_LESSON_ID] as? String)?.let { Intent.TutorialSelect(it) }
+        "patternScores.open" -> Intent.PushRoute(Route.Modal(RouteIds.PATTERN_SCORES))
         MENU -> Intent.ShowMenu
         BACK -> Intent.Back
         else -> null

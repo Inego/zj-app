@@ -147,6 +147,7 @@ class AppDispatcherTest {
         override fun referenceHistoryBack() { referenceBacks++ }
         override fun dismissReference() { referenceDismisses++ }
 
+        override fun patternScores(open: Boolean) = Unit
         override fun showMenu() { menuShows++ }
         override fun hideMenu() { menuHides++ }
         override fun toggleFullscreen() { fullscreens++ }

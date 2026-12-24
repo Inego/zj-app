@@ -2,6 +2,11 @@ package inego.zungjunggame.features.practice
 
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.OrthographicCamera
+import inego.zungjunggame.engine.PatternIds
+import inego.zungjunggame.features.score.patternCellKey
+import inego.zungjunggame.practice.ComboValidation
+import inego.zungjunggame.practice.PatternCatalog
+import inego.zungjunggame.practice.PracticeGoals
 import inego.zungjunggame.ui.Canvas
 import inego.zungjunggame.ui.Component
 import inego.zungjunggame.ui.ComponentAction
@@ -26,77 +31,69 @@ class PracticeSetupComponent(
     private val generation: () -> PracticeGenerationUiState = { PracticeGenerationUiState() },
     private val camera: () -> Camera = { OrthographicCamera() },
     private val state: StatePort<PracticeSetupState> = StatePort { null },
-) : GestureBridge<PracticeSetupVerdict>(
+) : GestureBridge<Float?>(
     surface = { overlay },
-    actionFor = { verdict -> cardActionFor(state, fallback, verdict) },
-    scrollActionFor = { offset -> cardWrite(state, fallback, draft = null, scroll = offset) },
-),
-    Component {
-    override val id: ComponentId = ComponentId(route.key.value)
+    actionFor = { offset -> offset?.let { scrollWrite(state, fallback, it) } },
+    consumeFor = { it != null },
+    scrollActionFor = { scrollWrite(state, fallback, it) },
+), Component {
+    override val id = ComponentId(route.key.value)
+    private lateinit var plan: PracticeSetupPlan
 
     override fun motion(frame: Frame) {
         if (generation().generating) frame.keepPainting()
-        // Coast the catalog's wheel ease / fling through the same channel
-        // every other scrolling card uses; the body decides when the
-        // owner's offset moves, this component only emits the result.
         val before = overlay.scrollOffset()
         val after = overlay.advance(frame.constraints.deltaSec)
-        if (after == before) return
-        if (after == state.read()?.scroll) return
-        cardWrite(state, fallback, draft = null, scroll = after)?.let(frame.emit)
+        if (after != before) frame.emit(scrollWrite(state, fallback, after))
     }
 
     override fun layout(frame: Frame): Layout {
-        val geometry = overlay.measureGeometry()
-        return Layout(
-            panel = geometry.panel,
-            gestureRegions = listOfNotNull(geometry.panel),
-            scrollable = true,
-        )
+        val draft = state.read() ?: fallback()
+        val status = generation()
+        val actions = mutableMapOf<String, ComponentAction>()
+        val goals = draft.goals
+        var conflict: String? = null
+        val blocked = mutableSetOf<String>()
+        fun edit(key: String, next: PracticeSetupState) {
+            if (status.generating) blocked.add(key)
+            else actions[key] = RouteUiActions.write(PracticeSetupCodec, next)
+        }
+        for (id in PatternCatalog.ALL) {
+            val counts = if (id == PatternIds.VALUE_HONOR_SETS) 1..4 else 1..1
+            for (count in counts) {
+                val key = patternCellKey(id, count)
+                val next = PatternCatalog.toggle(goals, id, count)
+                val validation = PatternCatalog.validateCombo(next)
+                if (goals.count(id) != count && validation is ComboValidation.Invalid) {
+                    blocked.add(key)
+                    if (draft.blocked == key) conflict = validation.reason
+                    edit(key, draft.copy(blocked = key))
+                } else {
+                    edit(key, draft.copy(goals = next, blocked = null))
+                }
+            }
+        }
+        if (goals.patterns.isEmpty()) blocked.add("clear")
+        else edit("clear", draft.copy(goals = PracticeGoals(), blocked = null))
+        PracticeDifficultyChoice.entries.forEach {
+            edit(it.name, draft.copy(difficulty = it))
+        }
+        edit("fast", draft.copy(fastBots = !draft.fastBots))
+        if (!status.generating && status.unavailableReason == null &&
+            PatternCatalog.validateCombo(goals) is ComboValidation.Valid
+        ) actions["start"] = ComponentAction(PracticeSetupActions.START)
+        else blocked.add("start")
+        actions["close"] = ComponentAction(PracticeSetupActions.CANCEL)
+        actions["cancel"] = ComponentAction(PracticeSetupActions.CANCEL)
+        plan = overlay.measure(frame, draft, blocked, status.generating,
+            status.error ?: status.unavailableReason ?: conflict)
+        return plan.hits(actions)
     }
 
     override fun draw(frame: Frame, canvas: Canvas) {
-        val c = frame.constraints
-        overlay.render(
-            batch = canvas.batch,
-            camera = camera(),
-            screenW = c.worldWidth,
-            screenH = c.worldHeight,
-            scrollYIn = state.read()?.scroll ?: 0f,
-            draft = state.read() ?: fallback(),
-            generation = generation(),
-            pointerWorldX = c.pointerX,
-            pointerWorldY = c.pointerY,
-        )
+        overlay.draw(frame, canvas, camera(), plan)
     }
 }
 
-private fun cardActionFor(
-    state: StatePort<PracticeSetupState>,
-    fallback: () -> PracticeSetupState,
-    verdict: PracticeSetupVerdict,
-): ComponentAction? = when {
-    verdict.draft != null -> cardWrite(state, fallback, draft = verdict.draft, scroll = null)
-    verdict.dragScrollOffset != null ->
-        cardWrite(state, fallback, draft = null, scroll = verdict.dragScrollOffset)
-    verdict.settledScrollOffset != null ->
-        cardWrite(state, fallback, draft = null, scroll = verdict.settledScrollOffset)
-    else -> PracticeSetupActions.actionFor(verdict)
-}
-
-private fun cardWrite(
-    state: StatePort<PracticeSetupState>,
-    fallback: () -> PracticeSetupState,
-    draft: PracticeSetupState?,
-    scroll: Float?,
-): ComponentAction? {
-    val stored = state.read()
-    val next = PracticeSetupState(
-        patterns = draft?.patterns ?: stored?.patterns ?: fallback().patterns,
-        difficulty = draft?.difficulty ?: stored?.difficulty ?: fallback().difficulty,
-        scroll = scroll ?: stored?.scroll ?: 0f,
-        fastBots = draft?.fastBots ?: stored?.fastBots ?: fallback().fastBots,
-    )
-    if (next == stored) return null
-    return RouteUiActions.write(PracticeSetupCodec, next)
-}
+private fun scrollWrite(state: StatePort<PracticeSetupState>, fallback: () -> PracticeSetupState, offset: Float) =
+    RouteUiActions.write(PracticeSetupCodec, (state.read() ?: fallback()).copy(scroll = offset))
