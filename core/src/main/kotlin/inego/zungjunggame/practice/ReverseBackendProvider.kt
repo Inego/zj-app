@@ -22,6 +22,26 @@ object ReverseBackendProvider {
     var runnerFactory: (() -> PracticeGenerationRunner)? = null
 
     /**
+     * Stage reported while a [PracticeGenerationRunner] prepares and runs
+     * an exercise. Desktop goes straight to [Generating]; platforms that
+     * fetch reverse models on demand emit [Downloading] then [Starting].
+     */
+    sealed interface PracticeGenerationProgress {
+        data class Downloading(val loadedBytes: Long, val totalBytes: Long) : PracticeGenerationProgress {
+            val percent: Int?
+                get() = if (totalBytes > 0L) {
+                    ((loadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                } else {
+                    null
+                }
+        }
+
+        data object Starting : PracticeGenerationProgress
+
+        data object Generating : PracticeGenerationProgress
+    }
+
+    /**
      * Non-blocking exercise generation. Implementations run the reverse
      * generator off the calling (render) thread and invoke [start]'s
      * callback exactly once unless cancelled; a cancelled request never
@@ -36,8 +56,21 @@ object ReverseBackendProvider {
             onDone: (Result<PracticeExercise>) -> Unit,
         )
 
+        fun start(
+            spec: PracticeExerciseSpec,
+            seed: Long,
+            onProgress: (PracticeGenerationProgress) -> Unit,
+            onDone: (Result<PracticeExercise>) -> Unit,
+        ) = start(spec, seed, onDone)
+
         /** Drops any in-flight request; its callback is never invoked. */
         fun cancel()
+
+        /**
+         * Releases cached native sessions under OS memory pressure without
+         * shutting down the runner; a later [start] reopens them lazily.
+         */
+        fun trimMemory() {}
 
         override fun close() = dispose()
 

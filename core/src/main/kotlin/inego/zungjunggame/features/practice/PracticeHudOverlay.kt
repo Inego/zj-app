@@ -170,7 +170,6 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         // Top bar, clear of the board menu button at the top-right corner.
         // Hints use the table's own floating HINT button (and the H key), not a
         // duplicate control here.
-        val barH = Fonts.px(46f)
         val newDealLabel = if (state.generating) {
             L10n.get("practice.generating")
         } else {
@@ -205,10 +204,23 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
             Fonts.textWidth(font, targets),
             Fonts.textWidth(font, difficultyLabel),
         )
-        val barW = min(screenW - Fonts.px(150f), desiredTextW + buttonsW + gap + pad * 2f)
-            .coerceAtLeast(buttonsW + pad * 2f)
+        val singleRowCap = screenW - Fonts.px(150f)
+        val minTextW = min(desiredTextW, Fonts.px(110f))
+        val stacked = singleRowCap < buttonsW + pad * 2f + gap + minTextW
+        val barH = if (stacked) Fonts.px(86f) else Fonts.px(46f)
+        val barW = if (stacked) {
+            min(screenW - pad * 2f, maxOf(buttonsW, desiredTextW) + pad * 2f)
+                .coerceAtLeast(min(screenW - pad * 2f, buttonsW + pad * 2f))
+        } else {
+            min(singleRowCap, desiredTextW + buttonsW + gap + pad * 2f)
+                .coerceAtLeast(buttonsW + pad * 2f)
+        }
         val restLeft = ((screenW - barW) * 0.5f).coerceAtLeast(pad)
-        val restBottom = screenH - SafeArea.current().top - Fonts.px(8f) - barH
+        // When a narrow portrait screen stacks the panel wide enough to reach
+        // the top-right Stop/Menu buttons, rest it just below them so it never
+        // covers the menu button on first open.
+        val topChromeDrop = if (stacked && restLeft + barW > screenW - Fonts.px(116f)) Fonts.px(56f) else 0f
+        val restBottom = screenH - SafeArea.current().top - Fonts.px(8f) - topChromeDrop - barH
         val parkBounds = Rect(0f, 0f, screenW, screenH - SafeArea.current().top)
         val placement = ParkGeometry.place(restLeft, restBottom, barW, barH, park.parkX, park.parkY, parkBounds)
         park.setGeometry(restLeft, restBottom, barW, barH, parkBounds)
@@ -242,18 +254,28 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
 
         // No mode status: whether a hint is on offer is already shown by the
         // table's floating HINT button appearing and disappearing.
-        val textW = (barW - buttonsW - pad * 2f - gap).coerceAtLeast(Fonts.px(60f))
+        val btnBottom = if (stacked) barBottom + Fonts.px(7f) else barBottom + (barH - btnH) * 0.5f
+        val textW = if (stacked) {
+            (barW - pad * 2f).coerceAtLeast(Fonts.px(60f))
+        } else {
+            (barW - buttonsW - pad * 2f - gap).coerceAtLeast(Fonts.px(60f))
+        }
+        val targetsY = if (stacked) btnBottom + btnH + Fonts.px(34f) else barBottom + barH * 0.5f + Fonts.px(9f)
+        val difficultyY = if (stacked) btnBottom + btnH + Fonts.px(14f) else barBottom + barH * 0.5f - Fonts.px(11f)
         FittedLabel.draw(
-            batch, font, targets, barLeft + pad, barBottom + barH * 0.5f + Fonts.px(9f), textW,
+            batch, font, targets, barLeft + pad, targetsY, textW,
             AppPalette.ink,
         )
         FittedLabel.draw(
             batch, font, difficultyLabel, barLeft + pad,
-            barBottom + barH * 0.5f - Fonts.px(11f), textW, AppPalette.inkMuted,
+            difficultyY, textW, AppPalette.inkMuted,
         )
 
-        var btnLeft = barLeft + barW - pad - buttonsW
-        val btnBottom = barBottom + (barH - btnH) * 0.5f
+        var btnLeft = if (stacked) {
+            barLeft + (barW - buttonsW) * 0.5f
+        } else {
+            barLeft + barW - pad - buttonsW
+        }
         for ((kind, label, btnW) in buttons) {
             val enabled = when (kind) {
                 HitKind.Hint -> state.hintAvailable

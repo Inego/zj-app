@@ -127,8 +127,8 @@ internal class PatternSheetLayout(frame: Frame, private val ids: Set<String>, pr
 
     private class Column {
         val cells = mutableListOf<SheetCell>()
-        val breaks = mutableListOf<Int>()
-        var lines = 0
+        val breaks = mutableListOf<Float>()
+        var lines = 0f
         var width = 0f
     }
 
@@ -139,19 +139,19 @@ internal class PatternSheetLayout(frame: Frame, private val ids: Set<String>, pr
             for (row in section) {
                 val entries = row.entries.filter { it.id in ids }
                 if (entries.isEmpty()) continue
-                if (col.lines == firstLine && firstLine > 0) col.breaks.add(firstLine)
+                if (col.lines == firstLine && firstLine > 0f) col.breaks.add(firstLine)
                 var x = 0f
                 var afterScore = false
-                fun newline() {
-                    col.lines++
+                fun newline(step: Float = 1f) {
+                    col.lines += step
                     x = 0f
                     afterScore = false
                 }
-                fun place(id: String?, name: String, score: String, natural: Float) {
+                fun place(id: String?, name: String, score: String, natural: Float, height: Float = 1f) {
                     val w = minOf(limit, natural)
                     if (x > 0f && x + w > limit) newline()
                     // Vertical units are line indices until we know how much height is available.
-                    val r = Rect(x, col.lines.toFloat(), w, 1f)
+                    val r = Rect(x, col.lines, w, height)
                     col.cells.add(SheetCell(id, name, score, r, afterScore))
                     col.width = maxOf(col.width, r.right)
                     afterScore = id != null
@@ -159,8 +159,9 @@ internal class PatternSheetLayout(frame: Frame, private val ids: Set<String>, pr
                 }
                 row.title?.let {
                     val label = L10n.get(it)
-                    place(null, label, "", Fonts.textWidth(Fonts.smallBold, label) + px(4f))
-                    if (row.stacked) newline()
+                    val titleHeight = if (row.stacked) 0.72f else 1f
+                    place(null, label, "", Fonts.textWidth(Fonts.smallBold, label) + px(4f), titleHeight)
+                    if (row.stacked) newline(titleHeight)
                 }
                 for ((id, key, count) in entries) {
                     val honor = !practice && id == P.VALUE_HONOR_SETS
@@ -185,11 +186,11 @@ internal class PatternSheetLayout(frame: Frame, private val ids: Set<String>, pr
         val header = (if (practice && !inline) 2 * bar else bar) + gap
         val foot = if (footerHeight > 0f) footerHeight + inset else 0f
         val room = (area.height - 2 * inset - header - foot).coerceAtLeast(1f)
-        val sectionGap = px(10f)
-        val verticalPad = px(10f)
+        val sectionGap = px(8f)
+        val verticalPad = px(8f)
         fun spacing(col: Column) = 2 * verticalPad + col.breaks.size * sectionGap
-        val preferred = columns.minOf { (room - spacing(it)) / it.lines.coerceAtLeast(1) }
-        val line = if (touch) px(44f) else preferred.coerceIn(px(27f), px(34f))
+        val preferred = columns.minOf { (room - spacing(it)) / it.lines.coerceAtLeast(1f) }
+        val line = if (touch) preferred.coerceIn(px(34f), px(38f)) else preferred.coerceIn(px(27f), px(34f))
         val height = columns.maxOf { it.lines * line + spacing(it) }
         val viewH = minOf(height, room)
         val w = width + pad + maxOf(pad, VerticalScrollbar.gutterWidth() + px(3f))
@@ -224,7 +225,7 @@ internal class PatternSheetLayout(frame: Frame, private val ids: Set<String>, pr
             for (cell in col.cells) {
                 val r = cell.rect
                 val shift = col.breaks.count { it <= r.bottom } * sectionGap
-                cells.add(cell.copy(rect = Rect(origin + r.left, top - r.top * line - shift, r.width, line)))
+                cells.add(cell.copy(rect = Rect(origin + r.left, top - r.top * line - shift, r.width, r.height * line)))
             }
             origin += col.width + spread
         }

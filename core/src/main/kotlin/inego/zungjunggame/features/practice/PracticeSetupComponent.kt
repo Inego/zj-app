@@ -86,7 +86,7 @@ class PracticeSetupComponent(
         actions["close"] = ComponentAction(PracticeSetupActions.CANCEL)
         actions["cancel"] = ComponentAction(PracticeSetupActions.CANCEL)
         plan = overlay.measure(frame, draft, blocked, status.generating,
-            status.error ?: status.unavailableReason ?: conflict)
+            status.error ?: status.unavailableReason ?: conflict, status.progress)
         return plan.hits(actions)
     }
 
