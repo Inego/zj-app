@@ -18,7 +18,6 @@ import inego.zungjunggame.features.neural.NeuralLoadFeature
 import inego.zungjunggame.features.notices.NoticesFeature
 import inego.zungjunggame.features.online.OnlineConnectFeature
 import inego.zungjunggame.features.online.hub.OnlineHubFeature
-import inego.zungjunggame.features.practice.PracticeHudFeature
 import inego.zungjunggame.features.practice.PracticeSetupFeature
 import inego.zungjunggame.features.ratinghistory.RatingHistoryFeature
 import inego.zungjunggame.features.reference.ReferenceFeature
@@ -80,7 +79,6 @@ object GameFeatures {
         Route.Overlay(RouteIds.TUTORIAL_QUIZ),
         Route.Layer(RouteIds.TUTORIAL_SHELL),
         Route.Modal(RouteIds.PRACTICE_SETUP),
-        Route.Overlay(RouteIds.PRACTICE_HUD),
     )
 
     /** The [RouteIds] catalog id a route instance corresponds to. */
@@ -231,12 +229,6 @@ object GameFeatures {
             deps.practiceGenerationState,
             deps.camera,
             deps.routeUiState,
-        )
-        PracticeHudFeature.register(
-            registry,
-            deps.practiceHudOverlay,
-            deps.practiceHudState,
-            deps.uiPreferences,
         )
 
         for (route in FEATURE_ROUTES) registry.specFor(route)

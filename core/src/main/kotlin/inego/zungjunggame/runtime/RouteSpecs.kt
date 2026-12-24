@@ -80,10 +80,6 @@ object RouteSpecs {
         RouteIds.TUTORIAL_LESSON,
         RouteIds.TUTORIAL_COACH,
         RouteIds.TUTORIAL_QUIZ,
-        // The practice HUD is announced by the practice host while its exercise
-        // is up, so it stays out of the persisted stack. The setup modal is
-        // opened by the player and persists like any other modal.
-        RouteIds.PRACTICE_HUD,
     )
 
     /**
@@ -249,11 +245,6 @@ object RouteSpecs {
                 )
 
             RouteIds.HINT_BUTTON -> LayerSpec.defaultsFor(LayerRole.Overlay)
-                .copy(ownsInput = false)
-
-            // The practice HUD claims presses only on its own controls, so
-            // tile clicks and claim buttons pass straight to the board.
-            RouteIds.PRACTICE_HUD -> LayerSpec.defaultsFor(LayerRole.Overlay)
                 .copy(ownsInput = false)
 
             // The game it covers is not open yet, so the card takes the whole

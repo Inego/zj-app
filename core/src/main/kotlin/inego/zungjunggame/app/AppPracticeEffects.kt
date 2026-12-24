@@ -37,7 +37,7 @@ internal class AppPracticeEffects(
                 goals = draft.goals,
                 difficulty = draft.difficulty.difficulty,
                 playerSeat = 0,
-                allowChickenHands = false,
+                allowChickenHands = draft.allowChickenHands,
             ),
             draft.fastBots,
         )
@@ -72,6 +72,7 @@ internal class AppPracticeEffects(
     }
 
     override fun newDeal() {
+        routes.dismissMenu()
         host.newDeal()
     }
 

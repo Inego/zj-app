@@ -82,8 +82,6 @@ interface PrefsEffects {
     fun parkHintButton(x: Float, y: Float)
     /** The player moved the board's claim / action row to ([x], [y]). */
     fun parkClaimPanel(x: Float, y: Float)
-    /** The player moved the Pattern Practice HUD bar to ([x], [y]) from its rest pose. */
-    fun parkPracticeHud(x: Float, y: Float)
     /** The player moved the AI Coach / Study panel to ([x], [y]) from its rest pose. */
     fun parkStudyPanel(x: Float, y: Float)
     fun pickLocale(locale: AppLocale)

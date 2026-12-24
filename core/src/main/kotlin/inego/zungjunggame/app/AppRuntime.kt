@@ -472,7 +472,8 @@ class AppRuntime internal constructor(
         val localPresentationPending = freePlayHost.needsPresentFrame()
         practicePlayHost?.tryPresent(!table.isAnimating())
         val practicePending = practicePlayHost?.needsFrame() == true ||
-            practiceHost?.generating == true
+            practiceHost?.generating == true ||
+            practiceHost?.isRecoverySearching == true
         // The one place cues become sound: hosts only describe what happened, the
         // player owns the samples and the enabled/level gate.
         frame.onlineHost?.consumePendingSoundCues()?.forEach(soundPlayer::play)

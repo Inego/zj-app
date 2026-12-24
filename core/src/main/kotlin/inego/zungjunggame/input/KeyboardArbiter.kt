@@ -103,7 +103,7 @@ class KeyboardArbiter {
                 }
                 RouteIds.SCORE_BREAKDOWN, RouteIds.HINT_BUTTON,
                 RouteIds.TUTORIAL_COACH, RouteIds.TUTORIAL_QUIZ,
-                RouteIds.TUTORIAL_LESSON, RouteIds.PRACTICE_HUD,
+                RouteIds.TUTORIAL_LESSON,
                 -> Unit
                 else -> return out
             }

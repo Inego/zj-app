@@ -160,7 +160,6 @@ class AppDispatcher(
             is Intent.WriteRouteUi -> prefs.writeRouteUi(intent.routeKey, intent.value, intent.remember)
             is Intent.ParkHintButton -> prefs.parkHintButton(intent.x, intent.y)
             is Intent.ParkClaimPanel -> prefs.parkClaimPanel(intent.x, intent.y)
-            is Intent.ParkPracticeHud -> prefs.parkPracticeHud(intent.x, intent.y)
             is Intent.ParkStudyPanel -> prefs.parkStudyPanel(intent.x, intent.y)
             is Intent.PickLocale -> pickLocale(intent.tag)
 

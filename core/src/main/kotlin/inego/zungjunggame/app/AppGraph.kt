@@ -108,7 +108,6 @@ import inego.zungjunggame.features.leaderboard.LeaderboardOverlay
 import inego.zungjunggame.features.leaderboard.LeaderboardRenderInput
 import inego.zungjunggame.features.local.NewGameSetupOverlay
 import inego.zungjunggame.features.local.SetupCardCodec
-import inego.zungjunggame.features.practice.PracticeHudOverlay
 import inego.zungjunggame.features.practice.PracticeSetupOverlay
 import inego.zungjunggame.features.online.OnlineConnectOverlay
 import inego.zungjunggame.features.online.OnlineSettlementPresenter
@@ -255,7 +254,6 @@ class AppGraph(
         TutorialCoachOverlay(sharedTileAssets = { tileAssets })
     }
     private val practiceSetupOverlay = scope.own("practiceSetup") { PracticeSetupOverlay() }
-    private val practiceHudOverlay = scope.own("practiceHud") { PracticeHudOverlay() }
     /**
      * The single HINT button every entry shares. Its [UiChip] is the resource, so
      * the scope owns the chip and this overlay is the view over it; lazy because the
@@ -1014,7 +1012,8 @@ class AppGraph(
                 // No board is registered for the menu context; nothing to adorn.
                 SessionKind.Menu -> Unit
 
-                SessionKind.FreePlay, SessionKind.Online -> {
+                SessionKind.FreePlay, SessionKind.Online, SessionKind.Practice -> {
+                    val nowMs = TimeUtils.millis()
                     freePlayPresenter.renderHandStatusBadge(
                         batch = canvas.batch,
                         screenW = c.worldWidth,
@@ -1027,14 +1026,20 @@ class AppGraph(
                         labelScale = felt.labelScale,
                         playHost = sessionRegistry.playHost,
                         latencyMs = if (snapshot.kind == SessionKind.Online) {
-                            onlineCoordinator.presenceClient.freshRttMs(TimeUtils.millis())
+                            onlineCoordinator.presenceClient.freshRttMs(nowMs)
                         } else {
                             null
                         },
+                        practiceInfo = if (snapshot.kind == SessionKind.Practice) {
+                            practiceHost.topInfo()
+                        } else {
+                            null
+                        },
+                        nowMs = nowMs,
                     )
                 }
 
-                SessionKind.Tutorial, SessionKind.Practice -> Unit
+                SessionKind.Tutorial -> Unit
             }
         }
         val gameMenuRenderInput = { route: Route ->
@@ -1235,8 +1240,6 @@ class AppGraph(
                 practiceSetupOverlay = { practiceSetupOverlay },
                 practiceSetupFallback = { practiceHost.setupFallback() },
                 practiceGenerationState = { practiceHost.generationUiState() },
-                practiceHudOverlay = { practiceHudOverlay },
-                practiceHudState = { practiceHost.hudUiState() },
                 routeUiState = routeUiState,
             ),
         )
