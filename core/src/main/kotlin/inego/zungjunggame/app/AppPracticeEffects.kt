@@ -56,15 +56,6 @@ internal class AppPracticeEffects(
         playHost.publishHint()
     }
 
-    override fun undo() {
-        playHost.undoLast()
-    }
-
-    override fun restart() {
-        routes.dismissGameMenu()
-        playHost.restartHand()
-    }
-
     override fun newDeal() {
         host.newDeal()
     }

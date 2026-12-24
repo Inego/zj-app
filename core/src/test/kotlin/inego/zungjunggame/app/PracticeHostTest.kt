@@ -39,8 +39,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Task 3.2 host lifecycle: paced stepping through the emitter, reset
- * signals on undo/restart, reference-hint publishing, async cancel vs
+ * Task 3.2 host lifecycle: paced stepping through the emitter,
+ * reference-hint publishing, async cancel vs
  * completion, and practice's free-play save isolation. Exercises are
  * deterministic in-memory scripted traces (same builder as the Task 3.1
  * session tests), so the suite always runs.
@@ -202,41 +202,6 @@ class PracticeHostTest {
                 assertEquals(1, session.playerMoves)
                 assertTrue(playHost.hintState.isEmpty, "submit clears the published hint")
             }
-        } finally {
-            harness.restore()
-        }
-    }
-
-    @Test
-    fun undoAndRestartPublishResetAndClearHint() {
-        val harness = newHarness()
-        try {
-            harness.installGuided()
-            val playHost = harness.playHost
-            playHost.stepUntilAwaiting()
-            val session = playHost.session!!
-            assertTrue(session.isAwaitingPlayerDecision(), "guided stepping must reach the player")
-            val hint = session.referenceHint() ?: error("guided reference must offer a hint")
-            playHost.publishHint()
-            assertTrue(playHost.submitChoice(hint))
-            assertTrue(session.canUndo)
-            playHost.publishHint()
-
-            val applyBeforeUndo = playHost.tableHandApplyId
-            assertTrue(playHost.undoLast())
-            assertEquals(applyBeforeUndo, playHost.tableHandApplyId, "undo keeps existing visuals so tiles animate back")
-            assertTrue(playHost.hintState.isEmpty, "undo clears the published hint")
-            assertEquals(0, session.playerMoves)
-
-            assertTrue(playHost.submitChoice(session.referenceHint() ?: hint))
-            val applyBeforeRestart = playHost.tableHandApplyId
-            playHost.restartHand()
-            assertEquals(applyBeforeRestart + 1, playHost.tableHandApplyId)
-            assertEquals(TableHandApply.Reset, playHost.tableHandApply)
-            assertEquals(0, session.playerMoves)
-            assertFalse(session.canUndo)
-            assertEquals(session.deal.dealer, session.state.currentPlayer)
-            assertTrue(playHost.hintState.isEmpty, "restart clears the published hint")
         } finally {
             harness.restore()
         }

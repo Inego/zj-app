@@ -14,10 +14,6 @@ enum class HandEndAction {
     ReturnHome,
     /** Open the Shadow Ranked comparison tables for a finished challenge. */
     Comparison,
-    /** Practice: undo the last player move. */
-    PracticeUndo,
-    /** Practice: restart the current deal from opening. */
-    PracticeRestart,
     /** Practice: generate a fresh deal for the same target combo. */
     PracticeNewDeal,
     /** Practice: reopen Pattern Practice setup to change targets. */

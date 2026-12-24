@@ -5,7 +5,6 @@ import inego.zungjunggame.engine.ChoiceKind
 import inego.zungjunggame.engine.ChoiceList
 import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.GameState
-import inego.zungjunggame.engine.GameStateUndo
 import inego.zungjunggame.engine.HandScoreDetails
 import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.PlayerState
@@ -48,12 +47,11 @@ class GuidedWithFallback(
 class LiveOpponents(val engine: PlayingEngine) : PracticeOpponentDriver
 
 /**
- * Pure domain session for playing one generated exercise forward (Task 3.1).
+ * Pure domain session for playing one generated exercise forward-only.
  * Starts from the trace deal's opening state; the player acts at their
  * decision points while opponents are stepped by the configured
- * [PracticeOpponentDriver]. Every applied choice is recorded with
- * [GameState.applyChoiceWithUndo] so [undoLastPlayerMove] can rewind to the
- * previous player decision point byte-exactly (mirrors BoardController).
+ * [PracticeOpponentDriver]. There is no undo or restart: a deal is played
+ * once, and a fresh wall/seed via New Deal is the only way to start over.
  */
 class PracticeExerciseSession(
     val deal: PracticeDeal,
@@ -88,13 +86,13 @@ class PracticeExerciseSession(
     private val referenceEvents: List<RevEvent> =
         referenceEvents.ifEmpty { (driver as? GuidedWithFallback)?.referenceEvents ?: emptyList() }
 
-    var state: GameState = freshOpening()
+    var state: GameState = GameState.fromWallOrder(
+        deal.wall, deal.dealer, deal.allowChickenHands, WallMode.PERSONAL,
+    )
         private set
     var status: ExerciseStatus = ExerciseStatus.IN_PROGRESS
         private set
     var errorCount: Int = 0
-        private set
-    var retryCount: Int = 0
         private set
     var playerMoves: Int = 0
         private set
@@ -103,10 +101,6 @@ class PracticeExerciseSession(
     var achievedScore: HandScoreDetails? = null
         private set
 
-    private val history = mutableListOf<GameStateUndo>()
-    private val decisions = mutableListOf<Int>()
-    private val decisionRefStates = mutableListOf<RefSnapshot>()
-    private val brokenDecisions = mutableSetOf<Int>()
     private var goalBroken = false
     private var terminalCounted = false
 
@@ -119,9 +113,6 @@ class PracticeExerciseSession(
     /** True while applied choices still match the reference line. */
     val onReferenceLine: Boolean get() = onLine
 
-    /** True when there is a player decision to undo to. */
-    val canUndo: Boolean get() = decisions.isNotEmpty()
-
     /** True when a goal-breaking exposure is currently on the line. */
     val isGoalBroken: Boolean get() = goalBroken
 
@@ -130,15 +121,9 @@ class PracticeExerciseSession(
 
     fun debugNextReference(): String = referenceEvents.getOrNull(refIndex)?.toString() ?: "exhausted"
 
-    private data class RefSnapshot(val refIndex: Int, val refReactBids: List<BidChoice?>?, val onLine: Boolean)
-
     init {
         if (autoAdvance) advanceToPlayerTurn()
     }
-
-    private fun freshOpening(): GameState = GameState.fromWallOrder(
-        deal.wall, deal.dealer, deal.allowChickenHands, WallMode.PERSONAL,
-    )
 
     // ------------------------------------------------------------ decisions
 
@@ -193,7 +178,7 @@ class PracticeExerciseSession(
             if (buf.isEmpty()) break
             if (isPlayerDecision(buf)) break
             val choice = opponentChoice(buf)
-            commitApplied(choice, wasPlayerDecision = false, refBefore = null)
+            commitApplied(choice)
         }
         if (state.isTerminal()) resolveTerminal()
     }
@@ -220,7 +205,7 @@ class PracticeExerciseSession(
         if (buf.isEmpty()) return null
         if (isPlayerDecision(buf)) return null
         val choice = opponentChoice(buf)
-        commitApplied(choice, wasPlayerDecision = false, refBefore = null)
+        commitApplied(choice)
         if (state.isTerminal()) resolveTerminal()
         return choice
     }
@@ -238,8 +223,6 @@ class PracticeExerciseSession(
         val legal = buf.asList()
         val canonical = canonicalize(choice, legal)
             ?: throw IllegalArgumentException("illegal player choice $choice; legal=$legal")
-        val wasPlayerDecision = isPlayerDecision(buf)
-        val refBefore = RefSnapshot(refIndex, refReactBids, onLine)
 
         var error: ExerciseError? = null
         goalInvariantViolation(canonical)?.let { message ->
@@ -247,7 +230,6 @@ class PracticeExerciseSession(
             errorCount++
             lastError = error
             goalBroken = true
-            brokenDecisions += history.size
         }
         if (error == null && canonical.kind != ChoiceKind.Hu) {
             val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
@@ -262,7 +244,7 @@ class PracticeExerciseSession(
             }
         }
 
-        commitApplied(canonical, wasPlayerDecision, refBefore)
+        commitApplied(canonical)
         playerMoves++
         if (advance) {
             advanceToPlayerTurn()
@@ -270,47 +252,6 @@ class PracticeExerciseSession(
             resolveTerminal()
         }
         return MoveOutcome(status, error, applied = true)
-    }
-
-    fun undoLastPlayerMove(): Boolean {
-        if (decisions.isEmpty()) return false
-        val targetIndex = decisions.removeAt(decisions.lastIndex)
-        val refSnap = decisionRefStates.removeAt(decisionRefStates.lastIndex)
-        while (history.size > targetIndex) {
-            state.undoChoice(history.removeAt(history.lastIndex))
-        }
-        brokenDecisions.removeAll { it >= targetIndex }
-        goalBroken = brokenDecisions.isNotEmpty()
-        refIndex = refSnap.refIndex
-        refReactBids = refSnap.refReactBids
-        onLine = refSnap.onLine
-        retryCount++
-        status = ExerciseStatus.IN_PROGRESS
-        lastError = null
-        achievedScore = null
-        terminalCounted = false
-        if (playerMoves > 0) playerMoves--
-        return true
-    }
-
-    fun restartFromOpening(autoAdvance: Boolean = true) {
-        this.autoAdvance = autoAdvance
-        state = freshOpening()
-        history.clear()
-        decisions.clear()
-        decisionRefStates.clear()
-        brokenDecisions.clear()
-        goalBroken = false
-        terminalCounted = false
-        refIndex = 0
-        refReactBids = null
-        onLine = true
-        playerMoves = 0
-        status = ExerciseStatus.IN_PROGRESS
-        lastError = null
-        achievedScore = null
-        retryCount++
-        if (autoAdvance) advanceToPlayerTurn()
     }
 
     // ------------------------------------------------------------ internals
@@ -365,7 +306,7 @@ class PracticeExerciseSession(
         }
     }
 
-    private fun commitApplied(choice: Choice, wasPlayerDecision: Boolean, refBefore: RefSnapshot?) {
+    private fun commitApplied(choice: Choice) {
         val wasReact = state.decisionType == DecisionType.ReactToDiscard
         val actor = state.currentPlayer
         if (wasReact) ensureReactLoaded()
@@ -387,12 +328,7 @@ class PracticeExerciseSession(
             }
         }
 
-        val delta = state.applyChoiceWithUndo(choice)
-        history += delta
-        if (wasPlayerDecision) {
-            decisions += history.lastIndex
-            decisionRefStates += refBefore ?: RefSnapshot(refIndex, refReactBids, onLine)
-        }
+        state.applyChoice(choice)
 
         if (wasReact && refReactBids != null &&
             (state.isTerminal() || state.decisionType != DecisionType.ReactToDiscard)

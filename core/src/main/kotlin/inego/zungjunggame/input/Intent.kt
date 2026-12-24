@@ -69,12 +69,6 @@ sealed interface Intent {
     /** Publish the reference-line hint on the practice board. */
     data object PracticeHint : Intent
 
-    /** Undo the last practice player move. */
-    data object PracticeUndo : Intent
-
-    /** Restart the current practice hand from its opening deal. */
-    data object PracticeRestart : Intent
-
     /** Generate a fresh practice deal for the current spec. */
     data object PracticeNewDeal : Intent
 
