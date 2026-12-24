@@ -336,6 +336,7 @@ class AppRuntime internal constructor(
         // A finished generation installs its exercise and lands the board
         // route before this frame's snapshot/paint, so play starts at once.
         practiceHost?.tickGeneration()
+        practiceHost?.tickRecovery()
         emitStartupIntent()
 
         val frame = sessionRegistry.frame()

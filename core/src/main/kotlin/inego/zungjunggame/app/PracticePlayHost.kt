@@ -20,7 +20,8 @@ import inego.zungjunggame.session.table.TableViewState
  * [PlayHost] for one generated practice exercise (Task 3.2).
  *
  * The [PracticeExerciseSession] owns the game (forward-only: no undo or
- * restart history); this host owns only presentation: it narrates every session apply
+ * restart history) and its happy-path state; this host owns only
+ * presentation: it narrates every session apply
  * through the [LocalEventEmitter] (capture → session apply → emit),
  * paces opponent applies through the [NonHumanTurnStepper] (whose picker
  * steps the session one choice at a time), carries the consume-once
@@ -36,6 +37,13 @@ class PracticePlayHost(
 
     var session: PracticeExerciseSession? = null
         private set
+
+    /**
+     * Notified after every applied human move (including a hint applied by
+     * second tap). The practice host wires this to start or supersede a
+     * happy-path recovery search; this host itself owns no search state.
+     */
+    var onPlayerMoveApplied: () -> Unit = {}
 
     val isActive: Boolean get() = session != null
 
@@ -114,6 +122,7 @@ class PracticePlayHost(
         emitter.emit(before, canonical, current.state)
         clearHint()
         stepper.pauseUntilNextIdle = true
+        onPlayerMoveApplied()
         return true
     }
 

@@ -7,8 +7,10 @@ import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engines.DefaultEngine
 import kotlin.random.Random
+import inego.zungjunggame.engine.DecisionType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PatternTargetSynthesizerTest {
@@ -339,6 +341,192 @@ class PatternTargetSynthesizerTest {
             assertTrue(session.errorCount >= 1)
             assertEquals(ExerciseErrorKind.WRONG_WIN, session.lastError?.kind)
         }
+    }
+
+    // ------------------------------------------------------------ happy-path recovery
+
+    private fun newPacedSession(
+        game: ScriptedGame,
+        required: Set<String>,
+        engine: inego.zungjunggame.engines.PlayingEngine = DefaultEngine(),
+    ) = PracticeExerciseSession(
+        deal = game.verified.deal,
+        requiredPatterns = required,
+        playerSeat = game.winner,
+        driver = GuidedWithFallback(game.verified.events, engine),
+        autoAdvance = false,
+    )
+
+    private data class Diverged(
+        val session: PracticeExerciseSession,
+        val snapshot: inego.zungjunggame.engine.GameState,
+        val movesAtSnapshot: Int,
+        val divergedInReaction: Boolean,
+    )
+
+    /**
+     * A paced session driven off its reference line by one alternative
+     * discard at player decision [decisionIndex] (optionally only during a
+     * reaction window), with its recovery snapshot already begun.
+     */
+    private fun findDivergence(
+        game: ScriptedGame,
+        required: Set<String>,
+        decisionIndex: Int,
+        preferReaction: Boolean,
+        engine: inego.zungjunggame.engines.PlayingEngine = DefaultEngine(),
+    ): Diverged? {
+        val session = newPacedSession(game, required, engine)
+        repeat(decisionIndex) {
+            session.advanceToPlayerTurn()
+            val hint = session.referenceHint() ?: return null
+            session.submitPlayerChoiceStep(hint)
+        }
+        session.advanceToPlayerTurn()
+        if (session.status != ExerciseStatus.IN_PROGRESS) return null
+        val hint = session.referenceHint() ?: return null
+        val divergedInReaction = session.state.decisionType == DecisionType.ReactToDiscard
+        if (preferReaction && !divergedInReaction) return null
+        val alternative = session.legalPlayerChoices().firstOrNull {
+            it.kind == ChoiceKind.Discard && it != hint
+        } ?: return null
+        session.submitPlayerChoiceStep(alternative)
+        if (session.onReferenceLine) return null
+        val snapshot = session.beginRecoverySnapshot() ?: return null
+        return Diverged(session, snapshot, session.playerMoves, divergedInReaction)
+    }
+
+    /**
+     * The exact policy that generated the scripted games (Hu > lowest
+     * discard; Hu > Pass). Recovery tests drive both the session fallback
+     * and the rollout with it: alignment requires the same deterministic
+     * engine on both sides (production uses the NN engine), and the
+     * heuristic DefaultEngine does not achieve the games' incidental
+     * pattern combos even from the reference line.
+     */
+    private object ScriptedPolicyEngine : inego.zungjunggame.engines.PlayingEngine {
+        override fun name(): String = "scripted-policy"
+        override fun rank(
+            state: inego.zungjunggame.engine.GameState,
+            choices: inego.zungjunggame.engine.ChoiceList,
+        ): IntArray {
+            val legal = choices.asList()
+            val pick = when (state.decisionType) {
+                DecisionType.ActOnHand ->
+                    legal.firstOrNull { it.kind == ChoiceKind.Hu }
+                        ?: legal.filter { it.kind == ChoiceKind.Discard }.minByOrNull { it.payload }
+                        ?: legal.first()
+                DecisionType.ReactToDiscard ->
+                    legal.firstOrNull { it.kind == ChoiceKind.Hu }
+                        ?: legal.firstOrNull { it.kind == ChoiceKind.Pass }
+                        ?: legal.first()
+            }
+            return intArrayOf(legal.indexOf(pick))
+        }
+        override fun clone() = this
+    }
+
+    private fun replayPacedToEnd(session: PracticeExerciseSession) {
+        var guard = 0
+        while (session.status == ExerciseStatus.IN_PROGRESS && guard++ < 600) {
+            session.advanceToPlayerTurn()
+            if (session.status != ExerciseStatus.IN_PROGRESS) break
+            val hint = session.referenceHint()
+                ?: error("no reference hint after recovery (status=${session.status})")
+            session.submitPlayerChoiceStep(hint)
+        }
+        check(session.status != ExerciseStatus.IN_PROGRESS) { "replay did not terminate" }
+    }
+
+    @Test
+    fun recoveryReacquiresHappyPathAfterDivergence() {
+        var recovered = false
+        var sawBeatsWhileSearching = false
+        outer@ for (seed in 1..200) {
+            val game = simulateScriptedGame(seed) ?: continue
+            for (preferReaction in listOf(true, false)) {
+                for (decision in 0..6) {
+                    val diverged = findDivergence(
+                        game, game.achievedIds, decision, preferReaction, ScriptedPolicyEngine,
+                    ) ?: continue
+                    val session = diverged.session
+                    assertEquals(HappyPathState.Searching, session.happyPathState)
+                    assertEquals(
+                        null,
+                        PracticePathRecovery.recover(
+                            diverged.snapshot, session.goals, session.playerSeat,
+                            ScriptedPolicyEngine, cancelled = { true },
+                        ),
+                        "a cancelled rollout must abort with null",
+                    )
+                    val events = PracticePathRecovery.recover(
+                        diverged.snapshot, session.goals, session.playerSeat, ScriptedPolicyEngine,
+                    ) ?: continue
+                    // Opponent beats land while the search is "in flight";
+                    // installation must prefix-align past them.
+                    var beats = 0
+                    while (beats < 10 && session.stepOneNonHuman() != null) beats++
+                    if (beats > 0) sawBeatsWhileSearching = true
+                    assertTrue(
+                        session.installRecoveredPath(diverged.movesAtSnapshot, events),
+                        "recovered path must install (seed=$seed decision=$decision beats=$beats)",
+                    )
+                    assertTrue(session.onReferenceLine)
+                    assertEquals(HappyPathState.Known, session.happyPathState)
+                    replayPacedToEnd(session)
+                    assertEquals(ExerciseStatus.SOLVED, session.status)
+                    recovered = true
+                    break@outer
+                }
+            }
+        }
+        assertTrue(recovered, "no recoverable divergence found within the search bounds")
+        assertTrue(sawBeatsWhileSearching, "install must be exercised after paced beats landed")
+    }
+
+    @Test
+    fun recoveryResultDroppedWhenPlayerMovesAgain() {
+        val game = findScriptedGame()
+        val diverged = (0..12).firstNotNullOfOrNull { decision ->
+            findDivergence(game, game.achievedIds, decision, preferReaction = false)
+        } ?: error("scripted game must offer a diverging discard")
+        val session = diverged.session
+        session.advanceToPlayerTurn()
+        val next = session.legalPlayerChoices().firstOrNull { it.kind == ChoiceKind.Discard }
+            ?: session.legalPlayerChoices().first()
+        session.submitPlayerChoiceStep(next)
+        assertFalse(
+            session.installRecoveredPath(diverged.movesAtSnapshot, emptyList()),
+            "a result for a superseded move count must be dropped",
+        )
+        assertFalse(session.onReferenceLine)
+    }
+
+    @Test
+    fun recoveryNeverStartsWhenGoalBroken() {
+        val game = findScriptedGame()
+        val session = newSession(game, game.achievedIds + PatternIds.CONCEALED_HAND)
+        var brokeGoal = false
+        var guard = 0
+        while (session.status == ExerciseStatus.IN_PROGRESS && guard++ < 600 && !brokeGoal) {
+            val hint = session.referenceHint() ?: error("lost reference line")
+            val exposure = session.legalPlayerChoices().firstOrNull {
+                it.kind in setOf(
+                    ChoiceKind.Chow, ChoiceKind.Pung, ChoiceKind.Kong, ChoiceKind.PromoteKong,
+                ) && it != hint
+            }
+            if (exposure != null) {
+                session.submitPlayerChoice(exposure)
+                brokeGoal = true
+            } else {
+                session.submitPlayerChoice(hint)
+            }
+        }
+        assertTrue(brokeGoal, "scripted game must offer the winner an exposing move")
+        assertTrue(session.isGoalBroken)
+        assertEquals(null, session.beginRecoverySnapshot())
+        assertEquals(HappyPathState.OffPath, session.happyPathState)
+        assertFalse(session.installRecoveredPath(session.playerMoves, emptyList()))
     }
 
     @Test

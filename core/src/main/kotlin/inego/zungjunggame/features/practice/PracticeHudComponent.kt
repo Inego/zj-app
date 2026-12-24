@@ -1,5 +1,6 @@
 package inego.zungjunggame.features.practice
 
+import com.badlogic.gdx.utils.TimeUtils
 import inego.zungjunggame.ui.Canvas
 import inego.zungjunggame.ui.Component
 import inego.zungjunggame.ui.ComponentAction
@@ -7,6 +8,7 @@ import inego.zungjunggame.ui.ComponentId
 import inego.zungjunggame.ui.Frame
 import inego.zungjunggame.ui.GestureBridge
 import inego.zungjunggame.ui.Layout
+import inego.zungjunggame.practice.HappyPathState
 import inego.zungjunggame.ui.stack.Route
 
 /**
@@ -38,13 +40,18 @@ class PracticeHudComponent(
 
     override fun draw(frame: Frame, canvas: Canvas) {
         val c = frame.constraints
+        val state = hudState()
+        // The Searching strip pulses, so the frame must keep presenting
+        // while a recovery rollout is in flight.
+        if (state?.happyPath == HappyPathState.Searching) frame.keepPainting()
         overlay.render(
             batch = canvas.batch,
             screenW = c.worldWidth,
             screenH = c.worldHeight,
-            state = hudState(),
+            state = state,
             pointerWorldX = c.pointerX,
             pointerWorldY = c.pointerY,
+            nowMs = TimeUtils.millis(),
         )
     }
 }

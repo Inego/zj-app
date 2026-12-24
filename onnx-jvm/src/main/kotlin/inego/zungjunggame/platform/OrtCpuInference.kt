@@ -32,20 +32,31 @@ class OrtCpuInference private constructor(
         return FloatArray(buffer.remaining()).also { buffer.get(it) }
     }
 
+    // The practice happy-path rollout runs the same session on a worker
+    // thread while the render thread steps live opponents, so run() and
+    // dispose() are serialized on sessionLock: a close can never land
+    // mid-run, and two runs never race on the OrtSession. The lock is held
+    // for one decision's inference (~1–3 ms), imperceptible to either side.
+    private val sessionLock = Any()
+
     private inline fun <T> run(
         features: FloatArray, outputs: Set<String>, read: (OrtSession.Result) -> T,
-    ): T? = try {
-        OnnxTensor.createTensor(environment, FloatBuffer.wrap(features), INPUT_SHAPE).use { input ->
-            session.run(mapOf(NnInference.FEATURES to input), outputs).use { read(it) }
+    ): T? = synchronized(sessionLock) {
+        try {
+            OnnxTensor.createTensor(environment, FloatBuffer.wrap(features), INPUT_SHAPE).use { input ->
+                session.run(mapOf(NnInference.FEATURES to input), outputs).use { read(it) }
+            }
+        } catch (error: Exception) {
+            Gdx.app.error("Neural policy", "ONNX inference failed", error)
+            null
         }
-    } catch (error: Exception) {
-        Gdx.app.error("Neural policy", "ONNX inference failed", error)
-        null
     }
 
     override fun dispose() {
         decisionLog?.flush()
-        session.close()
+        synchronized(sessionLock) {
+            session.close()
+        }
     }
 
     /**

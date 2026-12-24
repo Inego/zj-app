@@ -7,6 +7,7 @@ import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.practice.ExerciseErrorKind
 import inego.zungjunggame.practice.ExerciseStatus
+import inego.zungjunggame.practice.HappyPathState
 import inego.zungjunggame.practice.PatternCatalog
 import inego.zungjunggame.practice.PracticeGoals
 import inego.zungjunggame.platform.SafeArea
@@ -19,7 +20,9 @@ import inego.zungjunggame.render.ui.ParkDrag
 import inego.zungjunggame.render.ui.ParkGeometry
 import inego.zungjunggame.ui.GestureSurface
 import inego.zungjunggame.ui.Rect
+import kotlin.math.PI
 import kotlin.math.min
+import kotlin.math.sin
 
 /** The HUD and the end-of-hand checklist describe the same minimum. */
 internal fun PracticeGoals.targetName(id: String, short: Boolean = false): String = when {
@@ -35,6 +38,7 @@ data class PracticeHudUiState(
     val moves: Int,
     val errors: Int,
     val hintAvailable: Boolean,
+    val happyPath: HappyPathState = HappyPathState.Known,
     val lastErrorKind: ExerciseErrorKind? = null,
     val status: ExerciseStatus = ExerciseStatus.IN_PROGRESS,
     val generating: Boolean = false,
@@ -129,6 +133,7 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         state: PracticeHudUiState?,
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
+        nowMs: Long = System.currentTimeMillis(),
     ) {
         hits.clear()
         gestureRects.clear()
@@ -201,6 +206,27 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         barRect = Rect(barLeft, barBottom, barW, barH)
         OverlayChrome.drawPanel(batch, px, barLeft, barBottom, barW, barH, AppPalette.panel)
         gestureRects += Rect(barLeft, barBottom, barW, barH)
+
+        // Happy-path indicator: a 3px accent strip on the panel's inner-left
+        // edge (zero extra width). Green = a known winning line is active,
+        // pulsing gold = a recovery rollout is searching, dim = off the known
+        // path (not an error — red stays reserved for actual errors below).
+        val stripInset = OverlayChrome.borderPx()
+        val stripColor = when (state.happyPath) {
+            HappyPathState.Known -> AppPalette.success
+            HappyPathState.Searching -> {
+                val phase = (nowMs % 1600L) / 1600f
+                val alpha = 0.55f + 0.35f * sin(phase * 2f * PI.toFloat())
+                AppPalette.tint(AppPalette.accent, alpha)
+            }
+            HappyPathState.OffPath -> AppPalette.rimInert
+        }
+        batch.setColor(stripColor)
+        batch.draw(
+            px, barLeft + stripInset, barBottom + stripInset,
+            Fonts.px(3f), barH - stripInset * 2f,
+        )
+        batch.setColor(Color.WHITE)
 
         // No mode status: whether a hint is on offer is already shown by the
         // table's floating HINT button appearing and disappearing.
