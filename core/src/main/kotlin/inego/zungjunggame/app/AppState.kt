@@ -5,6 +5,7 @@ import inego.zungjunggame.i18n.AppLocale
 import inego.zungjunggame.net.NotificationPrefs
 import inego.zungjunggame.persist.AuthPersistedSession
 import inego.zungjunggame.persist.FindGamePreferences
+import inego.zungjunggame.persist.PracticeSessionSnapshot
 import inego.zungjunggame.persist.RememberedRouteUi
 import inego.zungjunggame.persist.SessionSnapshot
 import inego.zungjunggame.persist.TutorialSessionSnapshot
@@ -37,6 +38,8 @@ data class AppState(
     val session: SessionSnapshot?,
     /** Mid-lesson board + director progress (`session.tutorial`), null when none. */
     val tutorialSession: TutorialSessionSnapshot?,
+    /** Active Pattern Practice exercise (`session.practice`), null when none. */
+    val practiceSession: PracticeSessionSnapshot? = null,
     /** Signed-in account with its refresh token (`auth.session`), null when signed out. */
     val account: AuthPersistedSession?,
     /** Last committed local New Game config (`game.prefs`). */
@@ -62,6 +65,8 @@ class AppStateSource(
     val session: StateSlot<SessionSnapshot>,
     /** Mid-lesson tutorial board + director progress. */
     val tutorialSession: StateSlot<TutorialSessionSnapshot>,
+    /** Active Pattern Practice exercise. */
+    val practiceSession: StateSlot<PracticeSessionSnapshot>,
     /** Signed-in account (secret: the store seals it). */
     val account: StateSlot<AuthPersistedSession>,
     /** Last live online table id. */
@@ -88,6 +93,7 @@ class AppStateSource(
         stack = stack.requireValue(),
         session = session.get(),
         tutorialSession = tutorialSession.get(),
+        practiceSession = practiceSession.get(),
         account = account.get(),
         game = game.requireValue(),
         ui = ui.requireValue(),

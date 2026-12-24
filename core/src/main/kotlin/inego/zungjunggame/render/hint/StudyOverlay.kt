@@ -47,7 +47,12 @@ class StudyPanel : ParkableChrome {
     private var visible = emptyList<StudyCell>()
     private var stickyHover: Choice? = null
     private var stickyKey: Choice? = null
-    override val parkChromeLabel = "study-panel"
+    override val parkChromeLabel: String get() = PARK_LABEL
+
+    /** Restore a persisted parked offset from `ui.prefs`. Clamped on the next [layout]. */
+    fun setPark(x: Float, y: Float) {
+        park.setPark(x, y)
+    }
 
     private fun clearSticky() {
         stickyHover = null
@@ -128,10 +133,22 @@ class StudyPanel : ParkableChrome {
 
     override fun onParkPointerDrag(worldX: Float, worldY: Float) = park.drag(worldX, worldY)
 
-    override fun onParkPointerUp(worldX: Float, worldY: Float): ParkRelease =
-        if (park.release().moved) ParkRelease.Consumed else ParkRelease.Tap
+    override fun onParkPointerUp(worldX: Float, worldY: Float): ParkRelease {
+        if (!park.release().moved) return ParkRelease.Tap
+        return ParkRelease(
+            consumed = true,
+            parkChromeLabel = PARK_LABEL,
+            parkX = park.parkX,
+            parkY = park.parkY,
+        )
+    }
 
     override fun cancelPark() = park.cancel()
+
+    companion object {
+        /** Stable identity of this block for [ParkableChrome.parkChromeLabel]. */
+        const val PARK_LABEL = "study-panel"
+    }
 }
 
 object StudyOverlay {

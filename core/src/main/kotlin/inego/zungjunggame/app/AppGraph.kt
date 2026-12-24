@@ -72,6 +72,7 @@ import inego.zungjunggame.persist.FindGamePreferencesKey
 import inego.zungjunggame.persist.LocalGameConfigKey
 import inego.zungjunggame.persist.NotificationPrefsKey
 import inego.zungjunggame.persist.OnlineTableIdKey
+import inego.zungjunggame.persist.PracticeSessionSnapshotKey
 import inego.zungjunggame.persist.ReferenceNavCodec
 import inego.zungjunggame.persist.RememberedRouteUiKey
 import inego.zungjunggame.persist.SessionSnapshotKey
@@ -317,6 +318,7 @@ class AppGraph(
             stack = StateSlot(stateStore, StackStateKey),
             session = StateSlot(stateFiles, SessionSnapshotKey),
             tutorialSession = StateSlot(stateFiles, TutorialSessionSnapshotKey),
+            practiceSession = StateSlot(stateFiles, PracticeSessionSnapshotKey),
             account = StateSlot(stateStore, AuthPersistedSessionKey),
             onlineTableId = StateSlot(stateStore, OnlineTableIdKey),
             game = StateSlot(stateStore, LocalGameConfigKey),
@@ -875,6 +877,7 @@ class AppGraph(
                 engineProvider = practiceEngineProvider,
                 routes = practiceRoutes,
                 breakdown = breakdownPort,
+                sessionSlot = state.practiceSession,
             )
         }
 
@@ -1415,6 +1418,13 @@ class AppGraph(
         ) {
             router.remove(tutorialShellKey)
             input.logLifecycle("tutorial lesson is gone; popped to the main menu")
+        }
+        val practiceBoardKey = Route.Layer(RouteIds.PRACTICE_BOARD).key
+        if (router.stack.contains(practiceBoardKey) &&
+            !practiceHost.tryRestore(boot.practiceSession)
+        ) {
+            router.remove(practiceBoardKey)
+            input.logLifecycle("practice exercise is gone; popped to the main menu")
         }
         logStack("coldStart:probed")
         // Step 3: a restore that landed is left exactly as it came back — the stack is

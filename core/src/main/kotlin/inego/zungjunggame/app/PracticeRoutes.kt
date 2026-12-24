@@ -40,6 +40,13 @@ internal fun practiceRoutesPort(router: () -> Router?): PracticeRoutesPort {
             }
         }
 
+        override fun showHud() {
+            val current = router() ?: return
+            if (current.isOpen(boardRoute.key) && !current.isOpen(hudRoute.key)) {
+                current.pushAbove(boardRoute.key, hudRoute)
+            }
+        }
+
         override fun hideBoard() {
             router()?.remove(boardRoute.key)
         }

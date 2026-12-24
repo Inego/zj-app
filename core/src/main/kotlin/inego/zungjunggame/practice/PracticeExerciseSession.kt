@@ -144,8 +144,11 @@ class PracticeExerciseSession(
             else -> HappyPathState.OffPath
         }
 
-    /** Index of the next unconsumed reference event (diagnostics/tests). */
+    /** Index of the next unconsumed reference event (diagnostics/tests/persistence). */
     val referenceEventIndex: Int get() = refIndex
+
+    /** Active reference line (opening trace, or the latest recovered path). */
+    val currentReferenceEvents: List<RevEvent> get() = referenceEvents
 
     fun debugNextReference(): String = referenceEvents.getOrNull(refIndex)?.toString() ?: "exhausted"
 
@@ -482,5 +485,53 @@ class PracticeExerciseSession(
         recoveryPendingMoves = null
         appliedSinceSnapshot.clear()
         return true
+    }
+
+    companion object {
+        /**
+         * Rehydrate a previously persisted [PracticeExerciseSession] at its
+         * exact mid-hand or hand-end position without replaying from the deal.
+         */
+        fun restore(
+            deal: PracticeDeal,
+            goals: PracticeGoals,
+            playerSeat: Int,
+            driver: PracticeOpponentDriver,
+            game: GameState,
+            referenceEvents: List<RevEvent>,
+            refIndex: Int,
+            onLine: Boolean,
+            status: ExerciseStatus,
+            playerMoves: Int,
+            errorCount: Int,
+            goalBroken: Boolean,
+            lastError: ExerciseError?,
+            autoAdvance: Boolean = false,
+        ): PracticeExerciseSession {
+            val session = PracticeExerciseSession(
+                deal = deal,
+                goals = goals,
+                playerSeat = playerSeat,
+                driver = driver,
+                referenceEvents = referenceEvents,
+                autoAdvance = false,
+            )
+            session.autoAdvance = autoAdvance
+            session.state = game
+            session.refIndex = refIndex.coerceIn(0, referenceEvents.size)
+            session.onLine = onLine
+            session.status = status
+            session.playerMoves = playerMoves
+            session.errorCount = errorCount
+            session.goalBroken = goalBroken
+            session.lastError = lastError
+            session.terminalCounted = status != ExerciseStatus.IN_PROGRESS
+            session.achievedScore = if (status != ExerciseStatus.IN_PROGRESS && game.handScore > 0) {
+                Scoring.computeHandScoreDetails(game)
+            } else {
+                null
+            }
+            return session
+        }
     }
 }

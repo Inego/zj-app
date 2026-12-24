@@ -138,8 +138,6 @@ internal data class ScoreBreakdownLayout(
     data class PracticeMetrics(
         val verdictH: Float,
         val verdictGap: Float,
-        val countersH: Float,
-        val countersGap: Float,
         val errorH: Float,
         val errorGap: Float,
         val badgeSide: Float,
@@ -462,7 +460,6 @@ internal data class ScoreBreakdownLayout(
             var practiceRawW = 0f
             if (practiceInput != null) {
                 practiceRawW = max(practiceRawW, Fonts.textWidth(titleFont, practiceInput.verdictLabel))
-                practiceRawW = max(practiceRawW, Fonts.textWidth(rowFont, practiceInput.countersLabel))
                 practiceInput.generationError?.let { err ->
                     practiceRawW = max(practiceRawW, Fonts.textWidth(rowFont, err) + Fonts.px(16f))
                 }
@@ -602,9 +599,7 @@ internal data class ScoreBreakdownLayout(
 
                 val practiceMetrics = if (practiceInput != null) {
                     val verdictH = titleFont.lineHeight * scale
-                    val verdictGap = Fonts.px(4f) * scale
-                    val countersH = rowFont.lineHeight * scale
-                    val countersGap = Fonts.px(12f) * scale
+                    val verdictGap = Fonts.px(12f) * scale
                     val errorH = if (practiceInput.generationError != null) {
                         rowFont.lineHeight * scale + Fonts.px(8f) * scale
                     } else {
@@ -616,8 +611,6 @@ internal data class ScoreBreakdownLayout(
                     PracticeMetrics(
                         verdictH = verdictH,
                         verdictGap = verdictGap,
-                        countersH = countersH,
-                        countersGap = countersGap,
                         errorH = errorH,
                         errorGap = errorGap,
                         badgeSide = scaledBadgeSide,
@@ -634,7 +627,6 @@ internal data class ScoreBreakdownLayout(
                 }
                 val practiceTopBlock = if (practiceMetrics != null) {
                     practiceMetrics.verdictH + practiceMetrics.verdictGap +
-                        practiceMetrics.countersH + practiceMetrics.countersGap +
                         practiceMetrics.errorH + practiceMetrics.errorGap
                 } else {
                     0f

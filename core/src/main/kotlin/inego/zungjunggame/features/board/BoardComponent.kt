@@ -270,6 +270,8 @@ class BoardComponent(
                     prefs.hintParkY,
                     prefs.claimParkX,
                     prefs.claimParkY,
+                    prefs.studyParkX,
+                    prefs.studyParkY,
                 )
                 drawnLayout = board.render(
                     batch = canvas.batch,

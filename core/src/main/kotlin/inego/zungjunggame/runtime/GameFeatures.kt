@@ -236,6 +236,7 @@ object GameFeatures {
             registry,
             deps.practiceHudOverlay,
             deps.practiceHudState,
+            deps.uiPreferences,
         )
 
         for (route in FEATURE_ROUTES) registry.specFor(route)

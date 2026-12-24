@@ -60,13 +60,13 @@ class PracticePlayHost(
         clearSession()
     }
 
-    /** Attach a freshly generated exercise, snapped to its opening deal. */
-    fun installSession(newSession: PracticeExerciseSession) {
+    /** Attach a generated or restored exercise to the board. */
+    fun installSession(newSession: PracticeExerciseSession, restored: Boolean = false) {
         session = newSession
         emitter.clear()
         clearHint()
         stepper.resetStudy()
-        publishApply(TableHandApply.Reset)
+        publishApply(if (restored) TableHandApply.Restored else TableHandApply.Reset)
     }
 
     fun clearSession() {

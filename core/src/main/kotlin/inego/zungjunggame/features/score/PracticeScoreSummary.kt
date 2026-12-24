@@ -14,14 +14,13 @@ data class PracticeTargetRow(
 
 /**
  * Pattern Practice extension on [ScoreBreakdownContent]: exercise verdict,
- * attempt counters, target-pattern checklist, and any New Deal error.
+ * target-pattern checklist, and any New Deal error.
  *
  * Null for every non-practice hand-end card.
  */
 data class PracticeScoreSummary(
     val solved: Boolean,
     val verdictLabel: String,
-    val countersLabel: String,
     val targets: List<PracticeTargetRow>,
     val generationError: String? = null,
 ) {

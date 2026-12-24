@@ -87,6 +87,14 @@ internal class AppPrefsEffects(
         preferences.set(preferences.requireValue().copy(claimParkX = x, claimParkY = y))
     }
 
+    override fun parkPracticeHud(x: Float, y: Float) {
+        preferences.set(preferences.requireValue().copy(practiceHudParkX = x, practiceHudParkY = y))
+    }
+
+    override fun parkStudyPanel(x: Float, y: Float) {
+        preferences.set(preferences.requireValue().copy(studyParkX = x, studyParkY = y))
+    }
+
     override fun pickLocale(locale: AppLocale) {
         LocaleController.setLocale(locale)
         // The picker sat over the menu card (or tutorial shell); popping reveals it.

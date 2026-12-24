@@ -68,7 +68,7 @@ data class ScoreBreakdownContent(
      */
     val comparison: ShadowRankedComparison? = null,
     /**
-     * Pattern Practice finish summary (verdict, counters, target checklist,
+     * Pattern Practice finish summary (verdict, target checklist,
      * New Deal error). Null for every non-practice hand-end card.
      */
     val practice: PracticeScoreSummary? = null,

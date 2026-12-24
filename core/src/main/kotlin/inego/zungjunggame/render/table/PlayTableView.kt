@@ -386,10 +386,18 @@ class PlayTableView(
      * live press keeps its own place until the release reports it; handing the
      * stored value in mid-drag would snap the block back under the finger.
      */
-    fun restoreParkedChrome(hintX: Float, hintY: Float, claimX: Float, claimY: Float) {
+    fun restoreParkedChrome(
+        hintX: Float,
+        hintY: Float,
+        claimX: Float,
+        claimY: Float,
+        studyX: Float = 0f,
+        studyY: Float = 0f,
+    ) {
         if (parkChrome.parking) return
         hintButton.setPark(hintX, hintY)
         claimPanel.setPark(claimX, claimY)
+        hintButton.study.setPark(studyX, studyY)
     }
 
     private fun clearHover() {
