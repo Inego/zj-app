@@ -72,6 +72,7 @@ object ShadowRankedFormat {
             "beginner" -> L10n.get("setup.bots.beginner")
             "intermediate" -> L10n.get("setup.bots.intermediate")
             "standard" -> L10n.get("setup.bots.standard")
+            "advanced" -> return L10n.get("shadowRanked.bot.advanced")
             "strong" -> L10n.get("setup.strong")
             "neural" -> L10n.get("setup.bots.neural")
             else -> null
@@ -86,6 +87,7 @@ object ShadowRankedFormat {
         "beginner" -> L10n.get("shadowRanked.bot_short.beginner")
         "intermediate" -> L10n.get("shadowRanked.bot_short.intermediate")
         "standard" -> L10n.get("shadowRanked.bot_short.standard")
+        "advanced" -> L10n.get("shadowRanked.bot_short.advanced")
         "strong" -> L10n.get("shadowRanked.bot_short.strong")
         "neural" -> L10n.get("shadowRanked.bot_short.neural")
         else -> L10n.get("shadowRanked.score_bot")
