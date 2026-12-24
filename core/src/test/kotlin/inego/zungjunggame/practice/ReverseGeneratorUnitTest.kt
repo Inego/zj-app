@@ -154,9 +154,9 @@ class ReverseGeneratorUnitTest {
     private fun fixtureDir(): File? {
         var dir: File? = File("").absoluteFile
         repeat(5) {
-            val candidate = dir?.let { File(it, "zj-server/tests/fixtures/practice") }
+            val candidate = dir?.let { File(it, "zj-nn/rust/tests/fixtures/practice") }
             if (candidate != null && candidate.isDirectory) return candidate
-            val nested = dir?.let { File(it, "../zj-server/tests/fixtures/practice") }
+            val nested = dir?.let { File(it, "../zj-nn/rust/tests/fixtures/practice") }
             if (nested != null && nested.isDirectory) return nested
             dir = dir?.parentFile
         }

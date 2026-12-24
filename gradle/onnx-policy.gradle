@@ -4,7 +4,7 @@ def prebuilt = providers.gradleProperty('nnModel')
 if (checkpoint.present && prebuilt.present) {
   throw new GradleException('Specify only one of -PnnCheckpoint and -PnnModel.')
 }
-def trainingDir = rootProject.file(providers.gradleProperty('nnTrainingDir').getOrElse('../zj-server/training'))
+def trainingDir = rootProject.file(providers.gradleProperty('nnTrainingDir').getOrElse('../zj-nn/training'))
 def exporter = rootProject.file('tools/export_onnx_policy.py')
 def exported = layout.buildDirectory.file('onnx/strong.onnx')
 def staged = layout.buildDirectory.dir('onnx-policy')
