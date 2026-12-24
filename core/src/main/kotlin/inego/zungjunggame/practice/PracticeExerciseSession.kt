@@ -10,6 +10,7 @@ import inego.zungjunggame.engine.HandScoreDetails
 import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.engine.Scoring
+import inego.zungjunggame.engine.SeatWinds
 import inego.zungjunggame.engine.Tiles
 import inego.zungjunggame.engine.WallMode
 import inego.zungjunggame.engines.PlayingEngine
@@ -56,12 +57,17 @@ class LiveOpponents(val engine: PlayingEngine) : PracticeOpponentDriver
  */
 class PracticeExerciseSession(
     val deal: PracticeDeal,
-    val requiredPatterns: Set<String>,
+    val goals: PracticeGoals,
     val playerSeat: Int,
     val driver: PracticeOpponentDriver,
     referenceEvents: List<RevEvent> = emptyList(),
     autoAdvance: Boolean = true,
 ) {
+    constructor(
+        deal: PracticeDeal, requiredPatterns: Set<String>, playerSeat: Int, driver: PracticeOpponentDriver,
+        referenceEvents: List<RevEvent> = emptyList(), autoAdvance: Boolean = true,
+    ) : this(deal, PracticeGoals(requiredPatterns), playerSeat, driver, referenceEvents, autoAdvance)
+
     /**
      * When true (default, Task 3.1 behavior), opponents are stepped
      * synchronously inside [submitPlayerChoice]/construction. When false,
@@ -70,12 +76,13 @@ class PracticeExerciseSession(
      */
     var autoAdvance: Boolean = autoAdvance
         private set
-    constructor(exercise: PracticeExercise, driver: PracticeOpponentDriver) : this(
+    constructor(exercise: PracticeExercise, driver: PracticeOpponentDriver, autoAdvance: Boolean = true) : this(
         deal = exercise.trace.deal,
-        requiredPatterns = exercise.spec.requiredPatterns,
+        goals = exercise.spec.goals,
         playerSeat = exercise.spec.playerSeat,
         driver = driver,
         referenceEvents = (driver as? GuidedWithFallback)?.referenceEvents ?: exercise.trace.events,
+        autoAdvance = autoAdvance,
     )
 
     private val referenceEvents: List<RevEvent> =
@@ -399,12 +406,12 @@ class PracticeExerciseSession(
         if (terminalCounted) return
         terminalCounted = true
         if (state.handScore > 0) {
-            achievedScore = Scoring.computeHandScoreDetails(state)
-            val achievedIds = achievedScore!!.components.map { it.id }.toSet()
+            val score = Scoring.computeHandScoreDetails(state)
+            achievedScore = score
             val winner = state.terminalWinnerSeat()
             status = when {
                 goalBroken -> ExerciseStatus.FAILED_GOAL_BROKEN
-                winner == playerSeat && achievedIds.containsAll(requiredPatterns) -> ExerciseStatus.SOLVED
+                winner == playerSeat && goals.satisfiedBy(score) -> ExerciseStatus.SOLVED
                 winner == playerSeat -> ExerciseStatus.FAILED_WRONG_WIN
                 else -> ExerciseStatus.FAILED_OPPONENT_WIN
             }
@@ -415,7 +422,7 @@ class PracticeExerciseSession(
                     ExerciseStatus.FAILED_WRONG_WIN -> ExerciseErrorKind.WRONG_WIN
                     else -> ExerciseErrorKind.OPPONENT_WIN
                 }
-                lastError = ExerciseError(kind, "terminal status $status (achieved $achievedIds)", null)
+                lastError = ExerciseError(kind, "terminal status $status (achieved ${score.components})", null)
             }
         } else {
             status = ExerciseStatus.FAILED_DRAW
@@ -448,7 +455,7 @@ class PracticeExerciseSession(
             claimedDiscard = claimedDiscard,
             winningTile = winningTile,
         )
-        return details.components.map { it.id }.toSet().containsAll(requiredPatterns)
+        return goals.satisfiedBy(details)
     }
 
     /**
@@ -468,12 +475,22 @@ class PracticeExerciseSession(
     }
 
     private fun goalInvariantViolation(choice: Choice): String? {
-        val req = requiredPatterns
+        val req = goals.patterns
         val exposureKinds = setOf(
             ChoiceKind.Chow, ChoiceKind.Pung, ChoiceKind.Kong,
             ChoiceKind.PromoteKong, ChoiceKind.ConcealedKong,
         )
         if (choice.kind !in exposureKinds) return null
+        if (goals.minimumValueHonors > 0 && choice.kind != ChoiceKind.PromoteKong) {
+            val ps = state.players[playerSeat]
+            val seatWind = SeatWinds.tileForPlayer(playerSeat, state.eastSeat)
+            fun qualifies(tile: Int) = tile == seatWind || tile in Tiles.RED..Tiles.WHITE
+            val committed = ps.pungsKongs.indices.count { ps.pungsKongs[it] > 0 && qualifies(it) }
+            val added = if (choice.kind != ChoiceKind.Chow && qualifies(choice.payload)) 1 else 0
+            if (committed + added + (4 - ps.meldCount - 1) < goals.minimumValueHonors) {
+                return "not enough sets left for the required Value Honors"
+            }
+        }
         val tiles = if (choice.kind == ChoiceKind.Chow) {
             listOf(choice.payload, choice.payload + 1, choice.payload + 2)
         } else {

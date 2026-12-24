@@ -536,7 +536,7 @@ internal object ScoringDetail {
         if (facts.allHonors) add += 320
         if (facts.mixedOneSuit) add += 40
         if (facts.pureOneSuit) add += 80
-        if (valueHonorSets > 0) add += 10 * valueHonorSets
+        if (valueHonorSets > 0) add += PatternValues.VALUE_HONOR_POINTS * valueHonorSets
 
         when (dragonSets) {
             3 -> add += 130
@@ -700,7 +700,7 @@ internal object ScoringDetail {
         if (valueHonorSets > 0) {
             score.applyPattern(
                 PatternIds.VALUE_HONOR_SETS,
-                10 * valueHonorSets,
+                PatternValues.VALUE_HONOR_POINTS * valueHonorSets,
                 valueHonorSets,
             )
         }

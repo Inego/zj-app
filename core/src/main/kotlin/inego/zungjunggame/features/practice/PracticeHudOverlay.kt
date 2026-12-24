@@ -7,6 +7,8 @@ import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.practice.ExerciseErrorKind
 import inego.zungjunggame.practice.ExerciseStatus
+import inego.zungjunggame.practice.PatternCatalog
+import inego.zungjunggame.practice.PracticeGoals
 import inego.zungjunggame.platform.SafeArea
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
@@ -19,9 +21,16 @@ import inego.zungjunggame.ui.GestureSurface
 import inego.zungjunggame.ui.Rect
 import kotlin.math.min
 
+/** The HUD and the end-of-hand checklist describe the same minimum. */
+internal fun PracticeGoals.targetName(id: String, short: Boolean = false): String = when {
+    id == PatternIds.VALUE_HONOR_SETS -> L10n.format(id, minimumValueHonors) + if (minimumValueHonors < 4) "+" else ""
+    short -> L10n.getOrNull("$id.short") ?: L10n.get(id)
+    else -> L10n.get(id)
+}
+
 /** Everything the practice HUD paints this frame, supplied by the host. */
 data class PracticeHudUiState(
-    val patterns: List<String>,
+    val goals: PracticeGoals,
     val difficulty: PracticeDifficultyChoice,
     val moves: Int,
     val errors: Int,
@@ -176,13 +185,9 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
 
         // No mode status: whether a hint is on offer is already shown by the
         // table's floating HINT button appearing and disappearing.
-        val difficultyLabel = L10n.get("practice.difficulty.${state.difficulty.name.lowercase()}")
-        val targets = state.patterns.joinToString(" · ") { id ->
-            if (id == PatternIds.VALUE_HONOR_SETS) {
-                L10n.getOrNull("reference.page.$id.title") ?: L10n.get(id)
-            } else {
-                L10n.getOrNull("$id.short") ?: L10n.get(id)
-            }
+        val difficultyLabel = state.difficulty.label(withRange = true)
+        val targets = PatternCatalog.ALL.filter { it in state.goals.patterns }.joinToString(" · ") { id ->
+            state.goals.targetName(id, short = true)
         }
         val textW = (barW - buttonsW - pad * 2f - gap).coerceAtLeast(Fonts.px(60f))
         FittedLabel.draw(

@@ -29,10 +29,10 @@ internal class AppPracticeEffects(
         // player edits a control; Start over the fallback draft must still work.
         val draft = routeUiState.read(Route.Modal(RouteIds.PRACTICE_SETUP).key, PracticeSetupCodec)
             ?: host.setupFallback()
-        if (draft.patterns.isEmpty()) return
+        if (draft.goals.patterns.isEmpty()) return
         host.startGeneration(
             PracticeExerciseSpec(
-                requiredPatterns = draft.patterns.toSet(),
+                goals = draft.goals,
                 difficulty = draft.difficulty.difficulty,
                 playerSeat = 0,
                 allowChickenHands = false,

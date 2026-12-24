@@ -28,11 +28,18 @@ class PracticeDifficulty(val liveRange: IntRange) {
 }
 
 data class PracticeExerciseSpec(
-    val requiredPatterns: Set<String>,
+    val goals: PracticeGoals,
     val difficulty: PracticeDifficulty,
     val playerSeat: Int = 0,
     val allowChickenHands: Boolean = false,
-)
+) {
+    constructor(
+        requiredPatterns: Set<String>, difficulty: PracticeDifficulty,
+        playerSeat: Int = 0, allowChickenHands: Boolean = false,
+    ) : this(PracticeGoals(requiredPatterns), difficulty, playerSeat, allowChickenHands)
+
+    val requiredPatterns: Set<String> get() = goals.patterns
+}
 
 data class PracticeExercise(
     val spec: PracticeExerciseSpec,
@@ -73,7 +80,7 @@ object PracticeExerciseGenerator {
             rejections[reason] = (rejections[reason] ?: 0) + 1
         }
 
-        when (val validation = PatternCatalog.validateCombo(spec.requiredPatterns)) {
+        when (val validation = PatternCatalog.validateCombo(spec.goals)) {
             is ComboValidation.Invalid -> {
                 reject("invalid_combo: ${validation.reason}")
                 return PracticeExerciseResult(
@@ -93,7 +100,7 @@ object PracticeExerciseGenerator {
         for (tryIndex in 1..maxTargetTries) {
             val target = try {
                 PatternTargetSynthesizer.synthesize(
-                    patterns = spec.requiredPatterns,
+                    goals = spec.goals,
                     difficulty = spec.difficulty,
                     playerSeat = spec.playerSeat,
                     dealer = spec.playerSeat,
@@ -137,8 +144,7 @@ object PracticeExerciseGenerator {
             // hand is scored as a completed shape (terminal cuts use the
             // state-based terminal scorer).
             val achieved = scoreCutHand(cut, spec.playerSeat)
-            val achievedIds = achieved.components.map { it.id }.toSet()
-            if (!achievedIds.containsAll(spec.requiredPatterns)) {
+            if (!spec.goals.satisfiedBy(achieved)) {
                 reject("post_verify: achieved patterns differ")
                 continue
             }

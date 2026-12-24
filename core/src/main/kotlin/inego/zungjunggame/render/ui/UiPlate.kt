@@ -3,7 +3,10 @@ package inego.zungjunggame.render.ui
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
+import inego.zungjunggame.ui.Rect
+import kotlin.math.ceil
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * The app's one rectangle idiom: a solid fill and an axis-aligned frame, both
@@ -29,6 +32,39 @@ import kotlin.math.min
  * Neither function leaves the batch colour set: each ends on [Color.WHITE].
  */
 object UiPlate {
+    /** A plate with small rounded corners, using the same pixel texture as a square plate.
+     * Only the corner bands need individual scan lines. */
+    fun drawRoundedPlate(
+        batch: SpriteBatch, px: Texture, rect: Rect, radius: Float,
+        fill: Color, rim: Color, thickness: Float,
+    ) {
+        val r = minOf(radius, rect.width / 2, rect.height / 2)
+        if (r <= 0f) return
+        val t = thickness.coerceIn(0f, r)
+        val rows = ceil(r).toInt()
+        val step = r / rows
+        fun band(y: Float, h: Float, distance: Float) {
+            val outer = r - sqrt(r * r - distance * distance)
+            val innerRadius = r - t
+            val edge = if (distance >= innerRadius) rect.width / 2
+                else r - sqrt(innerRadius * innerRadius - distance * distance)
+            batch.setColor(fill)
+            batch.draw(px, rect.left + outer, y, rect.width - 2 * outer, h)
+            if (t > 0f) {
+                batch.setColor(rim)
+                batch.draw(px, rect.left + outer, y, edge - outer, h)
+                batch.draw(px, rect.right - edge, y, edge - outer, h)
+            }
+        }
+        band(rect.bottom + r, rect.height - 2 * r, 0f)
+        for (i in 0 until rows) {
+            val distance = r - (i + 0.5f) * step
+            band(rect.bottom + i * step, step, distance)
+            band(rect.top - (i + 1) * step, step, distance)
+        }
+        batch.setColor(Color.WHITE)
+    }
+
     /** Fills the rect with [fill], then mitres a [rimT]-thick frame in [rim] around it. */
     fun drawPlate(
         batch: SpriteBatch,

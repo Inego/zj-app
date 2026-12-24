@@ -56,6 +56,7 @@ object GameFeatures {
         Route.Modal(RouteIds.SETTINGS),
         Route.Modal(RouteIds.ACCOUNT),
         Route.Modal(RouteIds.NEW_GAME_SETUP),
+        Route.Modal(RouteIds.PATTERN_SCORES),
         Route.Modal(RouteIds.SCORE_TABLE),
         Route.Modal(RouteIds.MATCH_HISTORY),
         Route.Modal(RouteIds.LEADERBOARD),
@@ -125,6 +126,7 @@ object GameFeatures {
             deps.newGameModelLoad,
             deps.newGamePreloadModel,
         )
+        inego.zungjunggame.features.score.PatternScores.register(registry, deps.camera, deps.routeUiState)
         ScoreTableFeature.register(
             registry,
             deps.scoreTable,

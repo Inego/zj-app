@@ -25,6 +25,7 @@ object RouteIds {
     /** The player's account panel: display name, Change name, Delete account. */
     const val ACCOUNT = "account"
     const val NEW_GAME_SETUP = "new_game_setup"
+    const val PATTERN_SCORES = "pattern_scores"
     const val SCORE_TABLE = "score_table"
     const val MATCH_HISTORY = "match_history"
     const val LEADERBOARD = "leaderboard"
@@ -74,6 +75,7 @@ object RouteIds {
         SETTINGS,
         ACCOUNT,
         NEW_GAME_SETUP,
+        PATTERN_SCORES,
         SCORE_TABLE,
         MATCH_HISTORY,
         LEADERBOARD,

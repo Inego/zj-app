@@ -51,12 +51,6 @@ object PracticeSetupActions : RouteActions {
     const val START = "practice.startGeneration"
     const val CANCEL = "practice.cancelSetup"
 
-    fun actionFor(verdict: PracticeSetupVerdict): ComponentAction? = when (verdict.selectedId) {
-        PracticeSetupOverlay.SELECT_START -> ComponentAction(START)
-        PracticeSetupOverlay.SELECT_CANCEL -> ComponentAction(CANCEL)
-        else -> null
-    }
-
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
         START -> Intent.PracticeStartGeneration
         CANCEL -> Intent.PracticeCloseSetup

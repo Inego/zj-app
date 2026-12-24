@@ -22,6 +22,11 @@ internal class AppChromeEffects(
 
     private val kind: SessionKind get() = sessionRegistry.kind
 
+    override fun patternScores(open: Boolean) {
+        if (open) routes.pushModal(RouteIds.PATTERN_SCORES)
+        else routes.popModal(RouteIds.PATTERN_SCORES)
+    }
+
     override fun showMenu() = routes.showGameMenuCard(kind)
 
     override fun hideMenu() = routes.hideGameMenuCard(kind)

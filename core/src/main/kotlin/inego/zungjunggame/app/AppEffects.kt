@@ -30,6 +30,7 @@ interface NavigationEffects {
 
 /** Desktop chrome and the game-menu modal (with its free-play navigation). */
 interface ChromeEffects {
+    fun patternScores(open: Boolean)
     fun showMenu()
     fun hideMenu()
     fun toggleFullscreen()

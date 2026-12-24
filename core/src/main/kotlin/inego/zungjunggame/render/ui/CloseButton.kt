@@ -112,6 +112,26 @@ class CloseButton(
             Style.Close -> UiIcons.close
             Style.Back -> UiIcons.back
             Style.Menu -> UiIcons.menu
+            Style.Coin -> {
+                // A cash coin with a square hole.
+                val radius = size * 0.26f
+                val cx = left + size / 2f
+                val cy = bottom + size / 2f
+                batch.setColor(ink.r, ink.g, ink.b, ink.a * if (hovered) 0.38f else 0.22f)
+                val halfHole = radius * 0.4f
+                val rows = kotlin.math.ceil(radius * 2f).toInt()
+                val step = radius * 2f / rows
+                for (i in 0 until rows) {
+                    val y = (i + 0.5f) * step - radius
+                    val half = kotlin.math.sqrt(radius * radius - y * y)
+                    val gap = if (kotlin.math.abs(y) < halfHole) halfHole else 0f
+                    val row = cy - radius + i * step
+                    batch.draw(whitePixel, cx - half, row, half - gap, step)
+                    batch.draw(whitePixel, cx + gap, row, half - gap, step)
+                }
+                batch.setColor(Color.WHITE)
+                return
+            }
         }
         drawTintedIcon(batch, icon, ink)
     }
@@ -135,6 +155,7 @@ class CloseButton(
 
         /** Lucide `menu` — open the game menu (Esc / system-back equivalent). */
         Menu,
+        Coin,
     }
 
     companion object {

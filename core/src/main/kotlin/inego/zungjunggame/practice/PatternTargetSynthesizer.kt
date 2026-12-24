@@ -5,6 +5,7 @@ import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engine.SeatWinds
+import inego.zungjunggame.engine.Tiles
 import kotlin.random.Random
 
 class PatternSynthesisException(message: String) : Exception(message)
@@ -15,8 +16,8 @@ class PatternSynthesisException(message: String) : Exception(message)
  * Hands are built set-by-set (mandatory pattern skeletons first, then
  * constraint-guided free sets/pair under 4-copy conservation), never by
  * rejection-sampling raw tile multisets. Every candidate is ground-truth
- * checked with [Scoring.computeHandScoreDetails] — required patterns must
- * be a subset of the scored component ids — before a [PracticeRequest] is
+ * checked with [Scoring.computeHandScoreDetails] against the required
+ * patterns and their minimum counts before a [PracticeRequest] is
  * emitted. Terminal shape defaults to a 14-tile self-draw (phase
  * after_draw; after_supplement when a concealed kong was just declared),
  * except NINE_GATES, emitted as a 13-tile discard-win so every legal wait
@@ -45,8 +46,18 @@ object PatternTargetSynthesizer {
         dealer: Int = playerSeat,
         allowChickenHands: Boolean = false,
         rng: Random,
+    ): SynthesizedTarget = synthesize(PracticeGoals(patterns), difficulty, playerSeat, dealer, allowChickenHands, rng)
+
+    fun synthesize(
+        goals: PracticeGoals,
+        difficulty: PracticeDifficulty,
+        playerSeat: Int = 0,
+        dealer: Int = playerSeat,
+        allowChickenHands: Boolean = false,
+        rng: Random,
     ): SynthesizedTarget {
-        when (val validation = PatternCatalog.validateCombo(patterns)) {
+        val patterns = goals.patterns
+        when (val validation = PatternCatalog.validateCombo(goals)) {
             is ComboValidation.Invalid ->
                 throw PatternSynthesisException("invalid combo: ${validation.reason}")
             ComboValidation.Valid -> Unit
@@ -59,11 +70,11 @@ object PatternTargetSynthesizer {
                     trySevenPairs(patterns, difficulty, playerSeat, dealer, allowChickenHands, rng)
                 PatternIds.NINE_GATES in patterns ->
                     tryNineGates(patterns, difficulty, playerSeat, dealer, allowChickenHands, rng)
-                else -> tryRegular(patterns, difficulty, playerSeat, dealer, allowChickenHands, rng)
+                else -> tryRegular(goals, difficulty, playerSeat, dealer, allowChickenHands, rng)
             }
             if (built != null) return built
         }
-        throw PatternSynthesisException("no valid hand for $patterns in $MAX_CONSTRUCTIONS constructions")
+        throw PatternSynthesisException("no valid hand for $goals in $MAX_CONSTRUCTIONS constructions")
     }
 
     /** Rebuilds the scoring [PlayerState] for an emitted target (test/verifier aid). */
@@ -105,7 +116,7 @@ object PatternTargetSynthesizer {
 
     /** Returns a winning tile for which Scoring emits all required patterns, or null. */
     private fun groundTruthWinningTile(
-        patterns: Set<String>,
+        goals: PracticeGoals,
         playerSeat: Int,
         dealer: Int,
         allowChickenHands: Boolean,
@@ -115,7 +126,7 @@ object PatternTargetSynthesizer {
         winCandidates: List<Int>,
     ): Int? {
         val target = SynthesizedTarget(
-            request = PracticeRequest(), patterns = patterns, playerSeat = playerSeat, dealer = dealer,
+            request = PracticeRequest(), patterns = goals.patterns, playerSeat = playerSeat, dealer = dealer,
             concealed = concealed, melds = melds, phase = "", discardWin = discardWin, winningTile = -1,
         )
         val base = synthesizedPlayerState(target)
@@ -134,8 +145,7 @@ object PatternTargetSynthesizer {
                 claimedDiscard = claimedDiscard,
                 winningTile = wt,
             )
-            val ids = details.components.map { it.id }.toSet()
-            if (ids.containsAll(patterns)) return wt
+            if (goals.satisfiedBy(details)) return wt
         }
         return null
     }
@@ -179,7 +189,7 @@ object PatternTargetSynthesizer {
         val pairTile = types[rng.nextInt(types.size)]
         val concealed = (types + pairTile).sorted()
         val wt = groundTruthWinningTile(
-            patterns, playerSeat, dealer, allowChickenHands, concealed, emptyList(),
+            PracticeGoals(patterns), playerSeat, dealer, allowChickenHands, concealed, emptyList(),
             discardWin = false, winCandidates = listOf(pairTile),
         ) ?: return null
         return SynthesizedTarget(
@@ -226,7 +236,7 @@ object PatternTargetSynthesizer {
         if (types.size != 7 || types.distinct().size != 7) return null
         val concealed = types.flatMap { listOf(it, it) }.sorted()
         val wt = groundTruthWinningTile(
-            patterns, playerSeat, dealer, allowChickenHands, concealed, emptyList(),
+            PracticeGoals(patterns), playerSeat, dealer, allowChickenHands, concealed, emptyList(),
             discardWin = false, winCandidates = types,
         ) ?: return null
         return SynthesizedTarget(
@@ -247,7 +257,7 @@ object PatternTargetSynthesizer {
         for (rank in 0..8) repeat(if (rank == 0 || rank == 8) 3 else 1) { concealed += base + rank }
         val sorted = concealed.sorted()
         val wt = groundTruthWinningTile(
-            patterns, playerSeat, dealer, allowChickenHands, sorted, emptyList(),
+            PracticeGoals(patterns), playerSeat, dealer, allowChickenHands, sorted, emptyList(),
             discardWin = true, winCandidates = (0..8).map { base + it },
         ) ?: return null
         val discarder = (playerSeat + 3) % 4
@@ -277,9 +287,10 @@ object PatternTargetSynthesizer {
     }
 
     private fun tryRegular(
-        patterns: Set<String>, difficulty: PracticeDifficulty, playerSeat: Int, dealer: Int,
+        goals: PracticeGoals, difficulty: PracticeDifficulty, playerSeat: Int, dealer: Int,
         allowChickenHands: Boolean, rng: Random,
     ): SynthesizedTarget? {
+        val patterns = goals.patterns
         fun has(id: String) = id in patterns
 
         val suitFixed: Int? = when {
@@ -424,10 +435,13 @@ object PatternTargetSynthesizer {
                 pairFixed = dragons[2]
             }
         }
+        val seatWind = SeatWinds.tileForPlayer(playerSeat, dealer)
         if (has(PatternIds.SMALL_THREE_WINDS) || has(PatternIds.BIG_THREE_WINDS) ||
             has(PatternIds.SMALL_FOUR_WINDS) || has(PatternIds.BIG_FOUR_WINDS)
         ) {
-            val winds = listOf(27, 28, 29, 30).shuffled(rng)
+            val winds = (Tiles.EAST..Tiles.NORTH).shuffled(rng).sortedBy {
+                goals.minimumValueHonors > 0 && it != seatWind
+            }
             when {
                 has(PatternIds.BIG_FOUR_WINDS) ->
                     for (w in winds) if (!addSet(SetSpec.Triplet(w))) return null
@@ -449,10 +463,18 @@ object PatternTargetSynthesizer {
             val honors = (27..33).shuffled(rng).take(4)
             for (h in honors) if (!addSet(SetSpec.Triplet(h))) return null
         }
-        if (has(PatternIds.VALUE_HONOR_SETS)) {
-            val seatWind = SeatWinds.tileForPlayer(playerSeat, dealer)
-            if (!tileDomainOk(seatWind)) return null
-            if (!addSet(SetSpec.Triplet(seatWind))) return null
+        if (goals.minimumValueHonors > 0) {
+            // Count mandatory sets first. A dragon reserved for the eyes cannot
+            // also be a set. Later kong assignment preserves the same count.
+            val values = listOf(seatWind, Tiles.RED, Tiles.GREEN, Tiles.WHITE)
+            val missing = goals.minimumValueHonors - values.count { counts[it] >= 3 }
+            if (missing > 0) {
+                val candidates = values.filter { counts[it] == 0 && it != pairFixed && tileDomainOk(it) }
+                if (candidates.size < missing) return null
+                for (tile in candidates.shuffled(rng).take(missing)) {
+                    if (!addSet(SetSpec.Triplet(tile))) return null
+                }
+            }
         }
 
         // --- free-set planning ---
@@ -636,7 +658,7 @@ object PatternTargetSynthesizer {
         val phase = if (anyConcealedKong) "after_supplement" else "after_draw"
         val sortedConcealed = concealedTiles.sorted()
         val wt = groundTruthWinningTile(
-            patterns, playerSeat, dealer, allowChickenHands, sortedConcealed, melds,
+            goals, playerSeat, dealer, allowChickenHands, sortedConcealed, melds,
             discardWin = false, winCandidates = sortedConcealed,
         ) ?: return null
         return SynthesizedTarget(

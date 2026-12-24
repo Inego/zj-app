@@ -52,7 +52,10 @@ class AppDispatcher(
             Intent.Back -> return back()
             Intent.BackConsumed -> return true
             is Intent.PushRoute -> return push(intent.route)
-            is Intent.PopRoute -> return back()
+            is Intent.PopRoute -> {
+                if (intent.key != Route.Modal(RouteIds.PATTERN_SCORES).key) return back()
+                chrome.patternScores(false)
+            }
             Intent.ExitToMainMenu -> session.exitToMainMenu()
 
             Intent.ShowMenu -> chrome.showMenu()
@@ -214,6 +217,7 @@ class AppDispatcher(
                 }
                 session.confirm(prompt)
             }
+            RouteIds.PATTERN_SCORES -> chrome.patternScores(true)
             RouteIds.SCORE_TABLE -> session.openScoreTable()
             RouteIds.GAME_MENU -> chrome.showMenu()
             RouteIds.LANGUAGE_PICKER -> prefs.openLanguagePicker()

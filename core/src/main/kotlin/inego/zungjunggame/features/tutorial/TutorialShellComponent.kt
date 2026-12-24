@@ -1,5 +1,6 @@
 package inego.zungjunggame.features.tutorial
 
+import inego.zungjunggame.features.board.BoardMenuChrome
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.OrthographicCamera
@@ -99,6 +100,7 @@ class TutorialShellComponent(
         val geometry = measure(constraints.worldWidth, constraints.worldHeight)
         val hitRegions = HitRegions<ComponentAction>()
         geometry.menu?.let {
+            hitRegions.add(BoardMenuChrome.coin(it), ComponentAction("patternScores.open"))
             hitRegions.add(it, ComponentAction(TutorialShellActions.MENU))
         }
 
