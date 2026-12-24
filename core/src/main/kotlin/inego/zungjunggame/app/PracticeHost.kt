@@ -5,9 +5,9 @@ import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.NUM_PLAYERS
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engines.PlayingEngine
+import inego.zungjunggame.features.board.PracticeTopInfo
 import inego.zungjunggame.features.practice.PracticeDifficultyChoice
 import inego.zungjunggame.features.practice.PracticeGenerationUiState
-import inego.zungjunggame.features.practice.PracticeHudUiState
 import inego.zungjunggame.features.practice.PracticeSetupState
 import inego.zungjunggame.features.practice.targetName
 import inego.zungjunggame.features.score.PracticeScoreSummary
@@ -19,6 +19,7 @@ import inego.zungjunggame.platform.newRandom
 import inego.zungjunggame.practice.ExerciseError
 import inego.zungjunggame.practice.ExerciseStatus
 import inego.zungjunggame.practice.GuidedWithFallback
+import inego.zungjunggame.practice.HappyPathState
 import inego.zungjunggame.practice.PatternCatalog
 import inego.zungjunggame.practice.PracticeDifficulty
 import inego.zungjunggame.practice.PracticeExercise
@@ -35,12 +36,12 @@ import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.session.hosts.FreePlayBreakdownPort
 import inego.zungjunggame.state.StateSlot
 
-/** Stack operations the practice host drives (setup modal, board, HUD). */
+/** Stack operations the practice host drives (setup modal, board, menu). */
 internal interface PracticeRoutesPort {
     fun openSetup()
     fun closeSetup()
+    fun dismissMenu() {}
     fun showBoard()
-    fun showHud() {}
     fun hideBoard()
 }
 
@@ -283,7 +284,6 @@ internal class PracticeHost(
             autoAdvance = false,
         )
         playHost.installSession(session, restored = true)
-        routes.showHud()
         syncHandEndBreakdown()
         return true
     }
@@ -303,6 +303,7 @@ internal class PracticeHost(
             goals = spec.goals,
             difficulty = difficultyChoice(spec.difficulty.liveRange),
             fastBots = currentFastBots,
+            allowChickenHands = spec.allowChickenHands,
         )
     }
 
@@ -312,17 +313,20 @@ internal class PracticeHost(
         return session.onReferenceLine && session.referenceHint() != null
     }
 
-    /** The HUD snapshot for this frame, or null when no exercise is up. */
-    fun hudUiState(): PracticeHudUiState? {
+    /** True while a happy-path recovery rollout is actively searching. */
+    val isRecoverySearching: Boolean
+        get() = playHost.session?.happyPathState == HappyPathState.Searching
+
+    /** The top info row's right-side summary for this frame, or null when no exercise is up. */
+    fun topInfo(): PracticeTopInfo? {
         val session = playHost.session ?: return null
-        val spec = currentSpec
-        return PracticeHudUiState(
-            goals = session.goals,
-            difficulty = difficultyChoice(spec?.difficulty?.liveRange),
-            hintAvailable = hintAvailable(),
+        val targets = PatternCatalog.ALL
+            .filter { it in session.goals.patterns }
+            .joinToString(" · ") { id -> session.goals.targetName(id, short = true) }
+        return PracticeTopInfo(
+            targets = targets,
             happyPath = session.happyPathState,
-            lastErrorKind = session.lastError?.kind,
-            status = session.status,
+            goalBroken = session.isGoalBroken,
             generating = generating,
             generationError = generationError,
         )

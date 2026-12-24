@@ -54,9 +54,6 @@ object RouteIds {
     const val TUTORIAL_COACH = "tutorial_coach"
     const val TUTORIAL_QUIZ = "tutorial_quiz"
 
-    // Pattern Practice presentation (the in-hand HUD over the practice board)
-    const val PRACTICE_HUD = "practice_hud"
-
     /** Ordered catalog of every id, grouped by kind; the exhaustiveness-test source of truth. */
     val all: List<String> = listOf(
         // The floor
@@ -100,8 +97,6 @@ object RouteIds {
         TUTORIAL_LESSON,
         TUTORIAL_COACH,
         TUTORIAL_QUIZ,
-        // Pattern Practice presentation
-        PRACTICE_HUD,
     )
 
     /**

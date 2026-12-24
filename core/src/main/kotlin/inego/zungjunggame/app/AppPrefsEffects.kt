@@ -87,10 +87,6 @@ internal class AppPrefsEffects(
         preferences.set(preferences.requireValue().copy(claimParkX = x, claimParkY = y))
     }
 
-    override fun parkPracticeHud(x: Float, y: Float) {
-        preferences.set(preferences.requireValue().copy(practiceHudParkX = x, practiceHudParkY = y))
-    }
-
     override fun parkStudyPanel(x: Float, y: Float) {
         preferences.set(preferences.requireValue().copy(studyParkX = x, studyParkY = y))
     }

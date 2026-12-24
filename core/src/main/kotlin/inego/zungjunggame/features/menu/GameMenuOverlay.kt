@@ -292,8 +292,10 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
         Players,
         /** Permanently leave a running online table (confirmed). */
         Forfeit,
-        /** Open the Pattern Practice setup card (root menu). */
+        /** Open the Pattern Practice setup card (root menu / practice menu). */
         PatternPractice,
+        /** Deal a fresh exercise for the current Pattern Practice setup. */
+        NewDeal,
         /** Leave the current child context and return to the root menu. */
         ExitToMainMenu,
         /** Dismiss the chrome card over a running context; its top-right ✕. */
@@ -1378,6 +1380,7 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }
                 MenuContext.Practice -> {
+                    add(MenuItem(Action.NewDeal, L10n.get("practice.new_deal")))
                     add(MenuItem(Action.PatternPractice, L10n.get("practice.change_patterns")))
                     addSharedUtilityRows()
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))

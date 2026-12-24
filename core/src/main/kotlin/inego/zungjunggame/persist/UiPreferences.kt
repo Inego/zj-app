@@ -85,16 +85,6 @@ data class UiPreferences(
     val claimParkX: Float = 0f,
     val claimParkY: Float = 0f,
     /**
-     * Where the player parked the Pattern Practice HUD bar: an offset from its
-     * centered top rest pose, in world pixels (see `render/ui/ParkDrag.kt`).
-     *
-     * Same class of player-set display state as the hand-end card and board
-     * chrome parks: it belongs to no single exercise and survives restarts. The
-     * HUD clamps whatever it is given into its park bounds.
-     */
-    val practiceHudParkX: Float = 0f,
-    val practiceHudParkY: Float = 0f,
-    /**
      * Where the player parked the AI Coach / Study panel: an offset from its
      * centered top rest pose, in world pixels (see `render/ui/ParkDrag.kt`).
      *
@@ -121,12 +111,14 @@ data class UiPreferences(
  * v1: `showTileLabels` alone. v2 adds the hand-end card's park, v3 its fold, v4
  * the board's movable-chrome places (the HINT button and the claim row), v5 the
  * hand-end card's body scroll, v6 the sound switch and level, v7 the Pattern
- * Practice HUD and AI Coach Study panel parked places. Every older payload
- * migrates by decoding at its own version — where the fields added later are simply absent — and re-encoding
- * one version up, so each player's existing choices survive the upgrade.
+ * Practice HUD and AI Coach Study panel parked places, v8 drops the removed
+ * Pattern Practice HUD park while keeping the Study panel park. Every older
+ * payload migrates by decoding at its own version — where the fields added
+ * later are simply absent — and re-encoding one version up, so each player's
+ * existing choices survive the upgrade.
  */
 object UiPreferencesSchema : Schema<UiPreferences> {
-    override val version: Int = 7
+    override val version: Int = 8
 
     private const val MIN_READABLE_VERSION = 1
 
@@ -160,9 +152,13 @@ object UiPreferencesSchema : Schema<UiPreferences> {
             writer.boolean(value.soundsEnabled)
             writer.int(value.soundVolume)
         }
-        if (at >= 7) {
-            writer.float(value.practiceHudParkX)
-            writer.float(value.practiceHudParkY)
+        if (at == 7) {
+            writer.float(0f)
+            writer.float(0f)
+            writer.float(value.studyParkX)
+            writer.float(value.studyParkY)
+        }
+        if (at >= 8) {
             writer.float(value.studyParkX)
             writer.float(value.studyParkY)
         }
@@ -182,8 +178,10 @@ object UiPreferencesSchema : Schema<UiPreferences> {
         val breakdownScrollY = if (at >= 5) reader.float() else 0f
         val soundsEnabled = at < 6 || reader.boolean()
         val soundVolume = if (at >= 6) reader.int() else UiPreferences.DEFAULT_SOUND_VOLUME
-        val practiceHudParkX = if (at >= 7) reader.float() else 0f
-        val practiceHudParkY = if (at >= 7) reader.float() else 0f
+        if (at == 7) {
+            reader.float()
+            reader.float()
+        }
         val studyParkX = if (at >= 7) reader.float() else 0f
         val studyParkY = if (at >= 7) reader.float() else 0f
         if (!reader.atEnd()) return null
@@ -199,8 +197,6 @@ object UiPreferencesSchema : Schema<UiPreferences> {
             claimParkX = claimParkX,
             claimParkY = claimParkY,
             breakdownScrollY = breakdownScrollY,
-            practiceHudParkX = practiceHudParkX,
-            practiceHudParkY = practiceHudParkY,
             studyParkX = studyParkX,
             studyParkY = studyParkY,
         )

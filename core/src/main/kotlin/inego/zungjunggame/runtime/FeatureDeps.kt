@@ -39,8 +39,6 @@ import inego.zungjunggame.features.settings.LanguagePickerOverlay
 import inego.zungjunggame.features.history.MatchHistoryOverlay
 import inego.zungjunggame.features.local.NewGameSetupOverlay
 import inego.zungjunggame.features.practice.PracticeGenerationUiState
-import inego.zungjunggame.features.practice.PracticeHudOverlay
-import inego.zungjunggame.features.practice.PracticeHudUiState
 import inego.zungjunggame.features.practice.PracticeSetupOverlay
 import inego.zungjunggame.features.practice.PracticeSetupState
 import inego.zungjunggame.features.online.OnlineConnectOverlay
@@ -193,7 +191,4 @@ class FeatureDeps(
     val practiceSetupFallback: () -> PracticeSetupState = { PracticeSetupState() },
     /** Generation status the setup card paints (generating / error / unavailable). */
     val practiceGenerationState: () -> PracticeGenerationUiState = { PracticeGenerationUiState() },
-    val practiceHudOverlay: () -> PracticeHudOverlay = { PracticeHudOverlay() },
-    /** The practice HUD's per-frame snapshot, or null when no exercise is up. */
-    val practiceHudState: () -> PracticeHudUiState? = { null },
 )

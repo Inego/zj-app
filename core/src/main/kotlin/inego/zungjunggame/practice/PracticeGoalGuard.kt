@@ -39,7 +39,7 @@ internal object PracticeGoalGuard {
         }
         val details = Scoring.computeHandScoreDetails(
             ps, playerSeat, state.eastSeat,
-            allowChickenHands = false,
+            allowChickenHands = state.allowChickenHands,
             claimedDiscard = claimedDiscard,
             winningTile = winningTile,
         )

@@ -192,7 +192,7 @@ object PracticeExerciseGenerator {
         }
         return Scoring.computeHandScoreDetails(
             ps, playerSeat, cut.eastSeat,
-            allowChickenHands = false,
+            allowChickenHands = cut.allowChickenHands,
             claimedDiscard = claimedDiscard,
             winningTile = winningTile,
         )

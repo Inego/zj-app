@@ -187,7 +187,6 @@ class AppDispatcherTest {
         override fun setScoreBreakdownScroll(offset: Float) { breakdownScrolls += offset }
         override fun parkHintButton(x: Float, y: Float) { hintParks += x to y }
         override fun parkClaimPanel(x: Float, y: Float) { claimParks += x to y }
-        override fun parkPracticeHud(x: Float, y: Float) {}
         override fun parkStudyPanel(x: Float, y: Float) {}
         override fun continueParked() { continues++ }
         override fun enterFromRoot() { entersFromRoot++ }

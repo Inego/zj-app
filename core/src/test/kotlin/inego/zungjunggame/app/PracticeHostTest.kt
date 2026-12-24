@@ -327,7 +327,7 @@ class PracticeHostTest {
                     if (session.onReferenceLine) continue
                     assertEquals(startedBefore + 1, harness.recovery.started)
                     assertEquals(HappyPathState.Searching, session.happyPathState)
-                    assertEquals(HappyPathState.Searching, harness.host.hudUiState()?.happyPath)
+                    assertEquals(HappyPathState.Searching, harness.host.topInfo()?.happyPath)
                     val events = PracticePathRecovery.recover(
                         harness.recovery.snapshot!!,
                         harness.recovery.goals!!,
@@ -341,7 +341,7 @@ class PracticeHostTest {
                     harness.host.tickRecovery()
                     if (!session.onReferenceLine) continue
                     assertEquals(HappyPathState.Known, session.happyPathState)
-                    assertEquals(HappyPathState.Known, harness.host.hudUiState()?.happyPath)
+                    assertEquals(HappyPathState.Known, harness.host.topInfo()?.happyPath)
                     if (session.isAwaitingPlayerDecision()) {
                         assertTrue(harness.host.hintAvailable(), "recovered path must re-enable the hint")
                     }

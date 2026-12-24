@@ -22,6 +22,8 @@ import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.net.PatternlessRule
 import inego.zungjunggame.platform.McHints
 import inego.zungjunggame.platform.SafeArea
+import inego.zungjunggame.practice.HappyPathState
+import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.hint.*
@@ -45,6 +47,18 @@ import inego.zungjunggame.ui.stack.SessionKind
 import inego.zungjunggame.session.table.TableViewState
 import inego.zungjunggame.session.snapshots.formatHandStatusLabel
 import inego.zungjunggame.render.ui.AppPalette
+import inego.zungjunggame.render.ui.TextFit
+import kotlin.math.PI
+import kotlin.math.sin
+
+/** Right-side summary painted on the top info row during Pattern Practice. */
+data class PracticeTopInfo(
+    val targets: String,
+    val happyPath: HappyPathState,
+    val goalBroken: Boolean = false,
+    val generating: Boolean = false,
+    val generationError: String? = null,
+)
 
 /**
  * Presentation side of free play: top-right status badge, hand-end score
@@ -265,6 +279,8 @@ class FreePlayPresenter(
         labelScale: Float,
         playHost: PlayHost? = null,
         latencyMs: Int? = null,
+        practiceInfo: PracticeTopInfo? = null,
+        nowMs: Long = 0L,
     ) {
         if (!boardHosted || sessionKind == SessionKind.Tutorial) return
         Fonts.ensureCreated()
@@ -286,6 +302,59 @@ class FreePlayPresenter(
         // Top rule badge: "Patternless OK" or "Min. 5 pts".
         val allowChicken = playHost?.allowChickenHands ?: session.gameConfig.rules.allowChickenHands
         val ruleText = PatternlessRule.standalone(allowChicken)
+
+        if (sessionKind == SessionKind.Practice) {
+            Fonts.withFaceScale(font, labelScale) {
+                ruleGlyph.setText(font, ruleText)
+                Fonts.drawText(batch, font, ruleText, hudLeft, handBaselineY, font.color)
+            }
+            val ruleRight = hudLeft + ruleGlyph.width + Fonts.px(12f)
+            val info = practiceInfo ?: return
+            val availableW = hudRight - ruleRight
+            if (availableW <= Fonts.px(20f)) return
+
+            val (rightText, rightColor, showDot) = when {
+                info.generating -> Triple(L10n.get("practice.generating"), AppPalette.accent, false)
+                info.generationError != null -> Triple(info.generationError, AppPalette.danger, false)
+                else -> Triple(info.targets, if (info.goalBroken) AppPalette.danger else font.color, true)
+            }
+            if (rightText.isEmpty()) return
+
+            val dotSize = Fonts.px(6f) * labelScale
+            val dotGap = Fonts.px(6f) * labelScale
+            val maxTextW = (availableW - if (showDot) dotSize + dotGap else 0f).coerceAtLeast(1f)
+            val naturalW = Fonts.withFaceScale(font, labelScale) { Fonts.textWidth(font, rightText) }
+            val drawScale = if (naturalW > maxTextW && naturalW > 0f) {
+                (labelScale * (maxTextW / naturalW)).coerceAtLeast(labelScale * 0.72f)
+            } else {
+                labelScale
+            }
+            var fittedW = 0f
+            val capOffset = (font.capHeight * (labelScale - drawScale)) * 0.5f
+            Fonts.withFaceScale(font, drawScale) {
+                val fitted = TextFit.ellipsize(font, rightText, maxTextW)
+                fittedW = Fonts.textWidth(font, fitted)
+                Fonts.drawText(batch, font, fitted, hudRight - fittedW, handBaselineY - capOffset, rightColor)
+            }
+            if (showDot) {
+                val dotColor = when {
+                    info.goalBroken -> AppPalette.danger
+                    info.happyPath == HappyPathState.Known -> AppPalette.success
+                    info.happyPath == HappyPathState.Searching -> {
+                        val phase = (nowMs % 1600L) / 1600f
+                        val alpha = 0.55f + 0.35f * sin(phase * 2f * PI.toFloat())
+                        AppPalette.tint(AppPalette.accent, alpha)
+                    }
+                    else -> AppPalette.rimInert
+                }
+                val dotX = hudRight - fittedW - dotGap - dotSize
+                val dotY = handBaselineY - font.capHeight * labelScale * 0.5f - dotSize * 0.5f
+                batch.setColor(dotColor)
+                batch.draw(WhitePixel.get(), dotX, dotY, dotSize, dotSize)
+                batch.setColor(Color.WHITE)
+            }
+            return
+        }
 
         val label = formatHandStatusLabel(
             sessionKind = sessionKind,

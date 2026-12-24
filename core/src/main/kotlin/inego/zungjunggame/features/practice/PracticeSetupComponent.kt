@@ -78,6 +78,7 @@ class PracticeSetupComponent(
         PracticeDifficultyChoice.entries.forEach {
             edit(it.name, draft.copy(difficulty = it))
         }
+        edit("chicken", draft.copy(allowChickenHands = !draft.allowChickenHands))
         edit("fast", draft.copy(fastBots = !draft.fastBots))
         if (!status.generating && status.unavailableReason == null &&
             PatternCatalog.validateCombo(goals) is ComboValidation.Valid
