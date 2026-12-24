@@ -19,6 +19,15 @@ class BundleCoverageTest {
     fun untranslatedKeysListStaysHonest() = TestBundle.assertUntranslatedListIsNotStale()
 
     @Test
+    fun everyBundleDeclaresEveryKey() = TestBundle.assertBundlesDeclareEveryKey()
+
+    @Test
+    fun everyTemplateKeepsItsPlaceholders() = TestBundle.assertTemplatesKeepTheirPlaceholders()
+
+    @Test
+    fun noFormatTemplateHasABareApostrophe() = TestBundle.assertTemplatesHaveNoBareApostrophes()
+
+    @Test
     fun noValueIsBlankOrEchoesItsKey() = TestBundle.assertNoBlankOrKeyEchoingValues()
 
     @Test
