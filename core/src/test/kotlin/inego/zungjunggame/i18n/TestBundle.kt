@@ -27,6 +27,8 @@ import kotlin.test.assertTrue
  *    has since translated (a stale exemption);
  *  - a blank value, or one that echoes its own key (a key typo, or no bundle loaded);
  *  - a template that lost a `{0}` placeholder on the way into another language;
+ *  - a bare ASCII apostrophe in a formatted template (`MessageFormat` quoting
+ *    swallows the placeholders after it);
  *  - a bundle no [AppLocale] can reach.
  *
  * Feature tests then assert **composition** — which key, with which arguments, in
@@ -123,6 +125,11 @@ object TestBundle {
      * Every base key must be declared by every shipped locale, except the ones
      * listed as English-only in `untranslated-keys.txt`. A locale must never
      * declare a key the base lacks, and every exemption must name a real base key.
+     *
+     * `*.short` keys are exempt from both directions: they are optional per
+     * locale (callers fall back to the long localized name) and a locale may
+     * declare short labels the base lacks — matching `LanguagePacker`, which
+     * ships every locale-declared `*.short` but never falls back to English ones.
      */
     fun assertBundlesDeclareEveryKey() {
         val base = declared(BASE_TAG)
@@ -133,8 +140,8 @@ object TestBundle {
             if (tag == BASE_TAG) continue
             val file = fileFor(tag).name
             val keys = declared(tag)
-            val missing = (base.keys - keys.keys - exempt).sorted()
-            val extra = (keys.keys - base.keys).sorted()
+            val missing = (base.keys - keys.keys - exempt).filterNot { it.endsWith(".short") }.sorted()
+            val extra = keys.keys.filter { it !in base.keys && !it.endsWith(".short") }.sorted()
             assertTrue(missing.isEmpty(), "$file is missing ${missing.size} key(s): ${missing.take(10)}")
             assertTrue(extra.isEmpty(), "$file declares ${extra.size} key(s) the base lacks: ${extra.take(10)}")
         }
@@ -184,13 +191,36 @@ object TestBundle {
                 if (tag == BASE_TAG) continue
                 val declared = declared(tag)
                 if (key !in declared) {
-                    // Only an English-only key may be absent; anything else is a
-                    // missing translation, and is reported by the coverage guard.
+                    // Optional *.short labels may be absent (callers fall back to
+                    // the long name); only an English-only key may otherwise be
+                    // absent, and anything else is reported by the coverage guard.
+                    if (key.endsWith(".short")) continue
                     assertTrue(key in exempt, "${fileFor(tag).name} omits '$key', which is not English-only")
                     continue
                 }
                 val got = placeholders(declared[key].orEmpty())
                 assertEquals(want, got, "'$key' placeholder set differs in ${fileFor(tag).name}")
+            }
+        }
+    }
+
+    /**
+     * A template with placeholders must not contain a bare ASCII apostrophe:
+     * [L10n.format] goes through `MessageFormat`, which treats `'` as a quoting
+     * escape and silently swallows any placeholder after it (and drops the
+     * apostrophe itself). Translations use the typographic `’` (U+2019)
+     * instead, e.g. French `l’ombre`.
+     */
+    fun assertTemplatesHaveNoBareApostrophes() {
+        val byTag = shippedTags().associateWith { declared(it) }
+        for ((key, baseValue) in declared(BASE_TAG)) {
+            if (placeholders(baseValue).isEmpty()) continue
+            for (tag in shippedTags()) {
+                val value = byTag.getValue(tag)[key] ?: continue
+                assertTrue(
+                    '\'' !in value,
+                    "'$key' has a bare ASCII apostrophe in ${fileFor(tag).name} (use ’): $value",
+                )
             }
         }
     }
