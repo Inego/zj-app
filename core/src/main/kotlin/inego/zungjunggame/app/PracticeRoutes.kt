@@ -28,10 +28,6 @@ internal fun practiceRoutesPort(router: () -> Router?): PracticeRoutesPort {
             router()?.remove(setupRoute.key)
         }
 
-        override fun dismissGameMenu() {
-            router()?.remove(gameMenuRoute.key)
-        }
-
         override fun showBoard() {
             val current = router() ?: return
             current.remove(gameMenuRoute.key)

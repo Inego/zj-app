@@ -34,8 +34,6 @@ data class PracticeHudUiState(
     val difficulty: PracticeDifficultyChoice,
     val moves: Int,
     val errors: Int,
-    val retries: Int,
-    val canUndo: Boolean,
     val hintAvailable: Boolean,
     val lastErrorKind: ExerciseErrorKind? = null,
     val status: ExerciseStatus = ExerciseStatus.IN_PROGRESS,
@@ -51,7 +49,7 @@ data class PracticeHudGeometry(val gestureRects: List<Rect>)
 
 /**
  * Non-blocking in-hand practice HUD (Task 3.2): a slim draggable bar with the
- * target combo, counters, Undo/Restart/New Deal/Patterns controls, and an
+ * target combo, counters, New Deal/Change patterns controls, and an
  * inline warning strip while an error is live. Once the hand resolves, the
  * shared [inego.zungjunggame.features.score.ScoreBreakdownOverlay] takes over
  * the hand-end summary.
@@ -62,13 +60,11 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
 
     companion object {
         const val SELECT_HINT = "practice.hint"
-        const val SELECT_UNDO = "practice.undo"
-        const val SELECT_RESTART = "practice.restart"
         const val SELECT_NEW_DEAL = "practice.new_deal"
-        const val SELECT_PATTERNS = "practice.patterns"
+        const val SELECT_PATTERNS = "practice.change_patterns"
     }
 
-    private enum class HitKind { Hint, Undo, Restart, NewDeal, Patterns }
+    private enum class HitKind { Hint, NewDeal, Patterns }
 
     private data class Hit(val kind: HitKind, val left: Float, val bottom: Float, val w: Float, val h: Float) {
         fun contains(x: Float, y: Float): Boolean =
@@ -109,8 +105,6 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         val hit = hitAt(x, y) ?: return PracticeHudVerdict()
         val id = when (hit.kind) {
             HitKind.Hint -> if (hintEnabledNow) SELECT_HINT else return PracticeHudVerdict()
-            HitKind.Undo -> SELECT_UNDO
-            HitKind.Restart -> SELECT_RESTART
             HitKind.NewDeal -> if (generatingNow) return PracticeHudVerdict() else SELECT_NEW_DEAL
             HitKind.Patterns -> SELECT_PATTERNS
         }
@@ -156,20 +150,45 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         // Hints use the table's own floating HINT button (and the H key), not a
         // duplicate control here.
         val barH = Fonts.px(46f)
+        val newDealLabel = if (state.generating) {
+            L10n.get("practice.generating")
+        } else {
+            L10n.get("practice.new_deal")
+        }
+        // Each button takes the width its caption needs (plus the rim and a
+        // little air, mirroring drawButton's inset). New Deal budgets for
+        // both of its labels so starting a generation does not widen the bar.
+        val btnPad = OverlayChrome.buttonRimPx() + Fonts.px(6f)
+        fun buttonWidth(label: String): Float = Fonts.textWidth(font, label) + btnPad * 2f
+        val newDealW = maxOf(
+            buttonWidth(newDealLabel),
+            buttonWidth(L10n.get("practice.new_deal")),
+            buttonWidth(L10n.get("practice.generating")),
+        )
         val buttons = listOf(
-            HitKind.Undo to L10n.get("practice.undo"),
-            HitKind.Restart to L10n.get("practice.restart"),
-            HitKind.NewDeal to if (state.generating) {
-                L10n.get("practice.generating")
-            } else {
-                L10n.get("practice.new_deal")
-            },
-            HitKind.Patterns to L10n.get("practice.patterns"),
+            Triple(HitKind.NewDeal, newDealLabel, newDealW),
+            Triple(HitKind.Patterns, L10n.get("practice.change_patterns"), buttonWidth(L10n.get("practice.change_patterns"))),
         )
         val btnH = Fonts.px(32f)
-        val btnW = Fonts.px(84f)
-        val buttonsW = btnW * buttons.size + gap * (buttons.size - 1)
-        val barW = min(screenW - Fonts.px(150f), Fonts.px(380f) + buttonsW + pad * 2f)
+        val buttonsW = buttons.sumOf { it.third.toDouble() }.toFloat() + gap * (buttons.size - 1)
+
+        // The text column is sized to the widest line it must draw — targets
+        // and difficulty are fixed for the deal, and the counters are budgeted
+        // at 3 digits so the bar does not grow as the counts climb. The old
+        // fixed 380px text budget left that column mostly empty on short
+        // target labels. screenW cap still wins on narrow screens, where
+        // FittedLabel shrinks the text to the slot it is given.
+        val difficultyLabel = state.difficulty.label(withRange = true)
+        val targets = PatternCatalog.ALL.filter { it in state.goals.patterns }.joinToString(" · ") { id ->
+            state.goals.targetName(id, short = true)
+        }
+        val counters = L10n.format("practice.counters", state.moves, state.errors)
+        val desiredTextW = maxOf(
+            Fonts.textWidth(font, targets),
+            Fonts.textWidth(font, difficultyLabel),
+            Fonts.textWidth(font, L10n.format("practice.counters", 999, 999)),
+        )
+        val barW = min(screenW - Fonts.px(150f), desiredTextW + buttonsW + gap + pad * 2f)
             .coerceAtLeast(buttonsW + pad * 2f)
         val restLeft = ((screenW - barW) * 0.5f).coerceAtLeast(pad)
         val restBottom = screenH - SafeArea.current().top - Fonts.px(8f) - barH
@@ -185,10 +204,6 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
 
         // No mode status: whether a hint is on offer is already shown by the
         // table's floating HINT button appearing and disappearing.
-        val difficultyLabel = state.difficulty.label(withRange = true)
-        val targets = PatternCatalog.ALL.filter { it in state.goals.patterns }.joinToString(" · ") { id ->
-            state.goals.targetName(id, short = true)
-        }
         val textW = (barW - buttonsW - pad * 2f - gap).coerceAtLeast(Fonts.px(60f))
         FittedLabel.draw(
             batch, font, targets, barLeft + pad, barBottom + barH * 0.5f + Fonts.px(9f), textW,
@@ -201,10 +216,9 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
 
         var btnLeft = barLeft + barW - pad - buttonsW
         val btnBottom = barBottom + (barH - btnH) * 0.5f
-        for ((kind, label) in buttons) {
+        for ((kind, label, btnW) in buttons) {
             val enabled = when (kind) {
                 HitKind.Hint -> state.hintAvailable
-                HitKind.Undo -> state.canUndo
                 HitKind.NewDeal -> !state.generating
                 else -> true
             }
@@ -221,12 +235,11 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         }
 
         // Counters strip under the bar's text side.
-        val counters = L10n.format("practice.counters", state.moves, state.errors, state.retries)
         FittedLabel.draw(
             batch, font, counters, barLeft + pad, barBottom - Fonts.px(14f), textW, AppPalette.inkMuted,
         )
 
-        // Inline warning while an error is live, so Undo is one tap away.
+        // Inline warning while an error is live; New Deal in the bar starts over.
         val errorKind = state.lastErrorKind
         if (errorKind != null) {
             val warnH = Fonts.px(28f)
@@ -238,11 +251,10 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
             gestureRects += Rect(barLeft, warnBottom, barW, warnH)
             val message = L10n.get("practice.error.${errorKind.name.lowercase()}")
             FittedLabel.draw(
-                batch, font, "$message ${L10n.get("practice.tap_undo")}",
+                batch, font, message,
                 barLeft + pad, warnBottom + warnH * 0.5f, barW - pad * 2f, Color.WHITE,
                 align = FittedLabel.Align.Center,
             )
-            hits += Hit(HitKind.Undo, barLeft, warnBottom, barW, warnH)
         }
 
         // A failed New Deal must be visible here: the setup card is not open,

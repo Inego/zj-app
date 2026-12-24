@@ -127,8 +127,6 @@ interface PracticeEffects {
     fun closeSetup()
 
     fun hint()
-    fun undo()
-    fun restart()
     fun newDeal()
     /** Leave practice entirely (board exit seam). */
     fun leave()

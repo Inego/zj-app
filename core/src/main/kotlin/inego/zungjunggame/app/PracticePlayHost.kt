@@ -19,8 +19,8 @@ import inego.zungjunggame.session.table.TableViewState
 /**
  * [PlayHost] for one generated practice exercise (Task 3.2).
  *
- * The [PracticeExerciseSession] owns the game and its own undo history;
- * this host owns only presentation: it narrates every session apply
+ * The [PracticeExerciseSession] owns the game (forward-only: no undo or
+ * restart history); this host owns only presentation: it narrates every session apply
  * through the [LocalEventEmitter] (capture → session apply → emit),
  * paces opponent applies through the [NonHumanTurnStepper] (whose picker
  * steps the session one choice at a time), carries the consume-once
@@ -134,30 +134,6 @@ class PracticePlayHost(
     }
 
     // ------------------------------------------------------------ practice verbs
-
-    /**
-     * Undo one player move in the session and let the table reconcile its
-     * existing tile visuals backward (no Reset/Restored clear, so river and
-     * meld tiles fly back into place instead of re-dealing or snapping).
-     */
-    fun undoLast(): Boolean {
-        val current = session ?: return false
-        if (!current.undoLastPlayerMove()) return false
-        emitter.clear()
-        clearHint()
-        stepper.resetStudy()
-        return true
-    }
-
-    /** Restart the current exercise from its opening deal (paced). */
-    fun restartHand() {
-        val current = session ?: return
-        current.restartFromOpening(autoAdvance = false)
-        emitter.clear()
-        clearHint()
-        publishApply(TableHandApply.Reset)
-        stepper.resetStudy()
-    }
 
     /**
      * Publish the reference-line hint when guided play still has one; if the

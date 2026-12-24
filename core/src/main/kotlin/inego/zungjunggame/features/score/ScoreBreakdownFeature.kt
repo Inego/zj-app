@@ -131,8 +131,6 @@ object ScoreBreakdownActions : RouteActions {
             // rather than a broken open intent.
             HandEndAction.Comparison ->
                 (action.payload[KEY_PUBLIC_ID] as? String)?.let { Intent.OpenShadowRankedHands(it) }
-            HandEndAction.PracticeUndo -> Intent.PracticeUndo
-            HandEndAction.PracticeRestart -> Intent.PracticeRestart
             HandEndAction.PracticeNewDeal -> Intent.PracticeNewDeal
             HandEndAction.PracticeChangePatterns -> Intent.OpenPracticeSetup
             HandEndAction.PracticeExit -> Intent.ExitToMainMenu

@@ -294,8 +294,6 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
         Forfeit,
         /** Open the Pattern Practice setup card (root menu). */
         PatternPractice,
-        /** Restart the current practice hand (practice menu). */
-        PracticeRestart,
         /** Leave the current child context and return to the root menu. */
         ExitToMainMenu,
         /** Dismiss the chrome card over a running context; its top-right ✕. */
@@ -1381,7 +1379,6 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                 }
                 MenuContext.Practice -> {
                     add(MenuItem(Action.PatternPractice, L10n.get("practice.change_patterns")))
-                    add(MenuItem(Action.PracticeRestart, L10n.get("practice.restart")))
                     addSharedUtilityRows()
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }

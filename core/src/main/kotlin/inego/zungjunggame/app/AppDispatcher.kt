@@ -91,8 +91,6 @@ class AppDispatcher(
             Intent.PracticeCancelGeneration -> practice?.cancelGeneration() ?: return false
             Intent.PracticeCloseSetup -> practice?.closeSetup() ?: return false
             Intent.PracticeHint -> practice?.hint() ?: return false
-            Intent.PracticeUndo -> practice?.undo() ?: return false
-            Intent.PracticeRestart -> practice?.restart() ?: return false
             Intent.PracticeNewDeal -> practice?.newDeal() ?: return false
 
             Intent.StartSearch, Intent.CancelSearch -> online.primary()

@@ -34,9 +34,6 @@ internal interface PracticeRoutesPort {
     fun closeSetup()
     fun showBoard()
     fun hideBoard()
-
-    /** Take the in-game menu card down (a no-op when it is not up). */
-    fun dismissGameMenu() {}
 }
 
 /**
@@ -161,8 +158,6 @@ internal class PracticeHost(
             difficulty = difficultyChoice(spec?.difficulty?.liveRange),
             moves = session.playerMoves,
             errors = session.errorCount,
-            retries = session.retryCount,
-            canUndo = session.canUndo,
             hintAvailable = hintAvailable(),
             lastErrorKind = session.lastError?.kind,
             status = session.status,
@@ -228,15 +223,11 @@ internal class PracticeHost(
         } else {
             L10n.get("practice.new_deal")
         }
-        val firstRow = buildList {
-            if (session.canUndo) {
-                add(HandEndChipSpec(HandEndAction.PracticeUndo, L10n.get("practice.undo"), enabled = true))
-            }
-            add(HandEndChipSpec(HandEndAction.PracticeRestart, L10n.get("practice.restart"), enabled = true))
-            add(HandEndChipSpec(HandEndAction.PracticeNewDeal, newDealLabel, enabled = !generating))
-        }
-        val secondRow = listOf(
+        val firstRow = listOf(
             HandEndChipSpec(HandEndAction.PracticeChangePatterns, L10n.get("practice.change_patterns"), enabled = true),
+            HandEndChipSpec(HandEndAction.PracticeNewDeal, newDealLabel, enabled = !generating),
+        )
+        val secondRow = listOf(
             HandEndChipSpec(HandEndAction.PracticeExit, L10n.get("menu.exit_to_main_menu"), enabled = true),
         )
         return ScoreBreakdownContent(
@@ -256,7 +247,7 @@ internal class PracticeHost(
             practice = PracticeScoreSummary(
                 solved = session.status == ExerciseStatus.SOLVED,
                 verdictLabel = L10n.get(verdictKey),
-                countersLabel = L10n.format("practice.counters", session.playerMoves, session.errorCount, session.retryCount),
+                countersLabel = L10n.format("practice.counters", session.playerMoves, session.errorCount),
                 targets = targets,
                 generationError = generationError,
             ),

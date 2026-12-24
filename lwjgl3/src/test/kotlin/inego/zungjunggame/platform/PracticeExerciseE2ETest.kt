@@ -139,11 +139,10 @@ class PracticeExerciseE2ETest {
             replayGuided(guided)
             println(
                 "guided ${case.label}: status=${guided.status} errors=${guided.errorCount} " +
-                    "retries=${guided.retryCount} playerMoves=${guided.playerMoves}",
+                    "playerMoves=${guided.playerMoves}",
             )
             assertEquals(ExerciseStatus.SOLVED, guided.status, "${case.label} guided replay must solve")
             assertEquals(0, guided.errorCount)
-            assertEquals(0, guided.retryCount)
             guidedSolved++
 
             val live = PracticeExerciseSession(exercise, LiveOpponents(coach.engine))

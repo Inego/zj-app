@@ -40,13 +40,9 @@ practice.start
 practice.cancel
 practice.generating
 practice.hint
-practice.undo
-practice.restart
 practice.new_deal
-practice.patterns
 practice.change_patterns
 practice.counters
-practice.tap_undo
 practice.error.goal_invariant_broken
 practice.error.missed_target_win
 practice.error.wrong_win

@@ -35,15 +35,11 @@ object PracticeHudFeature {
 /** Maps the HUD controls to practice intents; the HUD itself owns no state. */
 object PracticeHudActions : RouteActions {
     const val HINT = "practice.hudHint"
-    const val UNDO = "practice.hudUndo"
-    const val RESTART = "practice.hudRestart"
     const val NEW_DEAL = "practice.hudNewDeal"
     const val PATTERNS = "practice.hudPatterns"
 
     fun actionFor(verdict: PracticeHudVerdict): ComponentAction? = when (verdict.selectedId) {
         PracticeHudOverlay.SELECT_HINT -> ComponentAction(HINT)
-        PracticeHudOverlay.SELECT_UNDO -> ComponentAction(UNDO)
-        PracticeHudOverlay.SELECT_RESTART -> ComponentAction(RESTART)
         PracticeHudOverlay.SELECT_NEW_DEAL -> ComponentAction(NEW_DEAL)
         PracticeHudOverlay.SELECT_PATTERNS -> ComponentAction(PATTERNS)
         else -> null
@@ -51,8 +47,6 @@ object PracticeHudActions : RouteActions {
 
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
         HINT -> Intent.PracticeHint
-        UNDO -> Intent.PracticeUndo
-        RESTART -> Intent.PracticeRestart
         NEW_DEAL -> Intent.PracticeNewDeal
         PATTERNS -> Intent.OpenPracticeSetup
         else -> null

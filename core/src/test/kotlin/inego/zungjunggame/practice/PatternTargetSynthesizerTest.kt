@@ -6,8 +6,6 @@ import inego.zungjunggame.engine.HandScoreDetails
 import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engines.DefaultEngine
-import inego.zungjunggame.persist.SessionSnapshot
-import inego.zungjunggame.persist.SessionSnapshotSchema
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -246,11 +244,6 @@ class PatternTargetSynthesizerTest {
         (1..600).firstNotNullOfOrNull { simulateScriptedGame(it) }
             ?: error("no scripted game satisfied the session-test criteria in 600 seeds")
 
-    private fun encodeState(state: inego.zungjunggame.engine.GameState): ByteArray =
-        SessionSnapshotSchema.encode(
-            SessionSnapshot(emptyList(), state, (state.eastSeat + 1) % 4, false, 42L),
-        )
-
     private fun newSession(game: ScriptedGame, required: Set<String>) = PracticeExerciseSession(
         deal = game.verified.deal,
         requiredPatterns = required,
@@ -276,14 +269,13 @@ class PatternTargetSynthesizerTest {
         replayToEnd(session)
         assertEquals(ExerciseStatus.SOLVED, session.status)
         assertEquals(0, session.errorCount)
-        assertEquals(0, session.retryCount)
         assertTrue(session.playerMoves > 0)
         val ids = session.achievedScore!!.components.map { it.id }.toSet()
         assertTrue(ids.containsAll(game.achievedIds), "achieved $ids missing ${game.achievedIds}")
     }
 
     @Test
-    fun sessionErrorTrackingAndUndo() {
+    fun sessionErrorTracking() {
         val game = findScriptedGame()
 
         // Goal-breaking exposure under CONCEALED_HAND.
@@ -311,7 +303,7 @@ class PatternTargetSynthesizerTest {
             assertTrue(brokeGoal, "scripted game must offer the winner an exposing move")
         }
 
-        // Missed target win at the reference Hu, then undo and win.
+        // Missed target win at the reference Hu; play continues forward-only.
         run {
             val session = newSession(game, game.achievedIds)
             var missed = false
@@ -326,17 +318,12 @@ class PatternTargetSynthesizerTest {
                     session.submitPlayerChoice(alternative)
                     assertEquals(ExerciseErrorKind.MISSED_TARGET_WIN, session.lastError?.kind)
                     assertEquals(errorsBefore + 1, session.errorCount)
-                    assertTrue(session.undoLastPlayerMove())
-                    assertEquals(1, session.retryCount)
-                    assertEquals(ExerciseStatus.IN_PROGRESS, session.status)
                     missed = true
                 } else {
                     session.submitPlayerChoice(hint)
                 }
             }
             assertTrue(missed, "scripted game must reach a player Hu hint")
-            replayToEnd(session)
-            assertEquals(ExerciseStatus.SOLVED, session.status)
         }
 
         // Wrong-combo win.
@@ -351,32 +338,6 @@ class PatternTargetSynthesizerTest {
             assertEquals(ExerciseStatus.FAILED_WRONG_WIN, session.status)
             assertTrue(session.errorCount >= 1)
             assertEquals(ExerciseErrorKind.WRONG_WIN, session.lastError?.kind)
-        }
-
-        // Undo byte-exact restore, then restart preserving counters.
-        run {
-            val session = newSession(game, game.achievedIds)
-            val firstHint = session.referenceHint() ?: error("no first hint")
-            session.submitPlayerChoice(firstHint)
-            assertEquals(ExerciseStatus.IN_PROGRESS, session.status)
-            val before = encodeState(session.state)
-            val secondHint = session.referenceHint() ?: error("no second hint")
-            session.submitPlayerChoice(secondHint)
-            assertTrue(session.undoLastPlayerMove())
-            assertEquals(1, session.retryCount)
-            assertTrue(before.contentEquals(encodeState(session.state)), "undo must restore byte-exact state")
-            assertEquals(ExerciseStatus.IN_PROGRESS, session.status)
-
-            val errorsBefore = session.errorCount
-            session.restartFromOpening()
-            assertEquals(2, session.retryCount)
-            assertEquals(errorsBefore, session.errorCount)
-            assertEquals(ExerciseStatus.IN_PROGRESS, session.status)
-            val fresh = newSession(game, game.achievedIds)
-            assertTrue(
-                encodeState(session.state).contentEquals(encodeState(fresh.state)),
-                "restart must reproduce the opening player-turn state",
-            )
         }
     }
 
