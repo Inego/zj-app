@@ -81,6 +81,12 @@ sealed interface Intent {
     /** The player parked the board's claim / action row at ([x], [y]) from its rest pose. */
     data class ParkClaimPanel(val x: Float, val y: Float) : Intent
 
+    /** The player parked the Pattern Practice HUD bar at ([x], [y]) from its rest pose. */
+    data class ParkPracticeHud(val x: Float, val y: Float) : Intent
+
+    /** The player parked the AI Coach / Study panel at ([x], [y]) from its rest pose. */
+    data class ParkStudyPanel(val x: Float, val y: Float) : Intent
+
     /**
      * The player pressed the hand-end card's fold control. The remembered fold is
      * display state (`ui.prefs`), so the card asks for the flip instead of doing it:

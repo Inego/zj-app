@@ -205,9 +205,7 @@ object RouteSpecs {
             } else {
                 ContentPolicy.Normal
             },
-            // A practice exercise is generated, never restored: the board
-            // layer itself does not persist across launches.
-        ).persisting(route.id != RouteIds.PRACTICE_BOARD).state(route.id)
+        ).state(route.id)
 
         is Route.Modal -> {
             val defaults = LayerSpec.defaultsFor(LayerRole.Modal)

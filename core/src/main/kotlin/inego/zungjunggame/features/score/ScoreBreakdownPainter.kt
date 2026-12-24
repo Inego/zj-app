@@ -357,7 +357,7 @@ internal class ScoreBreakdownPainter(
         body.drawBody(batch, camera, px, pointerWorldX, pointerWorldY) {
             var yTop = body.contentTop
 
-            // Pattern Practice verdict, attempt counters, and any New Deal error.
+            // Pattern Practice verdict and any New Deal error.
             val practiceMetrics = layout.practice
             if (practice != null && practiceMetrics != null) {
                 val verdictColor = if (practice.solved) AppPalette.success else AppPalette.danger
@@ -377,23 +377,6 @@ internal class ScoreBreakdownPainter(
                     }
                 }
                 yTop -= practiceMetrics.verdictH + practiceMetrics.verdictGap
-
-                if (yTop >= viewBottom && yTop - practiceMetrics.countersH <= viewTop) {
-                    Fonts.withFaceScale(rowFont, bodyScale) {
-                        rowFont.color.set(fade(AppPalette.inkMuted, expandedAlpha))
-                        rowFont.draw(
-                            batch,
-                            practice.countersLabel,
-                            contentLeft,
-                            yTop,
-                            contentRight - contentLeft,
-                            Align.center,
-                            false,
-                        )
-                        rowFont.color = Color.WHITE
-                    }
-                }
-                yTop -= practiceMetrics.countersH + practiceMetrics.countersGap
 
                 val genError = practice.generationError
                 if (genError != null && practiceMetrics.errorH > 0f) {

@@ -35,8 +35,6 @@ internal fun PracticeGoals.targetName(id: String, short: Boolean = false): Strin
 data class PracticeHudUiState(
     val goals: PracticeGoals,
     val difficulty: PracticeDifficultyChoice,
-    val moves: Int,
-    val errors: Int,
     val hintAvailable: Boolean,
     val happyPath: HappyPathState = HappyPathState.Known,
     val lastErrorKind: ExerciseErrorKind? = null,
@@ -46,17 +44,22 @@ data class PracticeHudUiState(
 )
 
 /** What a completed press on the practice HUD resolved. */
-data class PracticeHudVerdict(val selectedId: String? = null)
+data class PracticeHudVerdict(
+    val selectedId: String? = null,
+    val parked: Boolean = false,
+    val parkX: Float = 0f,
+    val parkY: Float = 0f,
+)
 
 /** GL-free snapshot of the HUD's gesture rects for the last laid-out frame. */
 data class PracticeHudGeometry(val gestureRects: List<Rect>)
 
 /**
  * Non-blocking in-hand practice HUD (Task 3.2): a slim draggable bar with the
- * target combo, counters, New Deal/Change patterns controls, and an
- * inline warning strip while an error is live. Once the hand resolves, the
- * shared [inego.zungjunggame.features.score.ScoreBreakdownOverlay] takes over
- * the hand-end summary.
+ * target combo, New Deal/Change patterns controls, and an inline warning strip
+ * while an error is live. Once the hand resolves, the shared
+ * [inego.zungjunggame.features.score.ScoreBreakdownOverlay] takes over the
+ * hand-end summary.
  */
 class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.utils.Disposable {
 
@@ -84,6 +87,17 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
 
     private fun whitePixel(): Texture = WhitePixel.get()
 
+    /** True while a press/drag gesture on the bar is in flight. */
+    val dragging: Boolean get() = park.active
+
+    /**
+     * Restore a persisted parked offset from `ui.prefs`. Clamped into [parkBounds]
+     * on the next [render] through the same [ParkGeometry] the drag uses.
+     */
+    fun restorePark(x: Float, y: Float) {
+        park.setPark(x, y)
+    }
+
     fun measureGeometry(): PracticeHudGeometry = PracticeHudGeometry(gestureRects.toList())
 
     override fun onPointerDown(x: Float, y: Float): Boolean {
@@ -99,12 +113,14 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
     override fun onPointerDrag(x: Float, y: Float): PracticeHudVerdict? {
         if (!park.active) return null
         park.drag(x, y)
-        return PracticeHudVerdict()
+        return null
     }
 
     override fun onPointerUp(x: Float, y: Float): PracticeHudVerdict {
         val released = if (park.active) park.release() else null
-        if (released != null && released.moved) return PracticeHudVerdict()
+        if (released != null && released.moved) {
+            return PracticeHudVerdict(parked = true, parkX = park.parkX, parkY = park.parkY)
+        }
         if (x.isNaN() || y.isNaN()) return PracticeHudVerdict()
         val hit = hitAt(x, y) ?: return PracticeHudVerdict()
         val id = when (hit.kind) {
@@ -178,20 +194,16 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         val buttonsW = buttons.sumOf { it.third.toDouble() }.toFloat() + gap * (buttons.size - 1)
 
         // The text column is sized to the widest line it must draw — targets
-        // and difficulty are fixed for the deal, and the counters are budgeted
-        // at 3 digits so the bar does not grow as the counts climb. The old
-        // fixed 380px text budget left that column mostly empty on short
-        // target labels. screenW cap still wins on narrow screens, where
-        // FittedLabel shrinks the text to the slot it is given.
+        // and difficulty are fixed for the deal. screenW cap still wins on
+        // narrow screens, where FittedLabel shrinks the text to the slot it is
+        // given.
         val difficultyLabel = state.difficulty.label(withRange = true)
         val targets = PatternCatalog.ALL.filter { it in state.goals.patterns }.joinToString(" · ") { id ->
             state.goals.targetName(id, short = true)
         }
-        val counters = L10n.format("practice.counters", state.moves, state.errors)
         val desiredTextW = maxOf(
             Fonts.textWidth(font, targets),
             Fonts.textWidth(font, difficultyLabel),
-            Fonts.textWidth(font, L10n.format("practice.counters", 999, 999)),
         )
         val barW = min(screenW - Fonts.px(150f), desiredTextW + buttonsW + gap + pad * 2f)
             .coerceAtLeast(buttonsW + pad * 2f)
@@ -260,16 +272,11 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
             btnLeft += btnW + gap
         }
 
-        // Counters strip under the bar's text side.
-        FittedLabel.draw(
-            batch, font, counters, barLeft + pad, barBottom - Fonts.px(14f), textW, AppPalette.inkMuted,
-        )
-
         // Inline warning while an error is live; New Deal in the bar starts over.
         val errorKind = state.lastErrorKind
         if (errorKind != null) {
             val warnH = Fonts.px(28f)
-            val warnBottom = barBottom - Fonts.px(24f) - warnH
+            val warnBottom = barBottom - gap - warnH
             OverlayChrome.drawPanel(
                 batch, px, barLeft, warnBottom, barW, warnH,
                 AppPalette.tint(AppPalette.danger, 0.35f), AppPalette.danger,
@@ -288,7 +295,7 @@ class PracticeHudOverlay : GestureSurface<PracticeHudVerdict>, com.badlogic.gdx.
         val generationError = state.generationError
         if (generationError != null) {
             val stripH = Fonts.px(28f)
-            val stripBottom = barBottom - Fonts.px(24f) - stripH -
+            val stripBottom = barBottom - gap - stripH -
                 if (errorKind != null) stripH + gap else 0f
             OverlayChrome.drawPanel(
                 batch, px, barLeft, stripBottom, barW, stripH,

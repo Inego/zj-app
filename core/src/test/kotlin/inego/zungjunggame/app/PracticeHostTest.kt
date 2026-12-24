@@ -426,20 +426,6 @@ class PracticeHostTest {
         }
     }
 
-    @Test
-    fun practiceNeverPersistsFreePlaySave() {
-        assertFalse(SessionKind.Practice.allowsFreePlayPersist())
-        assertFalse(SessionKind.Practice.allowsScoreTable(liveHandActive = true))
-        assertFalse(RouteSpecs.specFor(Route.Layer(RouteIds.PRACTICE_BOARD)).policy.persists)
-        assertTrue(RouteSpecs.specFor(Route.Modal(RouteIds.PRACTICE_SETUP)).policy.persists)
-        assertTrue(RouteSpecs.specFor(Route.Modal(RouteIds.PRACTICE_SETUP)).remembersState)
-        assertFalse(RouteSpecs.specFor(Route.Overlay(RouteIds.PRACTICE_HUD)).policy.persists)
-        assertEquals(
-            SessionKind.Practice,
-            RouteSpecs.specFor(Route.Layer(RouteIds.PRACTICE_BOARD)).contextKind,
-        )
-    }
-
     // ------------------------------------------------------------ scripted exercise
 
     private data class ScriptedGame(

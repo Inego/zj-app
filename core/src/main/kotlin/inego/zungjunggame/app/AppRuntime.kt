@@ -789,6 +789,7 @@ class AppRuntime internal constructor(
         persistStack()
         freePlayHost.persist()
         tutorialHost.persistSession()
+        practiceHost?.persist()
         onlineCoordinator.onAppPaused()
     }
 
@@ -839,6 +840,7 @@ class AppRuntime internal constructor(
         persistStack()
         freePlayHost.persist()
         tutorialHost.persistSession()
+        practiceHost?.persist()
         onExit()
     }
 
@@ -850,6 +852,7 @@ class AppRuntime internal constructor(
         input.logLifecycle("presence stop dispose")
         freePlayHost.persist()
         tutorialHost.persistSession()
+        practiceHost?.persist()
         scope.dispose()
     }
 }

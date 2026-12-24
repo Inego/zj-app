@@ -14,10 +14,13 @@ import inego.zungjunggame.features.score.PracticeScoreSummary
 import inego.zungjunggame.features.score.PracticeTargetRow
 import inego.zungjunggame.features.score.ScoreBreakdownContent
 import inego.zungjunggame.i18n.L10n
+import inego.zungjunggame.persist.PracticeSessionSnapshot
 import inego.zungjunggame.platform.newRandom
+import inego.zungjunggame.practice.ExerciseError
 import inego.zungjunggame.practice.ExerciseStatus
 import inego.zungjunggame.practice.GuidedWithFallback
 import inego.zungjunggame.practice.PatternCatalog
+import inego.zungjunggame.practice.PracticeDifficulty
 import inego.zungjunggame.practice.PracticeExercise
 import inego.zungjunggame.practice.PracticeExerciseSession
 import inego.zungjunggame.practice.PracticeExerciseSpec
@@ -30,12 +33,14 @@ import inego.zungjunggame.render.handend.HandEndChipSpec
 import inego.zungjunggame.render.seats.NameTone
 import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.session.hosts.FreePlayBreakdownPort
+import inego.zungjunggame.state.StateSlot
 
 /** Stack operations the practice host drives (setup modal, board, HUD). */
 internal interface PracticeRoutesPort {
     fun openSetup()
     fun closeSetup()
     fun showBoard()
+    fun showHud() {}
     fun hideBoard()
 }
 
@@ -56,6 +61,7 @@ internal class PracticeHost(
     private val engineProvider: () -> PlayingEngine,
     private val routes: PracticeRoutesPort,
     private val breakdown: FreePlayBreakdownPort = NoOpBreakdownPort,
+    private val sessionSlot: StateSlot<PracticeSessionSnapshot>? = null,
     private val seedProvider: () -> Long = { newRandom().nextLong() },
 ) : Disposable {
 
@@ -198,6 +204,78 @@ internal class PracticeHost(
         generationError = null
         breakdown.hide()
         playHost.clearSession()
+        sessionSlot?.clear()
+    }
+
+    /** Save the active exercise to `session.practice`, or clear it when none is up. */
+    fun persist() {
+        val slot = sessionSlot ?: return
+        val session = playHost.session
+        val spec = currentSpec
+        if (session == null || spec == null) {
+            slot.clear()
+            return
+        }
+        slot.set(
+            PracticeSessionSnapshot(
+                game = session.state,
+                deal = session.deal,
+                goals = session.goals,
+                difficultyMin = spec.difficulty.liveRange.first,
+                difficultyMax = spec.difficulty.liveRange.last,
+                playerSeat = session.playerSeat,
+                fastBots = currentFastBots,
+                referenceEvents = session.currentReferenceEvents,
+                refIndex = session.referenceEventIndex,
+                onLine = session.onReferenceLine,
+                status = session.status,
+                playerMoves = session.playerMoves,
+                errorCount = session.errorCount,
+                goalBroken = session.isGoalBroken,
+                lastErrorKind = session.lastError?.kind,
+                lastErrorMessage = session.lastError?.message,
+            ),
+        )
+    }
+
+    /**
+     * Restore a previously persisted exercise on cold start. Returns false when
+     * no snapshot is available so the caller can pop the practice board layer.
+     */
+    fun tryRestore(snapshot: PracticeSessionSnapshot?): Boolean {
+        if (snapshot == null) return false
+        cancelRecovery()
+        currentSpec = PracticeExerciseSpec(
+            goals = snapshot.goals,
+            difficulty = PracticeDifficulty(snapshot.difficultyMin..snapshot.difficultyMax),
+            playerSeat = snapshot.playerSeat,
+            allowChickenHands = snapshot.deal.allowChickenHands,
+        )
+        currentFastBots = snapshot.fastBots
+        val driver = GuidedWithFallback(snapshot.referenceEvents, engineProvider())
+        val lastError = snapshot.lastErrorKind?.let { kind ->
+            ExerciseError(kind, snapshot.lastErrorMessage.orEmpty(), null)
+        }
+        val session = PracticeExerciseSession.restore(
+            deal = snapshot.deal,
+            goals = snapshot.goals,
+            playerSeat = snapshot.playerSeat,
+            driver = driver,
+            game = snapshot.game,
+            referenceEvents = snapshot.referenceEvents,
+            refIndex = snapshot.refIndex,
+            onLine = snapshot.onLine,
+            status = snapshot.status,
+            playerMoves = snapshot.playerMoves,
+            errorCount = snapshot.errorCount,
+            goalBroken = snapshot.goalBroken,
+            lastError = lastError,
+            autoAdvance = false,
+        )
+        playHost.installSession(session, restored = true)
+        routes.showHud()
+        syncHandEndBreakdown()
+        return true
     }
 
     /** The setup card's generation status line for this frame. */
@@ -230,8 +308,6 @@ internal class PracticeHost(
         return PracticeHudUiState(
             goals = session.goals,
             difficulty = difficultyChoice(spec?.difficulty?.liveRange),
-            moves = session.playerMoves,
-            errors = session.errorCount,
             hintAvailable = hintAvailable(),
             happyPath = session.happyPathState,
             lastErrorKind = session.lastError?.kind,
@@ -322,7 +398,6 @@ internal class PracticeHost(
             practice = PracticeScoreSummary(
                 solved = session.status == ExerciseStatus.SOLVED,
                 verdictLabel = L10n.get(verdictKey),
-                countersLabel = L10n.format("practice.counters", session.playerMoves, session.errorCount),
                 targets = targets,
                 generationError = generationError,
             ),
@@ -364,5 +439,6 @@ internal class PracticeHost(
         playHost.installSession(session)
         breakdown.hide()
         routes.showBoard()
+        persist()
     }
 }

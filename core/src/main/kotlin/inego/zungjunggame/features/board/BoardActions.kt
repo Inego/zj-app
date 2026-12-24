@@ -4,6 +4,7 @@ import inego.zungjunggame.engine.Choice
 import inego.zungjunggame.input.Intent
 import inego.zungjunggame.render.claim.ClaimActionPanel
 import inego.zungjunggame.render.hint.HintButtonOverlay
+import inego.zungjunggame.render.hint.StudyPanel
 import inego.zungjunggame.render.ui.ParkRelease
 import inego.zungjunggame.runtime.RouteActions
 import inego.zungjunggame.runtime.RouteIds
@@ -79,6 +80,7 @@ object BoardActions : RouteActions {
             when (action.payload[KEY_CHROME]) {
                 HintButtonOverlay.PARK_LABEL -> Intent.ParkHintButton(x, y)
                 ClaimActionPanel.PARK_LABEL -> Intent.ParkClaimPanel(x, y)
+                StudyPanel.PARK_LABEL -> Intent.ParkStudyPanel(x, y)
                 else -> null
             }
         }
