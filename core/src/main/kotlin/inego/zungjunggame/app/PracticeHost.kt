@@ -21,6 +21,9 @@ import inego.zungjunggame.practice.PatternCatalog
 import inego.zungjunggame.practice.PracticeExercise
 import inego.zungjunggame.practice.PracticeExerciseSession
 import inego.zungjunggame.practice.PracticeExerciseSpec
+import inego.zungjunggame.practice.PracticePathRecoveryProvider
+import inego.zungjunggame.practice.PracticePathRecoveryRunner
+import inego.zungjunggame.practice.RevEvent
 import inego.zungjunggame.practice.ReverseBackendProvider
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.handend.HandEndChipSpec
@@ -43,7 +46,10 @@ internal interface PracticeRoutesPort {
  * only parks the [Result], and [tickGeneration] — called from the frame
  * loop — installs the exercise on the [PracticePlayHost] and lands the
  * board route. The play host owns presentation (emitter/stepper/hints);
- * this host owns only the exercise lifecycle and the runner.
+ * this host owns only the exercise lifecycle and the runners, including
+ * happy-path recovery: a diverging player move starts an off-frame
+ * rollout (see [onPlayerMoveApplied]) whose parked result
+ * [tickRecovery] installs back into the session on the render thread.
  */
 internal class PracticeHost(
     private val playHost: PracticePlayHost,
@@ -59,6 +65,19 @@ internal class PracticeHost(
     }
 
     private var runner: ReverseBackendProvider.PracticeGenerationRunner? = null
+
+    private var recoveryRunner: PracticePathRecoveryRunner? = null
+
+    /** Move count the in-flight (or parked) recovery search belongs to. */
+    private var recoveryInFlightMoves: Int? = null
+
+    @Volatile private var pendingRecovery: ParkedRecovery? = null
+
+    private data class ParkedRecovery(val expectedMoves: Int, val events: List<RevEvent>?)
+
+    init {
+        playHost.onPlayerMoveApplied = { onPlayerMoveApplied() }
+    }
 
     var generating: Boolean = false
         private set
@@ -114,12 +133,67 @@ internal class PracticeHost(
         )
     }
 
+    /**
+     * A player move just landed. Any search for an earlier move count is
+     * superseded; when the session is now off its reference line (and the
+     * goal is intact), start a fresh rollout from a snapshot taken right
+     * after this move. Both the first divergence and later off-line moves
+     * re-trigger, so a later good move can re-acquire a happy path. With
+     * no runner installed the session simply stays OffPath.
+     */
+    private fun onPlayerMoveApplied() {
+        cancelRecovery()
+        val session = playHost.session ?: return
+        // The move superseded any pending search for the previous count;
+        // beginRecoverySnapshot below re-marks the session Searching.
+        session.clearRecoveryPending()
+        val driver = session.driver as? GuidedWithFallback ?: return
+        if (session.onReferenceLine || session.isGoalBroken ||
+            session.status != ExerciseStatus.IN_PROGRESS
+        ) {
+            return
+        }
+        val factory = PracticePathRecoveryProvider.factory ?: return
+        val snapshot = session.beginRecoverySnapshot() ?: return
+        val activeRunner = recoveryRunner ?: factory().also { recoveryRunner = it }
+        val expectedMoves = session.playerMoves
+        recoveryInFlightMoves = expectedMoves
+        pendingRecovery = null
+        activeRunner.start(snapshot, session.goals, session.playerSeat, driver.fallback) { events ->
+            pendingRecovery = ParkedRecovery(expectedMoves, events)
+        }
+    }
+
+    /** Apply a finished recovery; call once per frame next to [tickGeneration]. */
+    fun tickRecovery() {
+        val parked = pendingRecovery ?: return
+        pendingRecovery = null
+        if (recoveryInFlightMoves != parked.expectedMoves) return
+        recoveryInFlightMoves = null
+        val session = playHost.session ?: return
+        if (parked.events != null &&
+            session.installRecoveredPath(parked.expectedMoves, parked.events)
+        ) {
+            return
+        }
+        session.clearRecoveryPending(parked.expectedMoves)
+    }
+
+    private fun cancelRecovery() {
+        recoveryRunner?.cancel()
+        recoveryInFlightMoves = null
+        pendingRecovery = null
+    }
+
     fun newDeal() {
+        cancelRecovery()
+        playHost.session?.clearRecoveryPending()
         val spec = currentSpec ?: return
         startGeneration(spec, currentFastBots)
     }
 
     fun leave() {
+        cancelRecovery()
         cancelGeneration()
         generationError = null
         breakdown.hide()
@@ -159,6 +233,7 @@ internal class PracticeHost(
             moves = session.playerMoves,
             errors = session.errorCount,
             hintAvailable = hintAvailable(),
+            happyPath = session.happyPathState,
             lastErrorKind = session.lastError?.kind,
             status = session.status,
             generating = generating,
@@ -269,6 +344,10 @@ internal class PracticeHost(
             ?: PracticeDifficultyChoice.Medium
 
     override fun dispose() {
+        playHost.onPlayerMoveApplied = {}
+        cancelRecovery()
+        recoveryRunner?.dispose()
+        recoveryRunner = null
         cancelGeneration()
         runner?.dispose()
         runner = null
@@ -276,6 +355,7 @@ internal class PracticeHost(
     }
 
     private fun installExercise(exercise: PracticeExercise) {
+        cancelRecovery()
         // Always guided-with-fallback: opponents follow the reference line
         // while the player stays on it and answer with the live engine the
         // moment play leaves it — no mode choice to make or remember.

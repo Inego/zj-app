@@ -21,6 +21,7 @@ import inego.zungjunggame.practice.PracticeExercise
 import inego.zungjunggame.practice.PracticeExerciseGenerator
 import inego.zungjunggame.practice.PracticeExerciseSession
 import inego.zungjunggame.practice.PracticeExerciseSpec
+import inego.zungjunggame.practice.PracticePathRecovery
 import java.io.File as JavaFile
 import java.nio.FloatBuffer
 import kotlin.test.Test
@@ -131,6 +132,8 @@ class PracticeExerciseE2ETest {
         var liveFinished = 0
         var liveDiverged = 0
         var liveSolved = 0
+        var recoveryAttempts = 0
+        var recoveryHits = 0
         for ((case, exercise) in generated) {
             val guided = PracticeExerciseSession(
                 exercise,
@@ -144,6 +147,59 @@ class PracticeExerciseE2ETest {
             assertEquals(ExerciseStatus.SOLVED, guided.status, "${case.label} guided replay must solve")
             assertEquals(0, guided.errorCount)
             guidedSolved++
+
+            // Happy-path recovery probe (measurement only): diverge at the
+            // first player decision, then roll the coach engine forward
+            // from the snapshot under the same goal guards the session uses.
+            val diverged = PracticeExerciseSession(
+                exercise,
+                GuidedWithFallback(exercise.trace.events, coach.engine),
+                autoAdvance = false,
+            )
+            diverged.advanceToPlayerTurn()
+            val firstHint = diverged.referenceHint()
+            val alternative = diverged.legalPlayerChoices()
+                .firstOrNull { it.kind == ChoiceKind.Discard && it != firstHint }
+            if (alternative != null && diverged.status == ExerciseStatus.IN_PROGRESS) {
+                diverged.submitPlayerChoiceStep(alternative)
+                val snapshot = diverged.beginRecoverySnapshot()
+                if (snapshot != null) {
+                    val startedMs = System.currentTimeMillis()
+                    val recovered = PracticePathRecovery.recover(
+                        snapshot, diverged.goals, diverged.playerSeat, coach.engine,
+                    )
+                    val elapsedMs = System.currentTimeMillis() - startedMs
+                    recoveryAttempts++
+                    if (recovered != null) recoveryHits++
+                    println(
+                        "recovery(${coach.label}) ${case.label}: recovered=${recovered != null} " +
+                            "events=${recovered?.size ?: 0} elapsedMs=$elapsedMs",
+                    )
+                    assertTrue(
+                        elapsedMs < 5_000,
+                        "${case.label} recovery rollout took ${elapsedMs}ms (expected well under 200ms on Desktop CPU)",
+                    )
+                    if (recovered != null) {
+                        assertTrue(
+                            diverged.installRecoveredPath(diverged.playerMoves, recovered),
+                            "${case.label} installRecoveredPath failed",
+                        )
+                        var rGuard = 0
+                        while (diverged.status == ExerciseStatus.IN_PROGRESS && rGuard++ < 600) {
+                            diverged.advanceToPlayerTurn()
+                            if (diverged.status != ExerciseStatus.IN_PROGRESS) break
+                            val hint = diverged.referenceHint()
+                                ?: error("${case.label} recovered path lost reference line at move $rGuard")
+                            diverged.submitPlayerChoiceStep(hint)
+                        }
+                        assertEquals(
+                            ExerciseStatus.SOLVED,
+                            diverged.status,
+                            "${case.label} recovered path must replay to SOLVED",
+                        )
+                    }
+                }
+            }
 
             val live = PracticeExerciseSession(exercise, LiveOpponents(coach.engine))
             val divergence = replayLive(live, exercise)
@@ -159,7 +215,7 @@ class PracticeExerciseE2ETest {
         println(
             "exercise summary: generated=${generated.size}/${cases.size} guidedSolved=$guidedSolved/${cases.size} " +
                 "liveFinished=$liveFinished/${cases.size} liveSolved=$liveSolved/${cases.size} " +
-                "liveDiverged=$liveDiverged/${cases.size} coach=${coach.label}",
+                "liveDiverged=$liveDiverged/${cases.size} recovery=$recoveryHits/$recoveryAttempts coach=${coach.label}",
         )
         assertEquals(cases.size, guidedSolved)
     }

@@ -18,10 +18,12 @@ import inego.zungjunggame.platform.DesktopGoogleAuthProvider
 import inego.zungjunggame.platform.DesktopPresenceScheduler
 import inego.zungjunggame.platform.GoogleAuthProvider
 import inego.zungjunggame.platform.JvmPracticeGenerationRunner
+import inego.zungjunggame.platform.JvmPracticePathRecoveryRunner
 import inego.zungjunggame.platform.JvmWebSocketClient
 import inego.zungjunggame.platform.McHints
 import inego.zungjunggame.platform.OrtCpuInference
 import inego.zungjunggame.platform.WebSocketClient
+import inego.zungjunggame.practice.PracticePathRecoveryProvider
 import inego.zungjunggame.practice.ReverseBackendProvider
 import java.io.File
 import java.time.Instant
@@ -50,6 +52,9 @@ private val reverseGraphFiles = listOf(
  * on the setup card instead of a dead Start button.
  */
 private fun installPracticeGeneration() {
+    // Happy-path recovery shares the live NN engine's ORT session from a
+    // worker thread (serialized in OrtCpuInference); no graphs of its own.
+    PracticePathRecoveryProvider.factory = { JvmPracticePathRecoveryRunner() }
     ReverseBackendProvider.enabled = true
     val externalDir = System.getProperty("zj.reverseOnnxDir")?.takeIf { it.isNotBlank() }
         ?: System.getenv("ZJ_REVERSE_ONNX_DIR")?.takeIf { it.isNotBlank() }

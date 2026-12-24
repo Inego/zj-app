@@ -1,10 +1,18 @@
 package inego.zungjunggame.app
 
 import inego.zungjunggame.engine.ChoiceKind
+import inego.zungjunggame.engine.ChoiceList
+import inego.zungjunggame.engine.DecisionType
+import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.Scoring
-import inego.zungjunggame.engines.DefaultEngine
+import inego.zungjunggame.engines.PlayingEngine
 import inego.zungjunggame.practice.ActRevEvent
 import inego.zungjunggame.practice.BidChoice
+import inego.zungjunggame.practice.HappyPathState
+import inego.zungjunggame.practice.PracticeGoals
+import inego.zungjunggame.practice.PracticePathRecovery
+import inego.zungjunggame.practice.PracticePathRecoveryProvider
+import inego.zungjunggame.practice.PracticePathRecoveryRunner
 import inego.zungjunggame.practice.PatternCatalog
 import inego.zungjunggame.practice.PracticeDeal
 import inego.zungjunggame.practice.PracticeDifficulty
@@ -101,10 +109,72 @@ class PracticeHostTest {
         }
     }
 
+    /**
+     * The host's engine for these tests: the exact deterministic policy
+     * that generated the scripted games (Hu > lowest discard; Hu > Pass),
+     * so a recovery rollout computed from the captured snapshot aligns
+     * with the session fallback beats, as production's NN engine does.
+     */
+    private object ScriptedPolicyEngine : PlayingEngine {
+        override fun name(): String = "scripted-policy"
+        override fun rank(state: GameState, choices: ChoiceList): IntArray {
+            val legal = choices.asList()
+            val pick = when (state.decisionType) {
+                DecisionType.ActOnHand ->
+                    legal.firstOrNull { it.kind == ChoiceKind.Hu }
+                        ?: legal.filter { it.kind == ChoiceKind.Discard }.minByOrNull { it.payload }
+                        ?: legal.first()
+                DecisionType.ReactToDiscard ->
+                    legal.firstOrNull { it.kind == ChoiceKind.Hu }
+                        ?: legal.firstOrNull { it.kind == ChoiceKind.Pass }
+                        ?: legal.first()
+            }
+            return intArrayOf(legal.indexOf(pick))
+        }
+        override fun clone() = this
+    }
+
+    private class FakeRecoveryRunner : PracticePathRecoveryRunner {
+        var started = 0
+        var cancelCount = 0
+        var snapshot: GameState? = null
+        var goals: PracticeGoals? = null
+        var playerSeat: Int = 0
+        var engine: PlayingEngine? = null
+        private var callback: ((List<RevEvent>?) -> Unit)? = null
+
+        override fun start(
+            snapshot: GameState,
+            goals: PracticeGoals,
+            playerSeat: Int,
+            engine: PlayingEngine,
+            onDone: (List<RevEvent>?) -> Unit,
+        ) {
+            started++
+            this.snapshot = snapshot
+            this.goals = goals
+            this.playerSeat = playerSeat
+            this.engine = engine
+            callback = onDone
+        }
+
+        override fun cancel() {
+            cancelCount++
+            callback = null
+        }
+
+        fun complete(events: List<RevEvent>?) {
+            val cb = callback
+            callback = null
+            cb?.invoke(events)
+        }
+    }
+
     private class Harness(
         val host: PracticeHost,
         val playHost: PracticePlayHost,
         val runner: FakeRunner,
+        val recovery: FakeRecoveryRunner,
         val routes: FakeRoutes,
         val exercise: PracticeExercise,
         val restore: () -> Unit,
@@ -129,24 +199,28 @@ class PracticeHostTest {
         )
         playHost = PracticePlayHost(emitter = emitter, stepper = stepper)
         val runner = FakeRunner()
+        val recovery = FakeRecoveryRunner()
         val routes = FakeRoutes()
         val host = PracticeHost(
             playHost = playHost,
-            engineProvider = { DefaultEngine() },
+            engineProvider = { ScriptedPolicyEngine },
             routes = routes,
             seedProvider = { 42L },
         )
         val previousFactory = ReverseBackendProvider.runnerFactory
         val previousEnabled = ReverseBackendProvider.enabled
         val previousReason = ReverseBackendProvider.unavailableReason
+        val previousRecoveryFactory = PracticePathRecoveryProvider.factory
         ReverseBackendProvider.enabled = true
         ReverseBackendProvider.unavailableReason = null
         ReverseBackendProvider.runnerFactory = { runner }
+        PracticePathRecoveryProvider.factory = { recovery }
         val exercise = scriptedExercise()
-        return Harness(host, playHost, runner, routes, exercise) {
+        return Harness(host, playHost, runner, recovery, routes, exercise) {
             ReverseBackendProvider.runnerFactory = previousFactory
             ReverseBackendProvider.enabled = previousEnabled
             ReverseBackendProvider.unavailableReason = previousReason
+            PracticePathRecoveryProvider.factory = previousRecoveryFactory
             host.dispose()
         }
     }
@@ -222,6 +296,101 @@ class PracticeHostTest {
             val ui = playHost.hintState.ui
             assertTrue(ui is HintUi.Active, "single reference hint publishes as Active, was $ui")
             assertEquals(listOf(expected), ui.highlightedChoices())
+        } finally {
+            harness.restore()
+        }
+    }
+
+    @Test
+    fun recoverySearchingThenKnownReactivatesHint() {
+        val harness = newHarness()
+        try {
+            var recovered = false
+            outer@ for (decision in 0..6) {
+                for (altIndex in 0..2) {
+                    harness.installGuided()
+                    val playHost = harness.playHost
+                    val session = playHost.session!!
+                    repeat(decision) {
+                        playHost.stepUntilAwaiting()
+                        val hint = session.referenceHint() ?: continue@outer
+                        assertTrue(playHost.submitChoice(hint))
+                    }
+                    playHost.stepUntilAwaiting()
+                    if (!session.isAwaitingPlayerDecision()) continue
+                    val hint = session.referenceHint() ?: continue
+                    val alternatives = session.legalPlayerChoices()
+                        .filter { it.kind == ChoiceKind.Discard && it != hint }
+                    if (altIndex >= alternatives.size) continue
+                    val startedBefore = harness.recovery.started
+                    assertTrue(playHost.submitChoice(alternatives[altIndex]))
+                    if (session.onReferenceLine) continue
+                    assertEquals(startedBefore + 1, harness.recovery.started)
+                    assertEquals(HappyPathState.Searching, session.happyPathState)
+                    assertEquals(HappyPathState.Searching, harness.host.hudUiState()?.happyPath)
+                    val events = PracticePathRecovery.recover(
+                        harness.recovery.snapshot!!,
+                        harness.recovery.goals!!,
+                        harness.recovery.playerSeat,
+                        harness.recovery.engine!!,
+                    ) ?: continue
+                    harness.recovery.complete(events)
+                    // Parked results land only on tickRecovery, after beats.
+                    assertEquals(HappyPathState.Searching, session.happyPathState)
+                    playHost.stepUntilAwaiting()
+                    harness.host.tickRecovery()
+                    if (!session.onReferenceLine) continue
+                    assertEquals(HappyPathState.Known, session.happyPathState)
+                    assertEquals(HappyPathState.Known, harness.host.hudUiState()?.happyPath)
+                    if (session.isAwaitingPlayerDecision()) {
+                        assertTrue(harness.host.hintAvailable(), "recovered path must re-enable the hint")
+                    }
+                    recovered = true
+                    break@outer
+                }
+            }
+            assertTrue(recovered, "no divergence recovered within the search bounds")
+        } finally {
+            harness.restore()
+        }
+    }
+
+    @Test
+    fun recoveryMissGoesOffPathAndNextMoveOrLeaveCancels() {
+        val harness = newHarness()
+        try {
+            harness.installGuided()
+            val playHost = harness.playHost
+            val session = playHost.session!!
+            playHost.stepUntilAwaiting()
+            assertTrue(session.isAwaitingPlayerDecision(), "guided stepping must reach the player")
+            val hint = session.referenceHint()!!
+            val alternative = session.legalPlayerChoices()
+                .firstOrNull { it.kind == ChoiceKind.Discard && it != hint }
+            assertNotNull(alternative, "first decision must offer an alternative discard")
+            assertTrue(playHost.submitChoice(alternative))
+            assertEquals(1, harness.recovery.started)
+            assertEquals(HappyPathState.Searching, session.happyPathState)
+
+            harness.recovery.complete(null)
+            harness.host.tickRecovery()
+            assertEquals(HappyPathState.OffPath, session.happyPathState)
+            assertFalse(harness.host.hintAvailable())
+
+            // A later off-line move supersedes and starts a fresh search.
+            playHost.stepUntilAwaiting()
+            assertTrue(session.isAwaitingPlayerDecision())
+            val next = session.legalPlayerChoices().firstOrNull { it.kind == ChoiceKind.Discard }
+            assertNotNull(next)
+            val cancelsBefore = harness.recovery.cancelCount
+            assertTrue(playHost.submitChoice(next))
+            assertEquals(2, harness.recovery.started)
+            assertTrue(harness.recovery.cancelCount > cancelsBefore, "the next move must cancel the old search")
+            assertEquals(HappyPathState.Searching, session.happyPathState)
+
+            harness.host.leave()
+            assertEquals(null, playHost.session)
+            assertTrue(harness.recovery.cancelCount > cancelsBefore + 1, "leave must cancel the running search")
         } finally {
             harness.restore()
         }

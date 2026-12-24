@@ -6,11 +6,7 @@ import inego.zungjunggame.engine.ChoiceList
 import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.HandScoreDetails
-import inego.zungjunggame.engine.PatternIds
-import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.engine.Scoring
-import inego.zungjunggame.engine.SeatWinds
-import inego.zungjunggame.engine.Tiles
 import inego.zungjunggame.engine.WallMode
 import inego.zungjunggame.engines.PlayingEngine
 
@@ -21,6 +17,22 @@ enum class ExerciseStatus {
 enum class ExerciseErrorKind {
     GOAL_INVARIANT_BROKEN, MISSED_TARGET_WIN, WRONG_WIN, OPPONENT_WIN, DRAW,
 }
+
+/**
+ * Whether a known winning line ("happy path") is currently active.
+ * [Known]: the reference line is being followed, so HINT is available.
+ * [Searching]: the player diverged and a forward recovery rollout is in
+ * flight for the current move count. [OffPath]: diverged with no recovery
+ * running — no winning line found (yet), the goal is broken, or recovery is
+ * unavailable on this platform. Off-path is not an error: the hand may
+ * still be winnable, and a later move can re-acquire a path.
+ */
+enum class HappyPathState {
+    Known, Searching, OffPath,
+}
+
+/** One choice applied while a recovery search was pending (prefix alignment). */
+internal data class AppliedStep(val seat: Int, val decisionType: DecisionType, val choice: Choice)
 
 data class ExerciseError(
     val kind: ExerciseErrorKind,
@@ -83,7 +95,9 @@ class PracticeExerciseSession(
         autoAdvance = autoAdvance,
     )
 
-    private val referenceEvents: List<RevEvent> =
+    // Replaced wholesale when a recovered happy path is installed; the
+    // GuidedWithFallback driver's own list stays the original opening trace.
+    private var referenceEvents: List<RevEvent> =
         referenceEvents.ifEmpty { (driver as? GuidedWithFallback)?.referenceEvents ?: emptyList() }
 
     var state: GameState = GameState.fromWallOrder(
@@ -108,6 +122,12 @@ class PracticeExerciseSession(
     private var refReactBids: List<BidChoice?>? = null
     private var onLine = true
 
+    // Recovery journal: while a rollout started at [recoveryPendingMoves] is
+    // in flight, every applied choice is recorded so the recovered events
+    // can be prefix-aligned against the beats that already landed.
+    private var recoveryPendingMoves: Int? = null
+    private val appliedSinceSnapshot = mutableListOf<AppliedStep>()
+
     private val choiceBuffer = ChoiceList()
 
     /** True while applied choices still match the reference line. */
@@ -115,6 +135,14 @@ class PracticeExerciseSession(
 
     /** True when a goal-breaking exposure is currently on the line. */
     val isGoalBroken: Boolean get() = goalBroken
+
+    /** Whether a known winning line is active; see [HappyPathState]. */
+    val happyPathState: HappyPathState
+        get() = when {
+            onLine -> HappyPathState.Known
+            recoveryPendingMoves != null -> HappyPathState.Searching
+            else -> HappyPathState.OffPath
+        }
 
     /** Index of the next unconsumed reference event (diagnostics/tests). */
     val referenceEventIndex: Int get() = refIndex
@@ -151,7 +179,7 @@ class PracticeExerciseSession(
                     // Reference exhausted: generated traces end at the cut
                     // boundary, so the winning declaration itself is implied.
                     val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
-                    if (hu != null && huSatisfiesRequired(hu)) hu else null
+                    if (hu != null && PracticeGoalGuard.huSatisfiesGoals(state, goals, playerSeat)) hu else null
                 } else {
                     null
                 }
@@ -165,7 +193,7 @@ class PracticeExerciseSession(
                     canonicalize(expected, legal)
                 } else {
                     val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
-                    if (hu != null && huSatisfiesRequired(hu)) hu else null
+                    if (hu != null && PracticeGoalGuard.huSatisfiesGoals(state, goals, playerSeat)) hu else null
                 }
             }
         }
@@ -225,7 +253,7 @@ class PracticeExerciseSession(
             ?: throw IllegalArgumentException("illegal player choice $choice; legal=$legal")
 
         var error: ExerciseError? = null
-        goalInvariantViolation(canonical)?.let { message ->
+        PracticeGoalGuard.goalInvariantViolation(state, goals, playerSeat, canonical)?.let { message ->
             error = ExerciseError(ExerciseErrorKind.GOAL_INVARIANT_BROKEN, message, canonical)
             errorCount++
             lastError = error
@@ -233,7 +261,7 @@ class PracticeExerciseSession(
         }
         if (error == null && canonical.kind != ChoiceKind.Hu) {
             val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
-            if (hu != null && huSatisfiesRequired(hu)) {
+            if (hu != null && PracticeGoalGuard.huSatisfiesGoals(state, goals, playerSeat)) {
                 error = ExerciseError(
                     ExerciseErrorKind.MISSED_TARGET_WIN,
                     "a target-completing Hu was available but $canonical was chosen",
@@ -328,6 +356,10 @@ class PracticeExerciseSession(
             }
         }
 
+        if (recoveryPendingMoves != null) {
+            appliedSinceSnapshot += AppliedStep(actor, state.decisionType, choice)
+        }
+
         state.applyChoice(choice)
 
         if (wasReact && refReactBids != null &&
@@ -341,6 +373,8 @@ class PracticeExerciseSession(
     private fun resolveTerminal() {
         if (terminalCounted) return
         terminalCounted = true
+        recoveryPendingMoves = null
+        appliedSinceSnapshot.clear()
         if (state.handScore > 0) {
             val score = Scoring.computeHandScoreDetails(state)
             achievedScore = score
@@ -367,116 +401,86 @@ class PracticeExerciseSession(
         }
     }
 
-    // ------------------------------------------------------------ goal checks
+    // ------------------------------------------------------------ happy-path recovery
 
-    private fun huSatisfiesRequired(hu: Choice): Boolean {
-        // Score the hypothetical Hu PlayerState-style rather than applying
-        // it on a GameState copy (mid-reaction-window copies do not score
-        // reliably). Discard wins fold the claimed tile in, mirroring
-        // Scoring's claimedDiscard convention.
-        val ps = state.players[playerSeat].copy()
-        var claimedDiscard = -1
-        var winningTile = -1
-        if (state.decisionType == DecisionType.ReactToDiscard && state.lastDiscarded >= 0) {
-            winningTile = state.lastDiscarded
-            if (ps.concealed[winningTile] >= 4) return false
-            ps.concealed[winningTile]++
-            claimedDiscard = winningTile
-        } else if (state.lastDrawnPlayer == playerSeat && state.lastDrawnTile >= 0) {
-            winningTile = state.lastDrawnTile
+    /**
+     * Begin a recovery search for the current [playerMoves]: clears any
+     * previous journal, marks the path [HappyPathState.Searching], and
+     * returns a copy of the state the rollout should simulate from (taken
+     * immediately after the player's diverging move). Null — and the path
+     * stays [HappyPathState.OffPath] — when the session is on-line, the goal
+     * is broken, the hand is over, or this is not a guided exercise.
+     */
+    fun beginRecoverySnapshot(): GameState? {
+        appliedSinceSnapshot.clear()
+        recoveryPendingMoves = null
+        if (onLine || goalBroken || status != ExerciseStatus.IN_PROGRESS) return null
+        if (driver !is GuidedWithFallback) return null
+        recoveryPendingMoves = playerMoves
+        return state.copy()
+    }
+
+    /** Drop the pending recovery for [expectedMoves] (all pending when null). */
+    fun clearRecoveryPending(expectedMoves: Int? = null) {
+        if (expectedMoves == null || recoveryPendingMoves == expectedMoves) {
+            recoveryPendingMoves = null
+            appliedSinceSnapshot.clear()
         }
-        val details = Scoring.computeHandScoreDetails(
-            ps, playerSeat, state.eastSeat,
-            allowChickenHands = false,
-            claimedDiscard = claimedDiscard,
-            winningTile = winningTile,
-        )
-        return goals.satisfiedBy(details)
     }
 
     /**
-     * Suits committed by already-exposed melds only. Concealed tiles are
-     * not commitment: an un-discarded 1m in hand must not make a Pin pung
-     * look off-suit under PURE_ONE_SUIT (the 1m can still be discarded).
+     * Install a recovered winning line rolled out from the snapshot taken at
+     * [expectedPlayerMoves]. Opponent beats may already have been applied
+     * since that snapshot (paced stepping never blocks on the search); they
+     * are prefix-aligned against [events] — the same deterministic engine
+     * drives both, so every beat must match, and any mismatch aborts safely
+     * with false. Stale results (the player has moved again, the goal broke,
+     * or play is already on-line) are likewise rejected.
      */
-    private fun exposedSuits(): Set<Int> {
-        val ps = state.players[playerSeat]
-        val suits = mutableSetOf<Int>()
-        for (i in 0 until ps.meldCount) {
-            val value = ps.meldValue[i]
-            val tile = if (ps.meldKind[i] == PlayerState.MELD_CHOW) (value / 7) * 9 + (value % 7) else value
-            if (tile < 27) suits += tile / 9
-        }
-        return suits
-    }
+    fun installRecoveredPath(expectedPlayerMoves: Int, events: List<RevEvent>): Boolean {
+        if (playerMoves != expectedPlayerMoves || recoveryPendingMoves != expectedPlayerMoves) return false
+        if (status != ExerciseStatus.IN_PROGRESS || goalBroken || onLine) return false
 
-    private fun goalInvariantViolation(choice: Choice): String? {
-        val req = goals.patterns
-        val exposureKinds = setOf(
-            ChoiceKind.Chow, ChoiceKind.Pung, ChoiceKind.Kong,
-            ChoiceKind.PromoteKong, ChoiceKind.ConcealedKong,
-        )
-        if (choice.kind !in exposureKinds) return null
-        if (goals.minimumValueHonors > 0 && choice.kind != ChoiceKind.PromoteKong) {
-            val ps = state.players[playerSeat]
-            val seatWind = SeatWinds.tileForPlayer(playerSeat, state.eastSeat)
-            fun qualifies(tile: Int) = tile == seatWind || tile in Tiles.RED..Tiles.WHITE
-            val committed = ps.pungsKongs.indices.count { ps.pungsKongs[it] > 0 && qualifies(it) }
-            val added = if (choice.kind != ChoiceKind.Chow && qualifies(choice.payload)) 1 else 0
-            if (committed + added + (4 - ps.meldCount - 1) < goals.minimumValueHonors) {
-                return "not enough sets left for the required Value Honors"
+        var eventIndex = 0
+        var stepIndex = 0
+        while (stepIndex < appliedSinceSnapshot.size) {
+            val step = appliedSinceSnapshot[stepIndex]
+            val event = events.getOrNull(eventIndex) ?: return false
+            when (event) {
+                is ActRevEvent -> {
+                    if (step.decisionType != DecisionType.ActOnHand || step.seat != event.seat) return false
+                    val expected = Choice(ChoiceKind.valueOf(event.choiceKind), event.payload)
+                    if (!canonicalMatches(expected, step.choice)) return false
+                    eventIndex++
+                    stepIndex++
+                }
+                is ReactRevEvent -> {
+                    if (step.decisionType != DecisionType.ReactToDiscard) {
+                        // The window closed before this step: consume the
+                        // event and retry the step against the next one.
+                        eventIndex++
+                        continue
+                    }
+                    val bid = event.bids.getOrNull(step.seat)
+                    val expected = bid?.let { Choice(ChoiceKind.valueOf(it.kind), it.payload) } ?: Choice.pass()
+                    if (!canonicalMatches(expected, step.choice)) return false
+                    stepIndex++
+                }
             }
         }
-        val tiles = if (choice.kind == ChoiceKind.Chow) {
-            listOf(choice.payload, choice.payload + 1, choice.payload + 2)
-        } else {
-            listOf(choice.payload)
-        }
-        val openExposure = choice.kind != ChoiceKind.ConcealedKong
-        val concealedRequired = setOf(
-            PatternIds.CONCEALED_HAND, PatternIds.SEVEN_PAIRS, PatternIds.THIRTEEN_TERMINALS,
-            PatternIds.NINE_GATES, PatternIds.FOUR_CONCEALED_TRIPLETS,
-        )
-        if (openExposure && req.any { it in concealedRequired }) {
-            return "exposing a meld (${choice.kind} ${choice.payload}) breaks a required concealed pattern"
-        }
-        if (choice.kind == ChoiceKind.ConcealedKong &&
-            req.any { it == PatternIds.SEVEN_PAIRS || it == PatternIds.THIRTEEN_TERMINALS || it == PatternIds.NINE_GATES }
-        ) {
-            return "declaring a concealed kong breaks the required irregular pattern"
-        }
-        if (choice.kind == ChoiceKind.Chow &&
-            req.any {
-                it == PatternIds.ALL_TRIPLETS || it == PatternIds.ALL_HONORS ||
-                    it == PatternIds.MIXED_GREATER_TERMINALS || it == PatternIds.PURE_GREATER_TERMINALS
-            }
-        ) {
-            return "claiming a chow breaks a required triplet/pung-shaped pattern"
-        }
-        if (choice.kind == ChoiceKind.Pung || choice.kind == ChoiceKind.Kong ||
-            choice.kind == ChoiceKind.PromoteKong || choice.kind == ChoiceKind.ConcealedKong
-        ) {
-            if (PatternIds.ALL_SEQUENCES in req) {
-                return "exposing a pung/kong breaks ALL_SEQUENCES"
-            }
-        }
-        if (PatternIds.NO_TERMINALS in req && tiles.any { Tiles.isTerminalOrHonor(it) }) {
-            return "exposing a terminal/honor meld breaks NO_TERMINALS"
-        }
-        // Suit commitment comes only from already-exposed melds (see
-        // exposedSuits): with none exposed, any single-suit exposure sets
-        // the direction and is legal; PURE additionally forbids honors.
-        val committedSuits = exposedSuits()
-        if (PatternIds.PURE_ONE_SUIT in req &&
-            tiles.any { it >= 27 || (committedSuits.isNotEmpty() && it / 9 !in committedSuits) }
-        ) {
-            return "exposing an off-suit/honor meld breaks PURE_ONE_SUIT"
-        }
-        if (PatternIds.MIXED_ONE_SUIT in req && committedSuits.isNotEmpty() &&
-            tiles.any { it < 27 && it / 9 !in committedSuits }
-        ) {
-            return "exposing a second-suit meld breaks MIXED_ONE_SUIT"
-        }
-        return null
+
+        // Land the cursor exactly where live play has reached: mid-window
+        // keeps the react event (with its bids) current; a window that
+        // closed with the last journaled beat is consumed.
+        val current = events.getOrNull(eventIndex) as? ReactRevEvent
+        val midWindow = current != null && state.decisionType == DecisionType.ReactToDiscard
+        refIndex = if (current != null && !midWindow) eventIndex + 1 else eventIndex
+        refReactBids = if (midWindow) current.bids else null
+
+        referenceEvents = events
+        onLine = true
+        recoveryPendingMoves = null
+        appliedSinceSnapshot.clear()
+        return true
     }
 }
