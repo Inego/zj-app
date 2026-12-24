@@ -79,6 +79,7 @@ class RouteSpecsTest {
         assertTrue(RouteSpecs.specFor(Route.Overlay("banner")).policy.persists)
         assertTrue(RouteSpecs.specFor(Route.Modal(RouteIds.GAME_MENU)).policy.persists)
         assertTrue(RouteSpecs.specFor(Route.Modal(RouteIds.NEW_GAME_SETUP)).policy.persists)
+        assertTrue(RouteSpecs.specFor(Route.Modal(RouteIds.PRACTICE_SETUP)).policy.persists)
         // ...while the ones an owner fills in when it shows them do not.
         assertFalse(RouteSpecs.specFor(Route.Overlay(RouteIds.AWAY)).policy.persists)
         assertFalse(RouteSpecs.specFor(Route.Modal(RouteIds.ONLINE_CONNECT)).policy.persists)
@@ -87,6 +88,7 @@ class RouteSpecsTest {
     @Test
     fun theOnlineHubRemembersItsStatePastItsEntry() {
         assertTrue(RouteSpecs.specFor(Route.Layer(RouteIds.ONLINE_HUB)).remembersState)
+        assertTrue(RouteSpecs.specFor(Route.Modal(RouteIds.PRACTICE_SETUP)).remembersState)
         assertFalse(RouteSpecs.specFor(Route.Modal(RouteIds.NEW_GAME_SETUP)).remembersState)
     }
 

@@ -80,9 +80,9 @@ object RouteSpecs {
         RouteIds.TUTORIAL_LESSON,
         RouteIds.TUTORIAL_COACH,
         RouteIds.TUTORIAL_QUIZ,
-        // The practice setup draft is session-local, and the HUD is announced
-        // by the practice host while its exercise is up: neither persists.
-        RouteIds.PRACTICE_SETUP,
+        // The practice HUD is announced by the practice host while its exercise
+        // is up, so it stays out of the persisted stack. The setup modal is
+        // opened by the player and persists like any other modal.
         RouteIds.PRACTICE_HUD,
     )
 
@@ -123,13 +123,17 @@ object RouteSpecs {
      * remembers its section, page, both scroll offsets, and drawer, so closing it
      * and opening it again lands on the page the player was reading. The rating
      * chart remembers the window it was left on, so closing it and opening it
-     * again lands on the same range rather than jumping to all time.
+     * again lands on the same range rather than jumping to all time. The practice
+     * setup card remembers the player's target patterns, difficulty, fast-bots
+     * toggle, and catalog scroll, so closing it or restarting the app lands back
+     * on their last configuration.
      */
     private val REMEMBERED_STATES = setOf(
         RouteIds.ONLINE_HUB,
         RouteIds.TUTORIAL_SHELL,
         RouteIds.REFERENCE,
         RouteIds.RATING_HISTORY,
+        RouteIds.PRACTICE_SETUP,
     )
 
     /**
@@ -144,7 +148,7 @@ object RouteSpecs {
         RouteIds.GAME_MENU to GameMenuCardCodec,
         // The local setup card's draft and body scroll (rounds + chicken + offset).
         RouteIds.NEW_GAME_SETUP to SetupCardCodec,
-        // The practice setup card's combo, difficulty, mode, and body scroll.
+        // The practice setup card's combo, difficulty, fast-bots toggle, and body scroll.
         RouteIds.PRACTICE_SETUP to PracticeSetupCodec,
         // The unified Online screen: its tab, scroll offset, and the Shadow
         // Ranked draft it holds.
