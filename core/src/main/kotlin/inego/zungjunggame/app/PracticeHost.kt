@@ -91,6 +91,8 @@ internal class PracticeHost(
     var generationError: String? = null
         private set
 
+    @Volatile private var generationProgress: ReverseBackendProvider.PracticeGenerationProgress? = null
+
     var currentSpec: PracticeExerciseSpec? = null
         private set
 
@@ -116,14 +118,21 @@ internal class PracticeHost(
         currentFastBots = fastBots
         pendingResult = null
         generationError = null
+        generationProgress = null
         generating = true
-        activeRunner.start(spec, seedProvider()) { result -> pendingResult = result }
+        activeRunner.start(
+            spec,
+            seedProvider(),
+            onProgress = { progress -> generationProgress = progress },
+            onDone = { result -> pendingResult = result },
+        )
         return true
     }
 
     fun cancelGeneration() {
         runner?.cancel()
         pendingResult = null
+        generationProgress = null
         generating = false
         generationError = null
     }
@@ -132,6 +141,7 @@ internal class PracticeHost(
     fun tickGeneration() {
         val result = pendingResult ?: return
         pendingResult = null
+        generationProgress = null
         generating = false
         result.fold(
             onSuccess = { exercise -> installExercise(exercise) },
@@ -281,6 +291,7 @@ internal class PracticeHost(
     /** The setup card's generation status line for this frame. */
     fun generationUiState(): PracticeGenerationUiState = PracticeGenerationUiState(
         generating = generating,
+        progress = if (generating) generationProgress else null,
         unavailableReason = ReverseBackendProvider.unavailableReason,
         error = generationError,
     )

@@ -211,6 +211,7 @@ public class AndroidLauncher extends AndroidApplication {
         OrtCpuInference.install(
                 BuildConfig.DEBUG || BuildConfig.NN_TIMING,
                 BuildConfig.NN_TIMING ? getExternalFilesDir("diagnostics") : null);
+        AndroidReverseModels.install(this);
         initialize(new Main(), configuration);
         bootLog("onCreate:initialize(Main) returned (GL create/render may still be pending)");
         installWindowChrome();
@@ -423,6 +424,12 @@ public class AndroidLauncher extends AndroidApplication {
     protected void onPause() {
         bootLog("onPause");
         super.onPause();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        AndroidReverseModels.onTrimMemory(level);
     }
 
     /**

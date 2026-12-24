@@ -119,6 +119,11 @@ def allowLoopbackApiBaseUrl =
         .toString().trim().equalsIgnoreCase('true')
 
 def bakedApiBaseUrl = resolveBakedApiBaseUrl()
+def reverseModelsBaseUrl = (
+    project.gradle.startParameter.projectProperties['reverseModelsBaseUrl']
+        ?: findProperty('reverseModelsBaseUrl')
+        ?: 'https://www.zungjung.org/models/reverse/v1/'
+).toString().trim()
 def releaseSigning = resolveReleaseSigning()
 
 // Stage 4: Android packs the staged runtime tree (startup set + language-pack
@@ -159,6 +164,11 @@ gradle.taskGraph.whenReady { graph ->
       }
       assertShippableApiBaseUrl(
           bakedApiBaseUrl, (namedRelease ?: releaseTasks.first()).path, allowLoopbackApiBaseUrl)
+      if (!allowLoopbackApiBaseUrl && isLoopbackApiBaseUrl(reverseModelsBaseUrl)) {
+        throw new GradleException(
+            "-PreverseModelsBaseUrl=${reverseModelsBaseUrl} points at the local machine and would be baked into " +
+            "${(namedRelease ?: releaseTasks.first()).path}.")
+      }
     } else {
       assertNotLoopbackApiBaseUrl(
           bakedApiBaseUrl, (named ?: apkTasks.first()).path, allowLoopbackApiBaseUrl)
@@ -224,6 +234,9 @@ android {
     // Empty keeps the dev-URL file / loopback behaviour.
     def escapedApiBaseUrl = bakedApiBaseUrl.replace('\\', '\\\\').replace('"', '\\"')
     buildConfigField 'String', 'API_BASE_URL', "\"${escapedApiBaseUrl}\""
+    // On-demand CDN base URL for Pattern Practice reverse ONNX models (v1).
+    def escapedReverseModelsBaseUrl = reverseModelsBaseUrl.replace('\\', '\\\\').replace('"', '\\"')
+    buildConfigField 'String', 'REVERSE_MODELS_BASE_URL', "\"${escapedReverseModelsBaseUrl}\""
     // Per-decision policy timing. Debug builds always log it; a release test
     // build opts in with -PnnTiming=true so a release-signed handset can be
     // measured without installing a debug package.

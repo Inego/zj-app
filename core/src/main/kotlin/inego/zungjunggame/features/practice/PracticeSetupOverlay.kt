@@ -10,6 +10,7 @@ import inego.zungjunggame.features.score.SheetPlan
 import inego.zungjunggame.features.score.patternCellKey
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.practice.PatternCatalog
+import inego.zungjunggame.practice.ReverseBackendProvider.PracticeGenerationProgress
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.fonts.Fonts.px
@@ -19,6 +20,7 @@ import inego.zungjunggame.ui.*
 /** One frame of generation status for the setup card, supplied by the host. */
 data class PracticeGenerationUiState(
     val generating: Boolean = false,
+    val progress: PracticeGenerationProgress? = null,
     val unavailableReason: String? = null,
     val error: String? = null,
 )
@@ -29,6 +31,7 @@ internal data class PracticeSetupPlan(
     val sheet: SheetPlan, val choices: List<SetupControl>,
     val fast: SetupControl, val cancel: SetupControl, val start: SetupControl,
     val selected: Set<String>, val disabled: Set<String>, val message: String?,
+    val loadProgress: PracticeGenerationProgress? = null,
 ) {
     fun hits(actions: Map<String, ComponentAction>): Layout {
         val layout = sheet.hits(actions)
@@ -41,8 +44,12 @@ internal data class PracticeSetupPlan(
 
 class PracticeSetupOverlay : PatternSheet(), Disposable {
     internal fun measure(
-        frame: Frame, draft: PracticeSetupState, disabled: Set<String>, generating: Boolean, message: String?,
+        frame: Frame, draft: PracticeSetupState, disabled: Set<String>, generating: Boolean,
+        message: String?, progress: PracticeGenerationProgress? = null,
     ): PracticeSetupPlan {
+        val loadProgress = progress?.takeIf {
+            generating && (it is PracticeGenerationProgress.Downloading || it is PracticeGenerationProgress.Starting)
+        }
         val picks = draft.goals.patterns.mapTo(mutableSetOf()) { patternCellKey(it, draft.goals.count(it)) }
         val layout = PatternSheetLayout(frame, PatternCatalog.SUPPORTED, draft.goals.targetPoints)
         val gap = px(10f)
@@ -64,10 +71,15 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             Fonts.textWidth(Fonts.smallBold, working) + px(12f))
         val actionsW = fastW + cancelW + startW + 2 * gap
         val wrap = choiceW + gap + actionsW > width
-        val noticeHeight = message?.let { Fonts.wrappedHeight(Fonts.small, it, width, Align.left) + gap } ?: 0f
-        val footerH = noticeHeight + bar + if (wrap) bar + px(4f) else 0f
-        val sheet = layout.place(L10n.get("practice.title"), draft.scroll, footerH)
+        val noticeHeight = when {
+            loadProgress != null -> Fonts.small.lineHeight + px(8f) + gap
+            message != null -> Fonts.wrappedHeight(Fonts.small, message, width, Align.left) + gap
+            else -> 0f
+        }
+        val sheet = layout.place(L10n.get("practice.title"), draft.scroll,
+            noticeHeight + bar + if (wrap) bar + px(4f) else 0f)
         val footer = sheet.footer
+        val footerH = footer.height
         val scale = minOf(1f, width / choiceW)
         var x = footer.left
         val segments = choices.mapIndexed { i, choice ->
@@ -84,7 +96,7 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
         val selected = picks + draft.difficulty.name + if (draft.fastBots) setOf("fast") else emptySet()
         return PracticeSetupPlan(sheet, segments, SetupControl("fast", fast, fastBox),
             SetupControl("cancel", cancel, cancelBox), SetupControl("start", if (generating) working else start, startBox),
-            selected, disabled, message)
+            selected, disabled, message, loadProgress)
     }
 
     internal fun draw(frame: Frame, canvas: Canvas, camera: Camera, plan: PracticeSetupPlan) {
@@ -100,8 +112,44 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             else -> AppPalette.ink
         }
         val footer = plan.sheet.footer
-        plan.message?.let {
-            Fonts.drawWrapped(batch, Fonts.small, it, footer.left, footer.top, footer.width, Align.left, AppPalette.warning)
+        val loadProgress = plan.loadProgress
+        if (loadProgress != null) {
+            val font = Fonts.small
+            val percent = (loadProgress as? PracticeGenerationProgress.Downloading)?.percent
+            val label = if (loadProgress is PracticeGenerationProgress.Downloading && percent != null) {
+                FittedLabel.Label(L10n.get("nn.load.downloading"), " $percent%")
+            } else if (loadProgress is PracticeGenerationProgress.Downloading) {
+                FittedLabel.Label(L10n.get("nn.load.downloading"))
+            } else {
+                FittedLabel.Label(L10n.get("nn.load.starting"))
+            }
+            val labelCenterY = footer.top - font.lineHeight * 0.5f
+            FittedLabel.draw(
+                batch = batch,
+                font = font,
+                label = label,
+                left = footer.left,
+                centerY = labelCenterY,
+                maxWidth = footer.width,
+                color = AppPalette.inkMuted,
+                suffixColor = AppPalette.strengthInk,
+            )
+            val barH = px(4f)
+            val barY = footer.top - font.lineHeight - px(8f)
+            batch.setColor(AppPalette.tint(AppPalette.rim, 0.55f))
+            batch.draw(pixel, footer.left, barY, footer.width, barH)
+            batch.setColor(AppPalette.accent)
+            val fill = when (loadProgress) {
+                is PracticeGenerationProgress.Downloading -> percent?.let { it / 100f } ?: 0.25f
+                PracticeGenerationProgress.Starting -> 1f
+                PracticeGenerationProgress.Generating -> 1f
+            }
+            batch.draw(pixel, footer.left, barY, footer.width * fill, barH)
+            batch.setColor(Color.WHITE)
+        } else {
+            plan.message?.let {
+                Fonts.drawWrapped(batch, Fonts.small, it, footer.left, footer.top, footer.width, Align.left, AppPalette.warning)
+            }
         }
         val first = plan.choices.first().rect
         val group = Rect(first.left, first.bottom + px(3f), plan.choices.last().rect.right - first.left,

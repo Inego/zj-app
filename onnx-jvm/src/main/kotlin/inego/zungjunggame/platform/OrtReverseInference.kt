@@ -30,10 +30,7 @@ class OrtReverseInference private constructor(
 
     constructor(directory: File, threads: Int = 1) : this(
         OrtEnvironment.getEnvironment(),
-        loadSessions(
-            GRAPHS.associateWith { name -> File(directory, "$name.onnx").readBytes() },
-            threads,
-        ),
+        loadSessionsFromDirectory(directory, threads),
     )
 
     constructor(graphBytes: Map<String, ByteArray>, threads: Int = 1) : this(
@@ -202,6 +199,30 @@ class OrtReverseInference private constructor(
                 setOf("logits", "tile_logits", "draw_tile_logits", "origin_all", "new_k", "new_v"),
             ),
         )
+
+        private fun loadSessionsFromDirectory(directory: File, threads: Int): Map<String, OrtSession> {
+            val environment = OrtEnvironment.getEnvironment()
+            val sessions = LinkedHashMap<String, OrtSession>()
+            try {
+                for ((name, spec) in SPECS) {
+                    val file = File(directory, "$name.onnx")
+                    require(file.isFile) { "missing reverse model: ${file.absolutePath}" }
+                    // Load from native file path instead of ByteArray so Android does not
+                    // duplicate 41 MiB of weights on the ART/Dalvik heap before native init.
+                    val session = OrtSession.SessionOptions().use { options ->
+                        options.setIntraOpNumThreads(threads)
+                        options.setInterOpNumThreads(1)
+                        environment.createSession(file.absolutePath, options)
+                    }
+                    sessions[name] = session
+                    validate(name, spec, session)
+                }
+                return sessions
+            } catch (error: Exception) {
+                sessions.values.forEach { runCatching { it.close() } }
+                throw error
+            }
+        }
 
         private fun loadSessions(graphBytes: Map<String, ByteArray>, threads: Int): Map<String, OrtSession> {
             require(graphBytes.keys == SPECS.keys) {

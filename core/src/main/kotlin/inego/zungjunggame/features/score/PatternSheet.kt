@@ -122,7 +122,7 @@ open class PatternSheet : GestureSurface<Float?> {
                 AppPalette.inkMuted, FittedLabel.Align.Center)
         }
         if (active || hover && !links) {
-            val h = minOf(px(28f), r.height - px(2f))
+            val h = minOf(px(30f), r.height - px(4f))
             UiPlate.drawRoundedPlate(batch, pixel, Rect(r.left, cy - h / 2, r.width, h), px(4f),
                 OverlayChrome.rowFill(hover, active), OverlayChrome.rowRim(active), px(1f))
         }
