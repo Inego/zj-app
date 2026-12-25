@@ -56,7 +56,6 @@ data class PracticeTopInfo(
     val targets: String,
     val happyPath: HappyPathState,
     val goalBroken: Boolean = false,
-    val generating: Boolean = false,
     val generationError: String? = null,
 )
 
@@ -314,7 +313,6 @@ class FreePlayPresenter(
             if (availableW <= Fonts.px(20f)) return
 
             val (rightText, rightColor, showDot) = when {
-                info.generating -> Triple(L10n.get("practice.generating"), AppPalette.accent, false)
                 info.generationError != null -> Triple(info.generationError, AppPalette.danger, false)
                 else -> Triple(info.targets, if (info.goalBroken) AppPalette.danger else font.color, true)
             }

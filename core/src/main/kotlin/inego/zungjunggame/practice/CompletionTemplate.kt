@@ -162,15 +162,21 @@ class RequestView(request: PracticeRequest) {
             val hand = spec?.concealed
             val melds = spec?.melds
             handObs[seat] = hand?.sorted()
-            meldsObs[seat] = melds?.map {
-                normalizeMeld(it.kind, it.tiles, it.claimed, it.from, it.order)
+            if (hand != null) for (tile in hand) pool[tile]--
+            if (melds != null) {
+                val normalized = mutableListOf<ReverseMeld>()
+                for (meld in melds) {
+                    val value = normalizeMeld(meld.kind, meld.tiles, meld.claimed, meld.from, meld.order)
+                    normalized.add(value)
+                    for (tile in value.tiles) pool[tile]--
+                }
+                meldsObs[seat] = normalized
             }
-            handObs[seat]?.forEach { pool[it]-- }
-            meldsObs[seat]?.forEach { meld -> for (t in meld.tiles) pool[t]-- }
         }
         reserveEvents = historyEvents.toMutableList()
         for (seat in 0..3) {
-            for (meld in meldsObs[seat].orEmpty()) {
+            val observed = meldsObs[seat] ?: continue
+            for (meld in observed) {
                 val from = meld.from
                 val claimed = meld.claimed
                 if (from != null && claimed != null) {

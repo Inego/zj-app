@@ -111,6 +111,20 @@ class OrtReverseInference private constructor(
         )
     }
 
+    // Sessions are reused on the runner's single worker. Bind cancellation
+    // only for this deal, so a retry can reuse the same sessions immediately.
+    private var activeDeal: CancelSignal? = null
+
+    internal fun <T> withCancellation(signal: CancelSignal, block: () -> T): T {
+        check(activeDeal == null)
+        activeDeal = signal
+        return try {
+            block()
+        } finally {
+            activeDeal = null
+        }
+    }
+
     private var disposed = false
 
     override fun dispose() {
@@ -148,6 +162,9 @@ class OrtReverseInference private constructor(
         val session = sessions.getValue(graph)
         val feedMap = feeds.toMap()
         try {
+            if (activeDeal?.isCancelled == true) {
+                throw java.util.concurrent.CancellationException("Practice generation cancelled")
+            }
             session.run(feedMap).use { result ->
                 return session.outputNames.associateWith { name ->
                     val tensor = result.get(name).orElse(null) as? OnnxTensor

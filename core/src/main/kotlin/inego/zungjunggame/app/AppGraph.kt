@@ -855,7 +855,10 @@ class AppGraph(
                 TableViewState.fromGameState(state, practicePlayHost.humanSeat).isHumanInteractiveTurn
             },
             isAnimating = { table.isAnimating() },
-            picker = NonHumanPicker { state -> practicePlayHost.applyStepOne(state) },
+            picker = object : NonHumanPicker {
+                override val waitingForChoice get() = practicePlayHost.session?.waitingForChoice == true
+                override fun applyOne(state: inego.zungjunggame.engine.GameState) = practicePlayHost.applyStepOne(state)
+            },
             timing = BotTiming(),
             isHumanSeat = { seat -> seat == practicePlayHost.humanSeat },
             fastBots = { practiceHost.currentFastBots },

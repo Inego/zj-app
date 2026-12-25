@@ -152,6 +152,8 @@ class PracticeExerciseSession(
 
     fun debugNextReference(): String = referenceEvents.getOrNull(refIndex)?.toString() ?: "exhausted"
 
+    private val pending = inego.zungjunggame.engines.nn.PendingNeuralChoice()
+
     init {
         if (autoAdvance) advanceToPlayerTurn()
     }
@@ -199,7 +201,7 @@ class PracticeExerciseSession(
             val buf = state.enumerateChoicesInto(choiceBuffer)
             if (buf.isEmpty()) break
             if (isPlayerDecision(buf)) break
-            val choice = opponentChoice(buf)
+            val choice = checkNotNull(opponentChoice(buf, false))
             commitApplied(choice)
         }
         if (state.isTerminal()) resolveTerminal()
@@ -226,7 +228,7 @@ class PracticeExerciseSession(
         val buf = state.enumerateChoicesInto(choiceBuffer)
         if (buf.isEmpty()) return null
         if (isPlayerDecision(buf)) return null
-        val choice = opponentChoice(buf)
+        val choice = opponentChoice(buf, true) ?: return null
         commitApplied(choice)
         if (state.isTerminal()) resolveTerminal()
         return choice
@@ -293,17 +295,21 @@ class PracticeExerciseSession(
         if (ev is ReactRevEvent) refReactBids = ev.bids
     }
 
-    private fun opponentChoice(buf: ChoiceList): Choice {
+    val waitingForChoice get() = pending.waiting
+
+    private fun opponentChoice(buf: ChoiceList, paced: Boolean): Choice? {
         if (state.isTrivialPassOnlyReaction(buf)) return Choice.pass()
         val legal = buf.asList()
         return when (val d = driver) {
             is GuidedWithFallback -> guidedChoice(legal)
-                ?: fallbackPick(d.fallback, buf)
-            is LiveOpponents -> fallbackPick(d.engine, buf)
+                ?: fallbackPick(d.fallback, buf, paced)
+            is LiveOpponents -> fallbackPick(d.engine, buf, paced)
         }
     }
 
-    private fun fallbackPick(engine: PlayingEngine, buf: ChoiceList): Choice {
+    private fun fallbackPick(engine: PlayingEngine, buf: ChoiceList, paced: Boolean): Choice? {
+        if (paced && buf.size > 1 && engine is inego.zungjunggame.engines.nn.NnPlayingEngine && engine.asynchronous)
+            return pending.poll(state, engine, buf)
         val index = engine.select(state, buf).choiceIndex
         return buf[index.coerceIn(0, buf.size - 1)]
     }
@@ -329,6 +335,7 @@ class PracticeExerciseSession(
     }
 
     private fun commitApplied(choice: Choice) {
+        pending.clear()
         val wasReact = state.decisionType == DecisionType.ReactToDiscard
         val actor = state.currentPlayer
         if (wasReact) ensureReactLoaded()

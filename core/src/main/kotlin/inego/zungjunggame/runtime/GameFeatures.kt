@@ -80,6 +80,7 @@ object GameFeatures {
         Route.Layer(RouteIds.TUTORIAL_SHELL),
         Route.Modal(RouteIds.PRACTICE_SETUP),
         Route.Modal(RouteIds.PRACTICE_PICKER),
+        Route.Modal(RouteIds.PRACTICE_DEAL_PROGRESS),
     )
 
     /** The [RouteIds] catalog id a route instance corresponds to. */

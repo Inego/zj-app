@@ -32,8 +32,15 @@ internal fun practiceRoutesPort(router: () -> Router?): PracticeRoutesPort {
             router()?.remove(setupRoute.key)
         }
 
-        override fun dismissMenu() {
-            router()?.remove(gameMenuRoute.key)
+        override fun showDealProgress(open: Boolean) {
+            val current = router() ?: return
+            val progress = Route.Modal(RouteIds.PRACTICE_DEAL_PROGRESS)
+            if (open) {
+                current.remove(gameMenuRoute.key)
+                if (!current.isOpen(progress.key)) current.push(progress)
+            } else {
+                current.removeExact(progress.key)
+            }
         }
 
         override fun showBoard() {

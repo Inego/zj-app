@@ -1,5 +1,14 @@
 # AGENTS.md — zj-app
 
+## The user owns all interactive and visual testing
+
+Never launch or run Wasm or any other application, automate a browser or
+application, or take screenshots. This includes headless runs and tools
+that capture screenshots automatically. Leave these steps to the user.
+For verification, use builds, compilation and existing automated suites
+that do not launch the app or capture screenshots. Tell the user what
+remains to check manually.
+
 > ## ⛔ NEVER WRITE NEW TESTS — UNLESS THE USER EXPLICITLY ASKS ⛔
 >
 > **Never author a new test — do not add one — unless the user explicitly asks for

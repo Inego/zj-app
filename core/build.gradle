@@ -153,6 +153,7 @@ tasks.register('stageAssets', Sync) {
     .withPropertyName('authoringAssets')
     .withPathSensitivity(PathSensitivity.RELATIVE)
   outputs.dir(stagedAssetsDir)
+  from('src/main/resources/practice.catalog')
   from(rootProject.file('assets')) {
     exclude 'reference/**/*.md'
     // Provenance note, not a runtime asset.

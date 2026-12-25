@@ -39,6 +39,7 @@ object RouteIds {
     const val SPECIAL_KEY = "special_key"
     const val STARTING_LEVEL = "starting_level"
     const val ONLINE_CONNECT = "online_connect"
+    const val PRACTICE_DEAL_PROGRESS = "practice_deal_progress"
     const val PRACTICE_PICKER = "practice_picker"
     const val PRACTICE_SETUP = "practice_setup"
 
@@ -89,6 +90,7 @@ object RouteIds {
         ONLINE_CONNECT,
         PRACTICE_SETUP,
         PRACTICE_PICKER,
+        PRACTICE_DEAL_PROGRESS,
         // Overlays / tools
         REFERENCE,
         SCORE_BREAKDOWN,

@@ -57,7 +57,10 @@ class PracticeSetupComponent(
             if (draft.nameDraft != overlay.name.text)
                 frame.emit(RouteUiActions.write(PracticeSetupCodec, draft.copy(nameDraft = overlay.name.text)))
         }
-        if (generation().generating) frame.keepPainting()
+        if (generation().generating) {
+            overlay.progressBar.advance(frame.constraints.deltaSec)
+            frame.keepPainting()
+        }
         val before = overlay.scrollOffset()
         val after = overlay.advance(frame.constraints.deltaSec)
         if (after != before) frame.emit(scrollWrite(state, fallback, after))

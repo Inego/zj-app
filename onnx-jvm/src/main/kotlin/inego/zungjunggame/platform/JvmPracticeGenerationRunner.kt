@@ -102,7 +102,9 @@ class JvmPracticeGenerationRunner private constructor(
                     throw CancellationException("Practice generation cancelled")
                 }
                 report(PracticeGenerationProgress.Generating)
-                val generated = PracticeExerciseGenerator.generate(inference, spec, seed)
+                val generated = inference.withCancellation(cancelSignal) {
+                    PracticeExerciseGenerator.generate(inference, spec, seed)
+                }
                 val exercise = generated.exercise
                 if (generated.status == "verified" && exercise != null) {
                     Result.success(exercise)

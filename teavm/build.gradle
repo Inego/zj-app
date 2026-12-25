@@ -218,6 +218,11 @@ def onnxWeb = tasks.register('stageOnnxWeb', Sync) {
   // delete it as an extra file.
   doLast {
     def dir = destinationDir
+    def hashes = [:]
+    dir.listFiles().findAll { it.name.endsWith('.onnx') || it.name.endsWith('.wasm') }.each { f ->
+      hashes[f.name] = java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()
+    }
+    new File(dir, 'hashes.mjs').text = 'export default ' + groovy.json.JsonOutput.toJson(hashes)
     def rows = dir.listFiles()
         .findAll { it.isFile() && it.name != 'asset-sizes.txt' }
         .sort { it.name }
@@ -257,6 +262,10 @@ tasks.register('copyTeavmWebExtras') {
       project.sync { spec ->
         spec.from(onnxWeb)
         spec.into(new File(dest, 'nn'))
+      }
+      project.sync { spec ->
+        spec.from(rootProject.file('lwjgl3/src/main/resources/reverse')) { include '*.onnx' }
+        spec.into(new File(dest, 'models/reverse/v1'))
       }
       def html = new File(dest, 'index.html')
       if (html.exists()) {

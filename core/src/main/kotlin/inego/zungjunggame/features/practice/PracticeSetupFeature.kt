@@ -24,6 +24,17 @@ object PracticeSetupFeature {
         routeUi: RouteUiState = RouteUiState(),
     ) {
         val route = Route.Modal(RouteIds.PRACTICE_SETUP)
+        val progress = Route.Modal(RouteIds.PRACTICE_DEAL_PROGRESS)
+        registry.register(
+            routeKey = progress.key,
+            factory = { registered -> PracticeDealProgressComponent(registered, generation) },
+            spec = RouteSpecs.specFor(progress),
+            actions = object : RouteActions {
+                override fun back(route: Route) = Intent.PracticeCancelGeneration
+                override fun toIntent(route: Route, action: ComponentAction): Intent? =
+                    if (action.id == PracticeDealProgressComponent.CANCEL) Intent.PracticeCancelGeneration else null
+            },
+        )
         val picker = Route.Modal(RouteIds.PRACTICE_PICKER)
         registry.register(
             routeKey = picker.key,

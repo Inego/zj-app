@@ -17,7 +17,7 @@ import inego.zungjunggame.render.fonts.Fonts.px
 import inego.zungjunggame.render.ui.*
 import inego.zungjunggame.ui.*
 
-/** One frame of generation status for the setup card, supplied by the host. */
+/** One frame of generation status for setup or an in-session deal. */
 data class PracticeGenerationUiState(
     val generating: Boolean = false,
     val progress: PracticeGenerationProgress? = null,
@@ -46,6 +46,7 @@ internal data class PracticeSetupPlan(
 }
 
 class PracticeSetupOverlay : PatternSheet(), Disposable {
+    internal val progressBar = PracticeProgress()
     internal val name by lazy { OverlayTextField(28).apply { promptTitle = { L10n.get("practice.rename") } } }
 
     override fun onPointerDown(x: Float, y: Float): Boolean {
@@ -218,38 +219,7 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
         val footer = plan.sheet.footer
         val loadProgress = plan.loadProgress
         if (loadProgress != null) {
-            val font = Fonts.small
-            val percent = (loadProgress as? PracticeGenerationProgress.Downloading)?.percent
-            val label = if (loadProgress is PracticeGenerationProgress.Downloading && percent != null) {
-                FittedLabel.Label(L10n.get("nn.load.downloading"), " $percent%")
-            } else if (loadProgress is PracticeGenerationProgress.Downloading) {
-                FittedLabel.Label(L10n.get("nn.load.downloading"))
-            } else {
-                FittedLabel.Label(L10n.get("nn.load.starting"))
-            }
-            val labelCenterY = footer.top - font.lineHeight * 0.5f
-            FittedLabel.draw(
-                batch = batch,
-                font = font,
-                label = label,
-                left = footer.left,
-                centerY = labelCenterY,
-                maxWidth = footer.width,
-                color = AppPalette.inkMuted,
-                suffixColor = AppPalette.strengthInk,
-            )
-            val barH = px(4f)
-            val barY = footer.top - font.lineHeight - px(8f)
-            batch.setColor(AppPalette.tint(AppPalette.rim, 0.55f))
-            batch.draw(pixel, footer.left, barY, footer.width, barH)
-            batch.setColor(AppPalette.accent)
-            val fill = when (loadProgress) {
-                is PracticeGenerationProgress.Downloading -> percent?.let { it / 100f } ?: 0.25f
-                PracticeGenerationProgress.Starting -> 1f
-                PracticeGenerationProgress.Generating -> 1f
-            }
-            batch.draw(pixel, footer.left, barY, footer.width * fill, barH)
-            batch.setColor(Color.WHITE)
+            progressBar.draw(batch, footer, loadProgress)
         } else {
             plan.message?.let {
                 Fonts.drawWrapped(batch, Fonts.small, it, footer.left, footer.top, footer.width, Align.left, AppPalette.warning)
