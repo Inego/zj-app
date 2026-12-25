@@ -1,3 +1,4 @@
+import {download} from './model-loader.mjs';
 import * as ort from './ort.wasm.min.mjs';
 
 ort.env.wasm.numThreads = 1;
@@ -41,34 +42,6 @@ async function readAssetSizes() {
 // body we read ourselves can report how much of it has arrived. The runtime
 // still compiles that buffer; `wasmBinary` keeps it from fetching the 13 MB
 // file a second time.
-async function download(url, report) {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(url + ' returned HTTP ' + response.status);
-    if (!response.body) {
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        report(bytes.byteLength);
-        return bytes;
-    }
-    const reader = response.body.getReader();
-    const chunks = [];
-    let loaded = 0;
-    for (;;) {
-        const {done, value} = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        loaded += value.byteLength;
-        report(loaded);
-    }
-    const bytes = new Uint8Array(loaded);
-    let offset = 0;
-    for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    report(loaded);
-    return bytes;
-}
-
 // ORT Web omits custom metadata. Decode only ModelProto.metadata_props (field 14).
 function modelMetadata(bytes) {
     const text = new TextDecoder();

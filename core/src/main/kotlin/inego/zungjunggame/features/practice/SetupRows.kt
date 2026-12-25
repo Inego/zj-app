@@ -126,7 +126,7 @@ internal class SetupRows(
         var x = 0f
         var depth = bar
         combo.patterns.forEachIndexed { index, id ->
-            val name = combo.targetName(id)
+            val name = combo.targetName(id, short = true)
             val prefix = if (index == 0) 0f else plus
             if (x > 0f && x + prefix + Hyperlink.centeredWidth(name) > available) {
                 x = 0f

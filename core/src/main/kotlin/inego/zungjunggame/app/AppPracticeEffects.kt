@@ -107,7 +107,6 @@ internal class AppPracticeEffects(
     }
 
     override fun newDeal() {
-        routes.dismissMenu()
         host.newDeal()
     }
 

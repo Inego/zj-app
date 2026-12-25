@@ -43,7 +43,7 @@ internal interface PracticeRoutesPort {
     fun openSetup()
     fun showPicker(open: Boolean) {}
     fun closeSetup()
-    fun dismissMenu() {}
+    fun showDealProgress(open: Boolean) {}
     fun showBoard()
     fun hideBoard()
 }
@@ -136,9 +136,14 @@ internal class PracticeHost(
         return true
     }
 
-    fun cancelGeneration() {
-        runner?.cancel()
+    private fun endGeneration() {
         generation = null
+        routes.showDealProgress(false)
+    }
+
+    fun cancelGeneration() {
+        endGeneration()
+        runner?.cancel()
         generationError = null
     }
 
@@ -146,7 +151,7 @@ internal class PracticeHost(
     fun tickGeneration() {
         val request = generation ?: return
         val result = request.result ?: return
-        generation = null
+        endGeneration()
         result.fold(
             onSuccess = { exercise -> installExercise(request.task, exercise) },
             onFailure = { error -> generationError = error.message ?: error.toString() },
@@ -186,6 +191,9 @@ internal class PracticeHost(
 
     /** Apply a finished recovery; call once per frame next to [tickGeneration]. */
     fun tickRecovery() {
+        // A replacement may be cancelled. Keep the current hand and its
+        // pending recovery intact until it resumes or installExercise retires it.
+        if (generating) return
         val parked = pendingRecovery ?: return
         pendingRecovery = null
         if (recoveryInFlightMoves != parked.expectedMoves) return
@@ -206,13 +214,13 @@ internal class PracticeHost(
     }
 
     fun newDeal() {
-        cancelRecovery()
-        playHost.session?.clearRecoveryPending()
+        if (generating) return
         val task = currentTask ?: return
-        startGeneration(task)
+        if (startGeneration(task)) routes.showDealProgress(true)
     }
 
     fun leave() {
+        runner?.trimMemory()
         cancelRecovery()
         cancelGeneration()
         generationError = null
@@ -326,7 +334,6 @@ internal class PracticeHost(
             targets = targets,
             happyPath = session.happyPathState,
             goalBroken = session.isGoalBroken,
-            generating = generating,
             generationError = generationError,
         )
     }
@@ -383,11 +390,7 @@ internal class PracticeHost(
             ExerciseStatus.FAILED_GOAL_BROKEN -> "practice.result.goal_broken"
             ExerciseStatus.IN_PROGRESS -> "practice.title"
         }
-        val newDealLabel = if (generating) {
-            L10n.get("practice.generating")
-        } else {
-            L10n.get("practice.new_deal")
-        }
+        val newDealLabel = L10n.get("practice.new_deal")
         val firstRow = listOf(
             HandEndChipSpec(HandEndAction.PracticeChangePatterns, L10n.get("practice.change_patterns"), enabled = true),
             HandEndChipSpec(HandEndAction.PracticeNewDeal, newDealLabel, enabled = !generating),
@@ -421,6 +424,7 @@ internal class PracticeHost(
 
     /** Announce the shared score-breakdown route when a practice exercise resolves. */
     fun syncHandEndBreakdown() {
+        if (generating) return
         if (buildScoreBreakdown() != null) {
             breakdown.show()
         } else {

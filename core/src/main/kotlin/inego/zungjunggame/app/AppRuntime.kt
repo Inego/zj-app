@@ -470,7 +470,7 @@ class AppRuntime internal constructor(
         // below — a lesson drives the same board, so it paces the same way.
         freePlayHost.tryPresent(!table.isAnimating())
         val localPresentationPending = freePlayHost.needsPresentFrame()
-        practicePlayHost?.tryPresent(!table.isAnimating())
+        if (practiceHost?.generating != true) practicePlayHost?.tryPresent(!table.isAnimating())
         val practicePending = practicePlayHost?.needsFrame() == true ||
             practiceHost?.generating == true ||
             practiceHost?.isRecoverySearching == true

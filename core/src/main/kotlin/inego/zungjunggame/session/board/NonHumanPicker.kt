@@ -34,48 +34,21 @@ class EngineNonHumanPicker(
     private val board: BoardController,
     private val engine: () -> PlayingEngine,
 ) : NonHumanPicker {
-    private data class Decision(
-        val state: GameState,
-        val policy: NnPlayingEngine,
-        val actor: Int,
-        val wall: Int,
-        val historySize: Int,
-        val choices: List<Choice>,
-    )
-
-    private class Request(val decision: Decision) {
-        var complete = false
-        var best: IntArray? = null
-    }
-
-    private var request: Request? = null
-
-    override val waitingForChoice: Boolean get() = request?.complete == false
+    private val pending = inego.zungjunggame.engines.nn.PendingNeuralChoice()
+    override val waitingForChoice get() = pending.waiting
 
     override fun applyOne(state: GameState): Boolean {
         val policy = engine()
         if (policy !is NnPlayingEngine || !policy.asynchronous) {
-            request = null
+            pending.clear()
             return board.tryApplyEngineOrTrivialPass(state, policy)
         }
         val choices = board.allowedChoices(state)
         if (choices.size <= 1) {
-            request = null
+            pending.clear()
             return choices.firstOrNull()?.let { board.tryApply(state, it) } ?: false
         }
-        val decision = Decision(state, policy, state.currentPlayer, state.liveWallSize, state.publicHistory.events.size, choices)
-        val list = BoardController.toChoiceList(choices)
-        val existing = request?.takeIf { it.decision == decision }
-        val current = existing ?: Request(decision).also {
-            request = it
-            policy.requestRank(state, list) { best ->
-                it.best = best
-                it.complete = true
-            }
-        }
-        if (!current.complete) return false
-        request = null
-        val best = current.best ?: policy.fallbackRank(state, list)
-        return board.tryApply(state, list[policy.botIndex(state, list, best)])
+        val pick = pending.poll(state, policy, BoardController.toChoiceList(choices)) ?: return false
+        return board.tryApply(state, pick)
     }
 }

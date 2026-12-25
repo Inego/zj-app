@@ -36,6 +36,7 @@ class TeaLauncher {
         @JvmStatic
         fun main(args: Array<String>) {
             NnInference.open = WebOrtInference.Companion::open
+            WebPractice.install()
             ApiConfig.baseUrl = NativeApiConfig.resolveApiBase(ApiConfig.DEFAULT_BASE_URL)
             // Sampled once, before Main reads InputProfile. A finger gets the
             // touch profile (tile magnifier, empty-felt menu). A mouse stays desktop.

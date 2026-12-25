@@ -7,7 +7,8 @@ internal object PracticeCompatibility {
     private val ids = PatternCatalog.ALL
     private val bits = ids.withIndex().associate { (index, id) -> id to (1L shl index) }
 
-    private fun catalog() = checkNotNull(javaClass.getResourceAsStream("/practice.catalog")).bufferedReader()
+    private fun catalog() = (com.badlogic.gdx.Gdx.files?.internal("practice.catalog")?.takeIf { it.exists() }?.read()
+        ?: checkNotNull(javaClass.getResourceAsStream("/practice.catalog"))).bufferedReader()
 
     // Layout only reads the index. The larger witness table loads on the generation worker.
     private val maximal = catalog().use { reader ->

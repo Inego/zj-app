@@ -65,3 +65,32 @@
 
     window.zjOnnxPolicy = {open};
 })();
+
+// The practice decoder awaits one graph at a time per worker.
+window.zjPractice = {
+    open() {
+        const worker = new Worker(new URL('nn/practice-worker.mjs', document.baseURI), {type: 'module'});
+        let pending;
+        function finish(result) {
+            const callback = pending;
+            pending = null;
+            callback?.(result);
+        }
+        worker.onerror = event => finish({error: event.message || 'Practice worker failed'});
+        worker.onmessageerror = () => finish({error: 'Invalid practice response'});
+        return {
+            run(graph, feeds, progress, done) {
+                pending = done;
+                worker.onmessage = ({data}) => {
+                    if (data.progress !== undefined) progress(data.progress);
+                    else finish(data);
+                };
+                worker.postMessage({graph, feeds});
+            },
+            close() {
+                worker.terminate();
+                queueMicrotask(() => finish({error: 'Cancelled'}));
+            }
+        };
+    }
+};
