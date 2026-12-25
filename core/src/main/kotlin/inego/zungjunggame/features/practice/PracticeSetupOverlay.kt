@@ -52,7 +52,7 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             generating && (it is PracticeGenerationProgress.Downloading || it is PracticeGenerationProgress.Starting)
         }
         val picks = draft.goals.patterns.mapTo(mutableSetOf()) { patternCellKey(it, draft.goals.count(it)) }
-        val layout = PatternSheetLayout(frame, PatternCatalog.SUPPORTED, draft.goals.targetPoints)
+        val layout = PatternSheetLayout(frame, PatternCatalog.SUPPORTED, draft.goals.targetPoints, disabled)
         val gap = px(10f)
         val bar = layout.bar
         val rowStep = bar + px(4f)

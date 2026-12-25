@@ -239,3 +239,34 @@ tasks.register('verifyPracticeReplay', JavaExec) {
   mainClass = 'inego.zungjunggame.engine.PracticeReplayParity'
   args rootProject.file('../zj-nn/rust/tests/fixtures/practice').absolutePath
 }
+
+// The catalog compiler uses the real engine, but never ships with the game.
+sourceSets {
+  practiceCompiler {
+    java.srcDir 'tools/practice'
+    compileClasspath += main.output + configurations.compileClasspath
+    runtimeClasspath += output + compileClasspath
+  }
+}
+
+def practiceCatalog = file('src/main/resources/practice.catalog')
+def practiceInputs = fileTree('src/main/kotlin/inego/zungjunggame/engine') {
+  include 'Scoring*.kt', 'HuCheck.kt', 'Pattern*.kt', 'SeatWinds.kt', 'Tiles.kt'
+}
+
+['generatePracticeCatalog', 'verifyPracticeCatalog'].each { taskName ->
+  tasks.register(taskName, JavaExec) {
+    def verify = taskName == 'verifyPracticeCatalog'
+    group = verify ? 'verification' : 'build'
+    description = verify ? 'Check the committed practice catalog against the scorer.' :
+        'Rebuild practice masks and winning hand templates.'
+    classpath = sourceSets.practiceCompiler.runtimeClasspath
+    mainClass = 'PracticeCatalogGenerator'
+    maxHeapSize = '768m'
+    inputs.files(practiceInputs)
+    if (verify) inputs.file(practiceCatalog)
+    args practiceCatalog, verify ? 'verify' : 'generate'
+    args practiceInputs.files.sort { it.name }
+  }
+}
+tasks.named('check') { dependsOn 'verifyPracticeCatalog' }
