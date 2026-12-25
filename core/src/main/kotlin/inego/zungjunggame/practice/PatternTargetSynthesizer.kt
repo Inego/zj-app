@@ -5,7 +5,6 @@ import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.engine.Scoring
 import inego.zungjunggame.engine.SeatWinds
-import inego.zungjunggame.engine.Tiles
 import kotlin.random.Random
 
 class PatternSynthesisException(message: String) : Exception(message)
@@ -13,15 +12,10 @@ class PatternSynthesisException(message: String) : Exception(message)
 /**
  * Constructive synthesizer of winning terminal hands X (Task 3.1).
  *
- * Hands are built set-by-set (mandatory pattern skeletons first, then
- * constraint-guided free sets/pair under 4-copy conservation), never by
- * rejection-sampling raw tile multisets. Every candidate is ground-truth
+ * Regular hands use scorer-derived catalog templates. Every candidate is
  * checked with [Scoring.computeHandScoreDetails] against the required
  * patterns and their minimum counts before a [PracticeRequest] is
- * emitted. Terminal shape defaults to a 14-tile self-draw (phase
- * after_draw; after_supplement when a concealed kong was just declared),
- * except NINE_GATES, emitted as a 13-tile discard-win so every legal wait
- * completes it.
+ * emitted. Discard targets reserve the exact winning tile in history.
  */
 object PatternTargetSynthesizer {
 
@@ -62,7 +56,8 @@ object PatternTargetSynthesizer {
                 throw PatternSynthesisException("invalid combo: ${validation.reason}")
             ComboValidation.Valid -> Unit
         }
-        repeat(MAX_CONSTRUCTIONS) {
+        val templates by lazy { PracticeCompatibility.candidates(goals, rng) }
+        repeat(MAX_CONSTRUCTIONS) { attempt ->
             val built = when {
                 PatternIds.THIRTEEN_TERMINALS in patterns ->
                     tryThirteenTerminals(patterns, difficulty, playerSeat, dealer, allowChickenHands, rng)
@@ -70,7 +65,11 @@ object PatternTargetSynthesizer {
                     trySevenPairs(patterns, difficulty, playerSeat, dealer, allowChickenHands, rng)
                 PatternIds.NINE_GATES in patterns ->
                     tryNineGates(patterns, difficulty, playerSeat, dealer, allowChickenHands, rng)
-                else -> tryRegular(goals, difficulty, playerSeat, dealer, allowChickenHands, rng)
+                attempt / 2 >= templates.size -> throw PatternSynthesisException("catalog exhausted for $goals")
+                else -> fromTemplate(
+                    templates[attempt / 2], goals, difficulty, playerSeat, dealer,
+                    allowChickenHands, rng, vary = attempt % 2 == 0,
+                )
             }
             if (built != null) return built
         }
@@ -209,7 +208,11 @@ object PatternTargetSynthesizer {
         val types: List<Int> = when {
             PatternIds.PURE_ONE_SUIT in patterns && PatternIds.NO_TERMINALS in patterns -> {
                 val suit = rng.nextInt(3)
-                (1..7).map { suit * 9 + it }.shuffled(rng).take(7)
+                (1..7).map { suit * 9 + it }.flatMap { listOf(it, it) }.shuffled(rng).take(7)
+            }
+            PatternIds.MIXED_ONE_SUIT in patterns && PatternIds.MIXED_GREATER_TERMINALS in patterns -> {
+                val base = rng.nextInt(3) * 9
+                listOf(base, base + 8) + (27..33).shuffled(rng).take(5)
             }
             PatternIds.PURE_ONE_SUIT in patterns -> {
                 val suit = rng.nextInt(3)
@@ -233,7 +236,7 @@ object PatternTargetSynthesizer {
             }
             else -> (0..33).shuffled(rng).take(7)
         }
-        if (types.size != 7 || types.distinct().size != 7) return null
+        if (types.size != 7 || types.groupingBy { it }.eachCount().values.any { it > 2 }) return null
         val concealed = types.flatMap { listOf(it, it) }.sorted()
         val wt = groundTruthWinningTile(
             PracticeGoals(patterns), playerSeat, dealer, allowChickenHands, concealed, emptyList(),
@@ -274,398 +277,91 @@ object PatternTargetSynthesizer {
         )
     }
 
-    // ------------------------------------------------------------ regular builder
-
-    private sealed interface SetSpec {
-        val tiles: List<Int>
-        data class Chow(val base: Int) : SetSpec {
-            override val tiles: List<Int> get() = listOf(base, base + 1, base + 2)
-        }
-        data class Triplet(val tile: Int) : SetSpec {
-            override val tiles: List<Int> get() = listOf(tile, tile, tile)
-        }
-    }
-
-    private fun tryRegular(
-        goals: PracticeGoals, difficulty: PracticeDifficulty, playerSeat: Int, dealer: Int,
-        allowChickenHands: Boolean, rng: Random,
+    // A catalog row contains four meld codes followed by eyes, kong and
+    // exposure bitsets, and the winning discard (-1 for a draw).
+    private fun fromTemplate(
+        template: PracticeCompatibility.Template, goals: PracticeGoals, difficulty: PracticeDifficulty,
+        playerSeat: Int, dealer: Int, allowChickenHands: Boolean, rng: Random, vary: Boolean,
     ): SynthesizedTarget? {
-        val patterns = goals.patterns
-        fun has(id: String) = id in patterns
-
-        val suitFixed: Int? = when {
-            has(PatternIds.PURE_ONE_SUIT) || has(PatternIds.MIXED_ONE_SUIT) -> rng.nextInt(3)
-            else -> null
-        }
-        val lesser = has(PatternIds.MIXED_LESSER_TERMINALS) || has(PatternIds.PURE_LESSER_TERMINALS)
-        val greater = has(PatternIds.MIXED_GREATER_TERMINALS) || has(PatternIds.PURE_GREATER_TERMINALS)
-        val pureTerminalDomain = has(PatternIds.PURE_LESSER_TERMINALS) || has(PatternIds.PURE_GREATER_TERMINALS)
-
-        fun isTerminalTile(tile: Int) = tile < 27 && (tile % 9 == 0 || tile % 9 == 8)
-        fun tileDomainOk(tile: Int): Boolean {
-            if (has(PatternIds.ALL_HONORS)) return tile >= 27
-            if (pureTerminalDomain) {
-                if (!isTerminalTile(tile)) return false
-            } else if (lesser || greater) {
-                if (!(tile >= 27 || isTerminalTile(tile))) return false
-            }
-            if (has(PatternIds.PURE_ONE_SUIT)) {
-                if (tile >= 27 || tile / 9 != suitFixed) return false
-            }
-            if (has(PatternIds.MIXED_ONE_SUIT)) {
-                if (tile < 27 && tile / 9 != suitFixed) return false
-            }
-            if (has(PatternIds.NO_TERMINALS)) {
-                if (tile >= 27 || tile % 9 !in 1..7) return false
-            }
-            return true
-        }
-        fun chowDomainOk(base: Int): Boolean {
-            if (base < 0 || base > 26 || base % 9 > 6) return false
-            // Lesser-terminals chows are exactly 123/789; their middle tiles
-            // are simples, so the terminal-or-honor restriction that governs
-            // triplet/pair tiles must not be applied per chow tile.
-            if (lesser && base % 9 != 0 && base % 9 != 6) return false
-            if (greater) return false
-            if (has(PatternIds.ALL_HONORS)) return false
-            if ((has(PatternIds.PURE_ONE_SUIT) || has(PatternIds.MIXED_ONE_SUIT)) && base / 9 != suitFixed) return false
-            if (has(PatternIds.NO_TERMINALS) && base % 9 !in 1..5) return false
-            return true
-        }
-
-        val counts = IntArray(NUM_TILE_TYPES)
-        val sets = mutableListOf<SetSpec>()
-        var pairFixed: Int? = null
-        var pairNonWind = false
-        var identicalBase = -1
-        var consecutiveSuit = -1
-        var consecutiveStart = -1
-
-        fun addSet(spec: SetSpec): Boolean {
-            if (sets.size >= 4) return false
-            val need = spec.tiles.groupingBy { it }.eachCount()
-            for ((tile, n) in need) if (counts[tile] + n > 4) return false
-            for ((tile, n) in need) counts[tile] += n
-            sets += spec
-            return true
-        }
-        fun chowBases(): List<Int> = (0..26).filter { it % 9 <= 6 && chowDomainOk(it) }
-        fun tripletTiles(): List<Int> = (0..33).filter { tileDomainOk(it) }
-
-        // --- mandatory skeletons ---
-        if (has(PatternIds.NINE_TILE_STRAIGHT)) {
-            val suit = suitFixed ?: rng.nextInt(3)
-            for (offset in listOf(0, 3, 6)) {
-                if (!addSet(SetSpec.Chow(suit * 9 + offset))) return null
-            }
-        }
-        if (has(PatternIds.THREE_SIMILAR_SEQUENCES)) {
-            val ranks = (0..6).filter { r -> chowDomainOk(r) && chowDomainOk(9 + r) && chowDomainOk(18 + r) }
-            if (ranks.isEmpty()) return null
-            val r = ranks[rng.nextInt(ranks.size)]
-            for (suit in 0..2) if (!addSet(SetSpec.Chow(suit * 9 + r))) return null
-        }
-        val identicalStartIndex = sets.size
-        when {
-            has(PatternIds.TWO_IDENTICAL_SEQUENCES) -> {
-                val existing = sets.filterIsInstance<SetSpec.Chow>().map { it.base }
-                val base = if (existing.isNotEmpty()) existing[rng.nextInt(existing.size)]
-                else {
-                    val bases = chowBases()
-                    if (bases.isEmpty()) return null
-                    bases[rng.nextInt(bases.size)]
-                }
-                identicalBase = base
-                if (!addSet(SetSpec.Chow(base)) || !addSet(SetSpec.Chow(base))) return null
-            }
-            has(PatternIds.TWO_IDENTICAL_SEQUENCES_TWICE) -> {
-                val bases = chowBases().shuffled(rng)
-                if (bases.size < 2) return null
-                val a = bases[0]; val b = bases[1]
-                identicalBase = a
-                if (!addSet(SetSpec.Chow(a)) || !addSet(SetSpec.Chow(a)) ||
-                    !addSet(SetSpec.Chow(b)) || !addSet(SetSpec.Chow(b))
-                ) return null
-            }
-            has(PatternIds.THREE_IDENTICAL_SEQUENCES) -> {
-                val bases = chowBases()
-                if (bases.isEmpty()) return null
-                identicalBase = bases[rng.nextInt(bases.size)]
-                repeat(3) { if (!addSet(SetSpec.Chow(identicalBase))) return null }
-            }
-            has(PatternIds.FOUR_IDENTICAL_SEQUENCES) -> {
-                val bases = chowBases()
-                if (bases.isEmpty()) return null
-                identicalBase = bases[rng.nextInt(bases.size)]
-                repeat(4) { if (!addSet(SetSpec.Chow(identicalBase))) return null }
-            }
-        }
-        if (has(PatternIds.SMALL_THREE_SIMILAR_TRIPLETS) || has(PatternIds.THREE_SIMILAR_TRIPLETS)) {
-            val ranks = (0..8).filter { r -> (0..2).all { suit -> tileDomainOk(suit * 9 + r) } }
-            if (ranks.isEmpty()) return null
-            val r = ranks[rng.nextInt(ranks.size)]
-            if (has(PatternIds.THREE_SIMILAR_TRIPLETS)) {
-                for (suit in 0..2) if (!addSet(SetSpec.Triplet(suit * 9 + r))) return null
-            } else {
-                val suits = (0..2).shuffled(rng)
-                if (!addSet(SetSpec.Triplet(suits[0] * 9 + r)) ||
-                    !addSet(SetSpec.Triplet(suits[1] * 9 + r))
-                ) return null
-                pairFixed = suits[2] * 9 + r
-            }
-        }
-        if (has(PatternIds.THREE_CONSECUTIVE_TRIPLETS) || has(PatternIds.FOUR_CONSECUTIVE_TRIPLETS)) {
-            val count = if (has(PatternIds.FOUR_CONSECUTIVE_TRIPLETS)) 4 else 3
-            val suits = listOfNotNull(suitFixed).ifEmpty { (0..2).toList() }
-            val options = suits.flatMap { suit ->
-                (0..(9 - count)).map { start -> suit to start }
-            }.filter { (suit, start) -> (0 until count).all { tileDomainOk(suit * 9 + start + it) } }
-            if (options.isEmpty()) return null
-            val (suit, start) = options[rng.nextInt(options.size)]
-            consecutiveSuit = suit
-            consecutiveStart = start
-            for (i in 0 until count) if (!addSet(SetSpec.Triplet(suit * 9 + start + i))) return null
-        }
-        if (has(PatternIds.SMALL_THREE_DRAGONS) || has(PatternIds.BIG_THREE_DRAGONS)) {
-            val dragons = listOf(31, 32, 33).shuffled(rng)
-            if (has(PatternIds.BIG_THREE_DRAGONS)) {
-                for (d in dragons) if (!addSet(SetSpec.Triplet(d))) return null
-            } else {
-                if (!addSet(SetSpec.Triplet(dragons[0])) || !addSet(SetSpec.Triplet(dragons[1]))) return null
-                pairFixed = dragons[2]
-            }
-        }
         val seatWind = SeatWinds.tileForPlayer(playerSeat, dealer)
-        if (has(PatternIds.SMALL_THREE_WINDS) || has(PatternIds.BIG_THREE_WINDS) ||
-            has(PatternIds.SMALL_FOUR_WINDS) || has(PatternIds.BIG_FOUR_WINDS)
-        ) {
-            val winds = (Tiles.EAST..Tiles.NORTH).shuffled(rng).sortedBy {
-                goals.minimumValueHonors > 0 && it != seatWind
+        fun order(values: List<Int>) = if (vary) values.shuffled(rng) else values
+        val suits = order(listOf(0, 1, 2))
+        val winds = listOf(seatWind) + order((27..30).filter { it != seatWind })
+        val dragons = order(listOf(31, 32, 33))
+        val reflect = vary && rng.nextBoolean()
+        // Vary ranks consistently across suits so similar sets stay aligned.
+        // Keep runs intact, and leave terminal goals at the edges. The scorer
+        // rechecks the transformed arrangement before it becomes a request.
+        val preserveRanks = goals.patterns.any {
+            it == PatternIds.THREE_CONSECUTIVE_TRIPLETS || it == PatternIds.FOUR_CONSECUTIVE_TRIPLETS ||
+                it == PatternIds.NINE_TILE_STRAIGHT || it == PatternIds.MIXED_LESSER_TERMINALS ||
+                it == PatternIds.PURE_LESSER_TERMINALS || it == PatternIds.MIXED_GREATER_TERMINALS ||
+                it == PatternIds.PURE_GREATER_TERMINALS
+        }
+        fun ranks(last: Int): List<Int> {
+            val values = (0..last).toList()
+            if (!vary || preserveRanks) return values
+            if (PatternIds.NO_TERMINALS in goals.patterns) {
+                return listOf(0) + (1 until last).shuffled(rng) + last
             }
-            when {
-                has(PatternIds.BIG_FOUR_WINDS) ->
-                    for (w in winds) if (!addSet(SetSpec.Triplet(w))) return null
-                has(PatternIds.SMALL_FOUR_WINDS) -> {
-                    for (w in winds.take(3)) if (!addSet(SetSpec.Triplet(w))) return null
-                    pairFixed = winds[3]
-                }
-                has(PatternIds.BIG_THREE_WINDS) -> {
-                    for (w in winds.take(3)) if (!addSet(SetSpec.Triplet(w))) return null
-                    pairNonWind = true
-                }
-                else -> {
-                    if (!addSet(SetSpec.Triplet(winds[0])) || !addSet(SetSpec.Triplet(winds[1]))) return null
-                    pairFixed = winds[2]
-                }
-            }
+            return values.shuffled(rng)
         }
-        if (has(PatternIds.ALL_HONORS)) {
-            val honors = (27..33).shuffled(rng).take(4)
-            for (h in honors) if (!addSet(SetSpec.Triplet(h))) return null
+        val setRanks = ranks(8)
+        val chowRanks = ranks(6)
+        fun tile(t: Int): Int = when {
+            t >= 31 -> dragons[t - 31]
+            t >= 27 -> winds[t - 27]
+            else -> suits[t / 9] * 9 + if (reflect) 8 - setRanks[t % 9] else setRanks[t % 9]
         }
-        if (goals.minimumValueHonors > 0) {
-            // Count mandatory sets first. A dragon reserved for the eyes cannot
-            // also be a set. Later kong assignment preserves the same count.
-            val values = listOf(seatWind, Tiles.RED, Tiles.GREEN, Tiles.WHITE)
-            val missing = goals.minimumValueHonors - values.count { counts[it] >= 3 }
-            if (missing > 0) {
-                val candidates = values.filter { counts[it] == 0 && it != pairFixed && tileDomainOk(it) }
-                if (candidates.size < missing) return null
-                for (tile in candidates.shuffled(rng).take(missing)) {
-                    if (!addSet(SetSpec.Triplet(tile))) return null
-                }
-            }
-        }
-
-        // --- free-set planning ---
-        val kongTarget = when {
-            has(PatternIds.ONE_KONG) -> 1
-            has(PatternIds.TWO_KONGS) -> 2
-            has(PatternIds.THREE_KONGS) -> 3
-            has(PatternIds.FOUR_KONGS) -> 4
-            else -> 0
-        }
-        val concealedTierTarget: Int? = when {
-            has(PatternIds.TWO_CONCEALED_TRIPLETS) -> 2
-            has(PatternIds.THREE_CONCEALED_TRIPLETS) -> 3
-            has(PatternIds.FOUR_CONCEALED_TRIPLETS) -> 4
-            else -> null
-        }
-        val concealedHand = has(PatternIds.CONCEALED_HAND)
-        val tripletOnly = has(PatternIds.ALL_TRIPLETS) || greater || has(PatternIds.ALL_HONORS)
-        val chowOnly = has(PatternIds.ALL_SEQUENCES)
-        var minTriplets = kongTarget
-        if (concealedTierTarget != null) minTriplets = maxOf(minTriplets, concealedTierTarget)
-        val exactTriplets: Int? = if (concealedHand && concealedTierTarget != null) concealedTierTarget else null
-
-        fun chowFillOk(base: Int): Boolean {
-            val existing = sets.filterIsInstance<SetSpec.Chow>().count { it.base == base }
-            return when {
-                has(PatternIds.TWO_IDENTICAL_SEQUENCES) -> existing == 0
-                has(PatternIds.THREE_IDENTICAL_SEQUENCES) -> base != identicalBase
-                has(PatternIds.TWO_IDENTICAL_SEQUENCES_TWICE) -> existing == 0
-                else -> true
-            }
-        }
-        fun tripletFillOk(tile: Int): Boolean {
-            if ((has(PatternIds.SMALL_THREE_WINDS) || has(PatternIds.BIG_THREE_WINDS) ||
-                    has(PatternIds.SMALL_FOUR_WINDS) || has(PatternIds.BIG_FOUR_WINDS)) && tile in 27..30
-            ) return false
-            if ((has(PatternIds.SMALL_THREE_DRAGONS) || has(PatternIds.BIG_THREE_DRAGONS)) && tile >= 31) return false
-            if (consecutiveSuit >= 0 && tile / 9 == consecutiveSuit && has(PatternIds.THREE_CONSECUTIVE_TRIPLETS)) {
-                val rank = tile % 9
-                if (rank == consecutiveStart - 1 || rank == consecutiveStart + 3) return false
-            }
-            return true
-        }
-
-        var fillSlot = 0
-        var needsLesserChow = lesser && sets.none { it is SetSpec.Chow }
-        while (sets.size < 4) {
-            val remainingSlots = 4 - sets.size
-            val tripletSetsSoFar = sets.count { it is SetSpec.Triplet }
-            var placed = false
-            var tries = 0
-            while (!placed && tries < 80) {
-                tries++
-                val wantTriplet = when {
-                    tripletOnly -> true
-                    chowOnly -> false
-                    exactTriplets != null -> tripletSetsSoFar < exactTriplets
-                    needsLesserChow && fillSlot == 0 -> false
-                    minTriplets - tripletSetsSoFar >= remainingSlots -> true
-                    else -> rng.nextBoolean()
-                }
-                if (wantTriplet) {
-                    val candidates = tripletTiles().filter { tripletFillOk(it) }.shuffled(rng)
-                    for (tile in candidates) {
-                        if (addSet(SetSpec.Triplet(tile))) { placed = true; break }
-                    }
-                } else {
-                    val candidates = chowBases().filter { chowFillOk(it) }.shuffled(rng)
-                    for (base in candidates) {
-                        if (addSet(SetSpec.Chow(base))) { placed = true; break }
-                    }
-                }
-            }
-            if (!placed) return null
-            if (sets.last() is SetSpec.Chow) needsLesserChow = false
-            fillSlot++
-        }
-        if (lesser && sets.none { it is SetSpec.Chow }) return null
-        if (exactTriplets != null && sets.count { it is SetSpec.Triplet } != exactTriplets) return null
-
-        // --- pair ---
-        val needHonorTile = (has(PatternIds.MIXED_ONE_SUIT) || has(PatternIds.MIXED_LESSER_TERMINALS) ||
-            has(PatternIds.MIXED_GREATER_TERMINALS)) &&
-            sets.flatMap { it.tiles }.none { it >= 27 }
-        val pairTile: Int = if (pairFixed != null) {
-            val fixed = pairFixed
-            if (counts[fixed] + 2 > 4) return null
-            fixed
-        } else {
-            val candidates = (0..33).filter { tile ->
-                tileDomainOk(tile) && counts[tile] + 2 <= 4 &&
-                    (!needHonorTile || tile >= 27) &&
-                    (!pairNonWind || tile !in 27..30)
-            }
-            if (candidates.isEmpty()) return null
-            candidates[rng.nextInt(candidates.size)]
-        }
-        counts[pairTile] += 2
-
-        // --- meld assignment ---
-        val tripletIndices = sets.withIndex().filter { it.value is SetSpec.Triplet }.map { it.index }
-        val kongSafe = tripletIndices.filter { idx ->
-            val tile = (sets[idx] as SetSpec.Triplet).tile
-            counts[tile] == 3 // the fourth copy becomes the kong tile
-        }
-        if (kongSafe.size < kongTarget) return null
-        val kongSets = kongSafe.shuffled(rng).take(kongTarget).toSet()
-        val openPungs = mutableSetOf<Int>()
-        // Kongs are emitted as concealed kongs at an after_supplement
-        // boundary (the canonical post-declaration state): they count as
-        // concealed triplets here. Excess concealed triplets become open
-        // pungs to hit an exact tier target.
-        var concealedTriplets = tripletIndices.size
-        if (concealedTierTarget != null) {
-            while (concealedTriplets > concealedTierTarget) {
-                val convertible = tripletIndices.firstOrNull { it !in kongSets && it !in openPungs }
-                    ?: return null
-                openPungs += convertible
-                concealedTriplets--
-            }
-            if (concealedTriplets != concealedTierTarget) return null
-        }
-
-        // Three identical chows declared as open chow melds: concealed, the
-        // same tiles re-decompose as three consecutive concealed triplets
-        // (135 pts) beating the identical decomposition (130), so Scoring
-        // would drop the 5.1.3 component. As melds they are counted from
-        // openChows regardless of the concealed decomposition. (Not used
-        // under CONCEALED_HAND, where the combo must stay concealed.)
-        val identicalCount = when {
-            has(PatternIds.THREE_IDENTICAL_SEQUENCES) -> 3
-            has(PatternIds.TWO_IDENTICAL_SEQUENCES_TWICE) -> 4
-            has(PatternIds.FOUR_IDENTICAL_SEQUENCES) -> 4
-            has(PatternIds.TWO_IDENTICAL_SEQUENCES) -> 2
-            else -> 0
-        }
-        val openChowIndices: Set<Int> =
-            if (has(PatternIds.THREE_IDENTICAL_SEQUENCES) && !concealedHand) {
-                (identicalStartIndex until identicalStartIndex + identicalCount).toSet()
-            } else emptySet()
-
-        val concealedTiles = mutableListOf<Int>()
+        val concealed = mutableListOf(tile(template.eyes), tile(template.eyes))
         val melds = mutableListOf<RequestMeld>()
-        var anyConcealedKong = false
-        sets.forEachIndexed { idx, spec ->
-            when (spec) {
-                is SetSpec.Chow -> {
-                    if (idx in openChowIndices) {
-                        // Open melds must carry a concrete `from`: a null
-                        // from makes CompletionTemplate's meld_from mask
-                        // all-false ("empty mask for meld_from") and Stage 1
-                        // can never complete. Chows are claimed from the
-                        // left-hand player; order is the meld slot index.
-                        melds += RequestMeld(
-                            "chow", spec.tiles, spec.tiles[rng.nextInt(spec.tiles.size)],
-                            from = (playerSeat + 3) % 4, order = melds.size,
-                        )
-                    } else {
-                        concealedTiles += spec.tiles
-                    }
-                }
-                is SetSpec.Triplet -> {
-                    val t = spec.tile
-                    if (idx in kongSets) {
-                        anyConcealedKong = true
-                        melds += RequestMeld(
-                            "concealed_kong", List(4) { t }, claimed = null, from = null, order = melds.size,
-                        )
-                    } else if (idx in openPungs) {
-                        val from = (playerSeat + 1 + rng.nextInt(3)) % 4
-                        melds += RequestMeld("pung", List(3) { t }, t, from = from, order = melds.size)
-                    } else {
-                        concealedTiles += spec.tiles
-                    }
-                }
+        val left = (playerSeat + 3) % 4
+        for (i in 0..3) {
+            val code = template.melds[i]
+            val kong = template.kongs and (1 shl i) != 0
+            val open = template.exposed and (1 shl i) != 0
+            val chow = code >= 34
+            val tiles = if (chow) {
+                val rank = chowRanks[(code - 34) % 7]
+                val base = suits[(code - 34) / 7] * 9 + if (reflect) 6 - rank else rank
+                List(3) { base + it }
+            } else List(if (kong) 4 else 3) { tile(code) }
+            if (!open && !kong) {
+                concealed.addAll(tiles)
+                continue
             }
+            val kind = when {
+                chow -> "chow"
+                !open -> "concealed_kong"
+                kong -> "kong"
+                else -> "pung"
+            }
+            val from = when {
+                !open -> null
+                chow -> left
+                else -> (playerSeat + rng.nextInt(1, 4)) % 4
+            }
+            melds += RequestMeld(kind, tiles, if (open) tiles.random(rng) else null, from)
         }
-        concealedTiles += pairTile
-        concealedTiles += pairTile
-
-        val phase = if (anyConcealedKong) "after_supplement" else "after_draw"
-        val sortedConcealed = concealedTiles.sorted()
-        val wt = groundTruthWinningTile(
-            goals, playerSeat, dealer, allowChickenHands, sortedConcealed, melds,
-            discardWin = false, winCandidates = sortedConcealed,
+        // Reverse decoding of a supplement starts with the last declared kong.
+        val ordered = melds.shuffled(rng).sortedBy { "kong" in it.kind }.mapIndexed { i, m -> m.copy(order = i) }
+        val discard = template.discard?.let(::tile)
+        val counts = IntArray(NUM_TILE_TYPES)
+        for (t in concealed) if (++counts[t] > 4) return null
+        for (meld in melds) for (t in meld.tiles) if (++counts[t] > 4) return null
+        if (discard != null && !concealed.remove(discard)) return null
+        concealed.sort()
+        val phase = template.phase
+        val win = groundTruthWinningTile(
+            goals, playerSeat, dealer, allowChickenHands, concealed, ordered,
+            discard != null, discard?.let { listOf(it) } ?: concealed,
         ) ?: return null
+        val request = buildRequest(
+            goals.patterns, difficulty, playerSeat, dealer, allowChickenHands, concealed, ordered,
+            phase, discard?.let { left }, discard?.let { listOf(HistoryEvent(left, it)) }.orEmpty(),
+        )
         return SynthesizedTarget(
-            request = buildRequest(patterns, difficulty, playerSeat, dealer, allowChickenHands, sortedConcealed, melds, phase, null),
-            patterns = patterns, playerSeat = playerSeat, dealer = dealer,
-            concealed = sortedConcealed, melds = melds, phase = phase,
-            discardWin = false, winningTile = wt,
+            request, goals.patterns, playerSeat, dealer, concealed, ordered, phase, discard != null, win,
         )
     }
 }

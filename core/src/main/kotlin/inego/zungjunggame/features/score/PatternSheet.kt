@@ -68,7 +68,7 @@ open class PatternSheet : GestureSurface<Float?> {
             for (r in plan.rules) rule(r, sectionRule)
             for (cell in plan.cells) {
                 if (!cell.rect.intersects(v)) continue
-                val muted = cell.id in disabled
+                val muted = cell.groupDisabled || cell.id in disabled
                 val hover = !muted && body.hitsContent(x, y) && cell.rect.contains(x, y)
                 drawCell(batch, cell, cell.id in selected, muted, hover, total == null)
             }
@@ -105,7 +105,7 @@ open class PatternSheet : GestureSurface<Float?> {
         val cy = r.centerY
         if (cell.id == null) {
             FittedLabel.draw(batch, Fonts.smallBold, cell.name, r.left + px(4f), cy,
-                r.width - px(4f), AppPalette.groupLabelInk)
+                r.width - px(4f), if (muted) AppPalette.inkInert else AppPalette.groupLabelInk)
             return
         }
         val ink = when {

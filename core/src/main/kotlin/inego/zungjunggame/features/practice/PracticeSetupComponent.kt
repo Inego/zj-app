@@ -4,7 +4,7 @@ import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.OrthographicCamera
 import inego.zungjunggame.engine.PatternIds
 import inego.zungjunggame.features.score.patternCellKey
-import inego.zungjunggame.practice.ComboValidation
+import inego.zungjunggame.practice.PracticeCompatibility
 import inego.zungjunggame.practice.PatternCatalog
 import inego.zungjunggame.practice.PracticeGoals
 import inego.zungjunggame.ui.Canvas
@@ -52,6 +52,7 @@ class PracticeSetupComponent(
         val status = generation()
         val actions = mutableMapOf<String, ComponentAction>()
         val goals = draft.goals
+        val availability = PracticeCompatibility.Availability(goals)
         var conflict: String? = null
         val blocked = mutableSetOf<String>()
         fun edit(key: String, next: PracticeSetupState) {
@@ -63,10 +64,9 @@ class PracticeSetupComponent(
             for (count in counts) {
                 val key = patternCellKey(id, count)
                 val next = PatternCatalog.toggle(goals, id, count)
-                val validation = PatternCatalog.validateCombo(next)
-                if (goals.count(id) != count && validation is ComboValidation.Invalid) {
+                if (goals.count(id) != count && !availability.allowsToggle(next)) {
                     blocked.add(key)
-                    if (draft.blocked == key) conflict = validation.reason
+                    if (draft.blocked == key) conflict = PatternCatalog.CONFLICT
                     edit(key, draft.copy(blocked = key))
                 } else {
                     edit(key, draft.copy(goals = next, blocked = null))
@@ -81,7 +81,7 @@ class PracticeSetupComponent(
         edit("chicken", draft.copy(allowChickenHands = !draft.allowChickenHands))
         edit("fast", draft.copy(fastBots = !draft.fastBots))
         if (!status.generating && status.unavailableReason == null &&
-            PatternCatalog.validateCombo(goals) is ComboValidation.Valid
+            availability.canStart
         ) actions["start"] = ComponentAction(PracticeSetupActions.START)
         else blocked.add("start")
         actions["close"] = ComponentAction(PracticeSetupActions.CANCEL)

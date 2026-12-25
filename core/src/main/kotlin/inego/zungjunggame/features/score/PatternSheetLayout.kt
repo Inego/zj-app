@@ -77,7 +77,7 @@ private val secondColumn = listOf(
 
 internal data class SheetCell(
     val id: String?, val name: String, val points: String, val rect: Rect,
-    val dotBefore: Boolean = false,
+    val dotBefore: Boolean = false, val groupDisabled: Boolean = false,
 )
 
 internal data class SheetPlan(
@@ -104,7 +104,10 @@ internal data class SheetPlan(
 
 /** Measure once in reading order. A column's width and row breaks are independent
  * of selection, scroll position and the number of digits in the target. */
-internal class PatternSheetLayout(frame: Frame, private val ids: Set<String>, private val total: Int? = null) {
+internal class PatternSheetLayout(
+    frame: Frame, private val ids: Set<String>, private val total: Int? = null,
+    private val disabled: Set<String> = emptySet(),
+) {
     init { Fonts.ensureCreated() }
 
     private val practice = total != null
@@ -152,7 +155,8 @@ internal class PatternSheetLayout(frame: Frame, private val ids: Set<String>, pr
                     if (x > 0f && x + w > limit) newline()
                     // Vertical units are line indices until we know how much height is available.
                     val r = Rect(x, col.lines, w, height)
-                    col.cells.add(SheetCell(id, name, score, r, afterScore))
+                    val groupDisabled = id == null && entries.all { patternCellKey(it.id, it.count) in disabled }
+                    col.cells.add(SheetCell(id, name, score, r, afterScore, groupDisabled))
                     col.width = maxOf(col.width, r.right)
                     afterScore = id != null
                     x = r.right + if (afterScore) gap else px(10f)

@@ -173,31 +173,22 @@ class PracticeExerciseSession(
         val buf = state.enumerateChoicesInto(choiceBuffer)
         if (!isPlayerDecision(buf)) return null
         val legal = buf.asList()
+        // A reverse-generated line can reach the requested win before its cut.
+        // Never recommend a move that commitPlayerChoice counts as a missed win.
+        val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
+        if (hu != null && PracticeGoalGuard.huSatisfiesGoals(state, goals, playerSeat)) return hu
         return when (state.decisionType) {
             DecisionType.ActOnHand -> {
-                val ev = referenceEvents.getOrNull(refIndex) as? ActRevEvent
-                if (ev != null && ev.seat == playerSeat) {
-                    canonicalize(Choice(ChoiceKind.valueOf(ev.choiceKind), ev.payload), legal)
-                } else if (ev == null) {
-                    // Reference exhausted: generated traces end at the cut
-                    // boundary, so the winning declaration itself is implied.
-                    val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
-                    if (hu != null && PracticeGoalGuard.huSatisfiesGoals(state, goals, playerSeat)) hu else null
-                } else {
-                    null
-                }
+                val ev = referenceEvents.getOrNull(refIndex) as? ActRevEvent ?: return null
+                if (ev.seat != playerSeat) return null
+                canonicalize(Choice(ChoiceKind.valueOf(ev.choiceKind), ev.payload), legal)
             }
             DecisionType.ReactToDiscard -> {
                 ensureReactLoaded()
-                val bids = refReactBids
-                if (bids != null) {
-                    val bid = bids.getOrNull(playerSeat)
-                    val expected = bid?.let { Choice(ChoiceKind.valueOf(it.kind), it.payload) } ?: Choice.pass()
-                    canonicalize(expected, legal)
-                } else {
-                    val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
-                    if (hu != null && PracticeGoalGuard.huSatisfiesGoals(state, goals, playerSeat)) hu else null
-                }
+                val bids = refReactBids ?: return null
+                val bid = bids.getOrNull(playerSeat)
+                val expected = bid?.let { Choice(ChoiceKind.valueOf(it.kind), it.payload) } ?: Choice.pass()
+                canonicalize(expected, legal)
             }
         }
     }
