@@ -104,6 +104,7 @@ class TutorialCoachComponent(
             pointerWorldY = c.pointerY,
             liveFocus = tutorialCoachLiveFocus(values, regions),
             handPointerActive = handPointer,
+            titleInHeader = frame.hasTutorialHeaderTitle(),
         )
     }
 }

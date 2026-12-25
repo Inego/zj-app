@@ -53,7 +53,7 @@ sealed interface TutorialShellVerdict {
  * top-right **menu** after the lesson content, so it floats over every beat;
  * Esc, system back, or the touch empty-felt tap remain accelerators. Reference
  * keeps its × because it sits over a session.
- * No top title band — content uses the full shell height under safe-area padding.
+ * The felt fills the panel. The lesson ends at the inner edge of the buttons.
  *
  * Hosts draw lesson content through the shell's published `Layout.space`, so
  * table/coach/quiz lay out in content-local coordinates (0..[contentW] ×
@@ -89,8 +89,8 @@ data class TutorialShellGeometry(
      * viewport stays [content]; these points are withheld from it.
      */
     val reserved: List<Rect> = emptyList(),
-    /** The top-right menu control, in screen space; null while the shell is inactive. */
-    val menu: Rect? = null,
+    /** Bounds of the menu and coin in screen space, null while the shell is inactive. */
+    val menuBounds: Rect? = null,
 )
 
 class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
@@ -99,6 +99,7 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
     /** The context's game-menu control; painted over the lesson in every beat. */
     private val coinButton = CloseButton(CloseButton.Style.Coin)
     private val menuButton = CloseButton(CloseButton.Style.Menu)
+    private var menuBounds: Rect? = null
 
     /** True while a tutorial lesson session is hosted. */
     var active: Boolean = false
@@ -173,8 +174,11 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
      * pipeline's, and the widget's own [onPointerDown] answer.
      */
     fun hitTestsChrome(worldX: Float, worldY: Float): Boolean {
-        return active && (tocColumn.hitsColumn(worldX, worldY) || coinButton.contains(worldX, worldY) || menuButton.contains(worldX, worldY))
+        return active && (hitsButton(worldX, worldY) || tocColumn.hitsColumn(worldX, worldY))
     }
+
+    private fun hitsButton(x: Float, y: Float): Boolean =
+        coinButton.contains(x, y) || menuButton.contains(x, y)
 
     override fun onScroll(amountY: Float, x: Float, y: Float): Boolean {
         if (!active) return false
@@ -195,8 +199,8 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
     }
 
     override fun onPointerDown(x: Float, y: Float): Boolean {
-        if (!active) return false
-        dragOnChrome = tocColumn.onPointerDown(x, y)
+        // Leave button presses to the shell's hit regions even over the drawer scrim.
+        dragOnChrome = active && !hitsButton(x, y) && tocColumn.onPointerDown(x, y)
         return dragOnChrome
     }
 
@@ -244,6 +248,7 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
      */
     fun layout(screenW: Float, screenH: Float) {
         if (!active) {
+            menuBounds = null
             contentLeft = 0f
             contentBottom = 0f
             contentW = screenW
@@ -267,6 +272,13 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
         val bodyLeft = panelLeft
         val bodyW = panelW
 
+        val menu = BoardMenuChrome.panelRect(screenW, screenH, safe)
+        val bounds = BoardMenuChrome.reservation(menu, panelW, panelH)
+        menuBounds = bounds
+        menuButton.layoutAt(menu.left, menu.bottom, menu.width)
+        val coin = BoardMenuChrome.coin(bounds)
+        coinButton.layoutAt(coin.left, coin.bottom, coin.width)
+
         tocColumn.layout(
             panelLeft = panelLeft,
             panelW = panelW,
@@ -276,20 +288,19 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
             bodyH = bodyH,
             screenW = screenW,
             screenH = screenH,
+            topRightChrome = bounds,
         )
         contentLeft = tocColumn.contentLeft
         contentBottom = tocColumn.contentBottom
-        contentW = tocColumn.contentW
-        contentH = tocColumn.contentH
-
-        // One menu control for the whole tutorial context, floating over the
-        // lesson's top-right corner like the board menu in free play. It claims
-        // no band: the lesson keeps the full content zone behind it.
-        val side = BoardMenuChrome.buttonSide()
-        val inset = CloseButton.cornerInset()
-        menuButton.layoutAt(panelLeft + panelW - inset - side, panelBottom + panelH - inset - side, side)
-        val coin = BoardMenuChrome.coin(Rect(menuButton.leftX, menuButton.bottomY, menuButton.side, menuButton.side))
-        coinButton.layoutAt(coin.left, coin.bottom, coin.width)
+        // Give the controls the same clearance from the lesson as from the panel edge.
+        val gap = CloseButton.cornerInset()
+        if (bounds.height > bounds.width) {
+            contentW = (bounds.left - gap - contentLeft).coerceAtLeast(1f)
+            contentH = tocColumn.contentH
+        } else {
+            contentW = tocColumn.contentW
+            contentH = (bounds.bottom - gap - contentBottom).coerceAtLeast(1f)
+        }
     }
 
     /** GL-free snapshot of the shell's rects from the last [layout]. */
@@ -304,16 +315,12 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
         } else {
             null
         }
-        val menu = if (active && menuButton.side > 1f) {
-            Rect(menuButton.leftX, menuButton.bottomY, menuButton.side, menuButton.side)
-        } else {
-            null
-        }
+        val bounds = menuBounds.takeIf { active }
         return TutorialShellGeometry(
             body = body,
             content = content,
-            reserved = tocColumn.pressReservedRects() + listOfNotNull(menu?.let(BoardMenuChrome::reservation)),
-            menu = menu,
+            reserved = tocColumn.pressReservedRects(),
+            menuBounds = bounds,
         )
     }
 
@@ -350,10 +357,8 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
         batch.setColor(AppPalette.panel)
         batch.draw(px, 0f, 0f, screenW, screenH)
         // Content zone is always the green table (board, coach, quiz).
-        if (contentW > 1f && contentH > 1f) {
-            batch.setColor(TableFelt.color)
-            batch.draw(px, contentLeft, contentBottom, contentW, contentH)
-        }
+        batch.setColor(TableFelt.color)
+        batch.draw(px, contentLeft, contentBottom, tocColumn.contentW, tocColumn.contentH)
         batch.setColor(Color.WHITE)
     }
 

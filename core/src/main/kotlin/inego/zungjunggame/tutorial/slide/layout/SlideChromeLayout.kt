@@ -404,8 +404,8 @@ object SlideChromeLayout {
         val titleH = if (titleEmpty) 0f else measureTitleH(titleScale, maxTextW)
         val bodyBaseH = if (bodyEmpty) 0f else measureBodyH(bodyScaleMaxForBeat, maxTextW)
 
-        fun titleGapFor(tScale: Float, hasBody: Boolean): Float {
-            if (!hasBody || titleEmpty) return 0f
+        fun titleGapFor(tScale: Float, hasTitle: Boolean, hasBody: Boolean): Float {
+            if (!hasBody || !hasTitle) return 0f
             val line = titleLineHeight * tScale
             return if (hasTileDiagram) {
                 max(vp.px(if (touch) 12f else 16f), line * 0.45f)
@@ -414,7 +414,7 @@ object SlideChromeLayout {
             }
         }
 
-        val titleGap = titleGapFor(titleScale, hasBody = !bodyEmpty)
+        val titleGap = titleGapFor(titleScale, hasTitle = !titleEmpty, hasBody = !bodyEmpty)
         // The copy band is the tallest title + body in this beat's continuity
         // family, measured by the caller. It deliberately does not depend on the
         // current beat's copy: a short beat reserves the same height as the
@@ -433,7 +433,7 @@ object SlideChromeLayout {
             titleH
         }
         val bandHasBody = !bodyEmpty || copyBandBodyH > 0f
-        val bandGap = titleGapFor(titleScaleMax, hasBody = bandHasBody)
+        val bandGap = titleGapFor(titleScaleMax, hasTitle = copyBandTitleH > 0f, hasBody = bandHasBody)
         val copyNatural = copyBandTitleH + bandGap + copyBandBodyH
 
         // A stacked live board gives the coach at most a quarter of the window;

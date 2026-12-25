@@ -34,15 +34,15 @@ data class TableViewport(
      */
     val bottomReservePx: Float = 0f,
     /**
-     * The square a top-right control (the board menu) floats in, in this table's
+     * The bounds of the top-right menu and coin buttons in this table's
      * coordinates, or null where nothing floats there.
      *
      * The Right seat's column yields to it **horizontally**. Its row runs the
-     * full height of the short edge, past the corner the square occupies; if the
-     * row ended above the square instead, the whole hand would fit-scale to the
+     * full height of the short edge, past the stacked buttons. If the
+     * row ended below them, the whole hand would fit-scale to the
      * shorter span (a waiting hand does not fit what is left of a landscape
      * edge). Moving the column in costs a few dp of felt, which a landscape pane
-     * has. A square that sits in the gutter, or wholly left of the column, moves
+     * has. A stack that sits in the gutter, or wholly left of the column, moves
      * nothing.
      */
     val topRightChrome: Rect? = null,
@@ -50,8 +50,8 @@ data class TableViewport(
      * True when this board paints its top HUD line (the rule badge and the hand
      * counter) — free play and online, never a tutorial board. Only then does a
      * portrait layout reserve the HUD's band below the menu and move the
-     * Opposite seat under it; the tutorial shell has a menu over the board but
-     * no HUD, so reserving a line there would shrink the lesson for nothing.
+     * Opposite seat under it. Tutorial boards receive a pane already clear
+     * of the shell's controls.
      */
     val topHud: Boolean = false,
     /**

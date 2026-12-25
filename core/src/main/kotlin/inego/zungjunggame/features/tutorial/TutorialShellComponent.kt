@@ -8,6 +8,9 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.render.fonts.Fonts
+import inego.zungjunggame.render.ui.CloseButton
+import inego.zungjunggame.render.ui.FittedLabel
+import inego.zungjunggame.runtime.RouteIds
 import inego.zungjunggame.runtime.appModel
 import inego.zungjunggame.ui.Canvas
 import inego.zungjunggame.ui.ComponentAction
@@ -16,6 +19,7 @@ import inego.zungjunggame.ui.Frame
 import inego.zungjunggame.ui.GestureBridge
 import inego.zungjunggame.ui.HitRegions
 import inego.zungjunggame.ui.Layout
+import inego.zungjunggame.ui.Rect
 import inego.zungjunggame.ui.RouteUiActions
 import inego.zungjunggame.ui.SpaceChildren
 import inego.zungjunggame.ui.SpaceProvider
@@ -23,6 +27,22 @@ import inego.zungjunggame.ui.StatePort
 import inego.zungjunggame.ui.Transform
 import inego.zungjunggame.ui.stack.Route
 import inego.zungjunggame.render.ui.AppPalette
+
+private const val HEADER_TITLE = "tutorial.headerTitle"
+private val shellRoute = Route.Layer(RouteIds.TUTORIAL_SHELL).key
+
+/** A title placed by the shell takes no space in the coach or quiz body. */
+internal fun Frame.hasTutorialHeaderTitle(): Boolean =
+    layouts.of(shellRoute)?.regions?.containsKey(HEADER_TITLE) == true
+
+private fun TutorialSnapshot.beatTitle(): String {
+    val key = when {
+        quiz.visible -> quiz.titleKey
+        coach.visible -> coach.titleKey
+        else -> ""
+    }
+    return if (key.isEmpty()) "" else L10n.get(key)
+}
 
 /**
  * The tutorial shell's **chrome, navigation, and composition** (left TOC rail /
@@ -39,10 +59,8 @@ import inego.zungjunggame.render.ui.AppPalette
  * laid out in. They differ because the rail is chrome the shell owns beside the
  * lesson, not part of it, so publishing one rect for both would either put the
  * wheel out of reach of the TOC or lay the lesson out across the whole screen.
- * On a narrow screen the drawer is drawn over that zone, so the space keeps the
- * full viewport and reserves the points the drawer claims. The top-right menu
- * is shell chrome painted after the lesson content, so it floats over the
- * lesson in every beat and takes no band away from it.
+ * The lesson space ends at the menu and coin strip. The compact drawer
+ * overlays that space and reserves the points it claims.
  *
  * **Gesture ownership.** [TutorialShell] owns the press/drag/release state machine
  * (rail and drawer scroll, pull-tab drag, drawer scrim) and reports the lesson a
@@ -99,17 +117,33 @@ class TutorialShellComponent(
         val constraints = frame.constraints
         val geometry = measure(constraints.worldWidth, constraints.worldHeight)
         val hitRegions = HitRegions<ComponentAction>()
-        geometry.menu?.let {
+        val title = headerTitleRect(geometry, frame)
+        geometry.menuBounds?.let {
             hitRegions.add(BoardMenuChrome.coin(it), ComponentAction("patternScores.open"))
-            hitRegions.add(it, ComponentAction(TutorialShellActions.MENU))
+            hitRegions.add(BoardMenuChrome.menu(it), ComponentAction(TutorialShellActions.MENU))
         }
 
         return Layout(
             hitRegions = hitRegions,
             panel = geometry.body,
+            regions = if (title == null) emptyMap() else mapOf(HEADER_TITLE to title),
             scrollable = true,
             space = geometry.content?.let { Transform(it, geometry.reserved) },
         )
+    }
+
+    /** Long translations that would overflow at the readable floor wrap in the lesson. */
+    private fun headerTitleRect(geometry: TutorialShellGeometry, frame: Frame): Rect? {
+        val buttons = geometry.menuBounds ?: return null
+        val content = geometry.content ?: return null
+        if (buttons.height >= buttons.width) return null
+        val title = frame.appModel().tutorial.beatTitle()
+        if (title.isBlank() || '\n' in title) return null
+        val pad = CloseButton.cornerInset()
+        val width = buttons.left - content.left - 2f * pad
+        val font = Fonts.labelActive
+        if (width < Fonts.textWidth(font, title) * Fonts.MIN_FIT_SCALE) return null
+        return Rect(content.left + pad, buttons.bottom, width, buttons.height)
     }
 
     override fun motion(frame: Frame) {
@@ -153,6 +187,18 @@ class TutorialShellComponent(
             )
         }
         children.paint(1)
+        layout.regions[HEADER_TITLE]?.let { slot ->
+            FittedLabel.draw(
+                batch = canvas.batch,
+                font = Fonts.labelActive,
+                text = frame.appModel().tutorial.beatTitle(),
+                left = slot.left,
+                centerY = slot.centerY,
+                maxWidth = slot.width,
+                color = AppPalette.accent,
+                align = FittedLabel.Align.Center,
+            )
+        }
         active.renderChrome(
             batch = canvas.batch,
             camera = camera(),

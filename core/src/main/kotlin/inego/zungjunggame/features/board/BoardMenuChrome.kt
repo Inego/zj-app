@@ -7,6 +7,7 @@ import inego.zungjunggame.render.ui.CloseButton
 import inego.zungjunggame.ui.Rect
 import inego.zungjunggame.ui.stack.SessionKind
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * The board's menu control: the persistent top-right button on a local
@@ -19,20 +20,29 @@ import kotlin.math.max
  * [DefaultBoardMeasure] publishes raises the same [BoardActions.MENU] intent the
  * system-back path reaches.
  *
- * Geometry lives here so the hit region and the painted square cannot disagree,
- * and so the table can reserve the same square without measuring the button
- * itself.
+ * The table reserves the pair's bounds. Paint and hit testing read the same
+ * two squares from opposite corners of those bounds.
  */
 internal object BoardMenuChrome {
-    fun coin(menu: Rect) = menu.copy(left = menu.left - menu.width - CloseButton.siblingGap())
-
-    fun reservation(menu: Rect): Rect {
-        val left = coin(menu).left
-        return Rect(left, menu.bottom, menu.right - left, menu.height)
+    /** Stack along the right edge in landscape and across the top in portrait. */
+    fun reservation(menu: Rect, width: Float, height: Float): Rect {
+        val offset = menu.width + CloseButton.siblingGap()
+        return if (width > height) {
+            menu.copy(bottom = menu.bottom - offset, height = menu.height + offset)
+        } else {
+            menu.copy(left = menu.left - offset, width = menu.width + offset)
+        }
     }
 
-    fun menu(bounds: Rect) = Rect(bounds.right - bounds.height, bounds.bottom, bounds.height, bounds.height)
+    fun menu(bounds: Rect): Rect {
+        val side = min(bounds.width, bounds.height)
+        return Rect(bounds.right - side, bounds.top - side, side, side)
+    }
 
+    fun coin(bounds: Rect): Rect {
+        val side = min(bounds.width, bounds.height)
+        return Rect(bounds.left, bounds.bottom, side, side)
+    }
 
     /**
      * Whether the menu button paints and answers taps on [kind]'s board.
@@ -133,7 +143,7 @@ internal object BoardMenuChrome {
      * Side length: the shared corner-chrome square, with a fingertip floor on a
      * touch profile. Matches the HINT button's touch sizing policy.
      */
-    fun buttonSide(): Float {
+    private fun buttonSide(): Float {
         Fonts.ensureCreated()
         val base = CloseButton.defaultSide()
         return if (InputProfile.detect() == InputProfile.Touch) {

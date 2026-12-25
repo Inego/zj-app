@@ -68,6 +68,7 @@ class TutorialQuizComponent(
             screenH = c.worldHeight,
             pointerWorldX = c.pointerX,
             pointerWorldY = c.pointerY,
+            titleInHeader = frame.hasTutorialHeaderTitle(),
         )
     }
 }
