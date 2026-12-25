@@ -594,11 +594,10 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
         val identityFont = Fonts.label
         val itemFont = Fonts.button
         val title = L10n.get("menu.title")
-        // The local-play card names its context under the title. It covers both
-        // the local menu and the chrome card raised over a running local board,
-        // where the account badge would not mean anything.
+        // Use the same mode names as the main menu.
         val subtitle = when (context) {
             MenuContext.LocalGame -> L10n.get("menu.play_against_bots")
+            MenuContext.Practice -> L10n.get("menu.pattern_practice")
             else -> null
         }
         currentSignedInLabel = if (showIdentity) signedInLabel else null
