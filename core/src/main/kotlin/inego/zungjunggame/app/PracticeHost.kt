@@ -314,7 +314,7 @@ internal class PracticeHost(
     /** The top info row's right-side summary for this frame, or null when no exercise is up. */
     fun topInfo(): PracticeTopInfo? {
         val session = playHost.session ?: return null
-        val targets = if (currentTask?.combos?.size == 1) {
+        val targets = if (currentTask?.combos?.size == 1 || session.status != ExerciseStatus.IN_PROGRESS) {
             PatternCatalog.ALL
                 .filter { it in session.goals.patterns }
                 .joinToString(" · ") { id -> session.goals.targetName(id, short = true) }
