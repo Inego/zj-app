@@ -4,7 +4,7 @@ import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.practice.ExerciseErrorKind
 import inego.zungjunggame.practice.ExerciseStatus
 import inego.zungjunggame.practice.PracticeDeal
-import inego.zungjunggame.practice.PracticeGoals
+import inego.zungjunggame.practice.PracticeTask
 import inego.zungjunggame.practice.RevEvent
 
 /**
@@ -18,11 +18,8 @@ import inego.zungjunggame.practice.RevEvent
 data class PracticeSessionSnapshot(
     val game: GameState,
     val deal: PracticeDeal,
-    val goals: PracticeGoals,
-    val difficultyMin: Int,
-    val difficultyMax: Int,
-    val playerSeat: Int,
-    val fastBots: Boolean,
+    val task: PracticeTask,
+    val comboIndex: Int,
     val referenceEvents: List<RevEvent>,
     val refIndex: Int,
     val onLine: Boolean,
