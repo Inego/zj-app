@@ -19,7 +19,9 @@ data class PracticeGoals(
         else -> 0
     }
 
-    val targetPoints: Int get() = patterns.sumOf { PatternValues.BASE_POINTS.getValue(it) * count(it) }
+    fun pointsFor(id: String): Int = PatternValues.BASE_POINTS.getValue(id) * count(id)
+
+    val targetPoints: Int get() = patterns.sumOf(::pointsFor)
 
     // Use scored components, so listed limits and the scorer's chosen arrangement
     // apply equally to generated hands, actual wins and the results checklist.

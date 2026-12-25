@@ -119,6 +119,8 @@ interface SessionEffects {
 interface PracticeEffects {
     /** Raise the setup card over the current context. */
     fun openSetup()
+    fun pick(index: Int, duplicate: Boolean)
+    fun applyPick()
 
     /** Start generating from the setup route's stored draft. */
     fun startGeneration()

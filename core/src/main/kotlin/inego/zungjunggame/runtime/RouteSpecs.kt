@@ -45,6 +45,7 @@ object RouteSpecs {
         RouteIds.CHANGE_DISPLAY_NAME,
         RouteIds.SPECIAL_KEY,
         RouteIds.PRACTICE_SETUP,
+        RouteIds.PRACTICE_PICKER,
     )
 
     /**
@@ -146,6 +147,7 @@ object RouteSpecs {
         RouteIds.NEW_GAME_SETUP to SetupCardCodec,
         // The practice setup card's combo, difficulty, fast-bots toggle, and body scroll.
         RouteIds.PRACTICE_SETUP to PracticeSetupCodec,
+        RouteIds.PRACTICE_PICKER to PracticeSetupCodec,
         // The unified Online screen: its tab, scroll offset, and the Shadow
         // Ranked draft it holds.
         RouteIds.ONLINE_HUB to OnlineHubCodec,

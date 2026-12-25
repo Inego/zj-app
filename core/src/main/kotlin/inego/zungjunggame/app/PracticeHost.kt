@@ -41,6 +41,7 @@ import kotlin.random.Random
 /** Stack operations the practice host drives (setup modal, board, menu). */
 internal interface PracticeRoutesPort {
     fun openSetup()
+    fun showPicker(open: Boolean) {}
     fun closeSetup()
     fun dismissMenu() {}
     fun showBoard()

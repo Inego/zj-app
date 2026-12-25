@@ -79,6 +79,7 @@ object GameFeatures {
         Route.Overlay(RouteIds.TUTORIAL_QUIZ),
         Route.Layer(RouteIds.TUTORIAL_SHELL),
         Route.Modal(RouteIds.PRACTICE_SETUP),
+        Route.Modal(RouteIds.PRACTICE_PICKER),
     )
 
     /** The [RouteIds] catalog id a route instance corresponds to. */
