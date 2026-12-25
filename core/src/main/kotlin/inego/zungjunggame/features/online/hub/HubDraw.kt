@@ -271,13 +271,6 @@ internal object HubDraw {
     /** Air between a cycle row's label and its value, in design px. */
     private const val CYCLE_GAP_PX = 16f
 
-    /**
-     * Target width of a standalone body link: its ink plus the inset
-     * [Hyperlink.drawCentered] reserves on both sides, so the face is never
-     * shrunk by its own target.
-     */
-    fun linkWidth(label: String): Float = Hyperlink.width(label) + Fonts.px(16f)
-
     /** Height of a standalone body link's row; at least finger-sized. */
     fun linkRowHeight(font: BitmapFont): Float =
         max(Fonts.px(40f), font.lineHeight + Fonts.px(12f))
@@ -341,7 +334,7 @@ internal class HubActionsRow(
     sectionGap: Float,
 ) {
     private val buttonW = HubDraw.buttonWidth(Fonts.buttonBold, label, width)
-    private val linkW = minOf(HubDraw.linkWidth(history), width)
+    private val linkW = minOf(Hyperlink.centeredWidth(history), width)
     private val pairW = buttonW + Fonts.px(16f) + linkW
     private val inline = pairW <= width
     val height = if (inline) max(buttonH, linkH) else buttonH + sectionGap + linkH

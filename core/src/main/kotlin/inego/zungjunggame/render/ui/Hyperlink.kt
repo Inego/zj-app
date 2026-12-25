@@ -86,6 +86,13 @@ object Hyperlink {
     /** Width of [label], through the fallback-aware measure. */
     fun width(label: String): Float = Fonts.textWidth(face(), label)
 
+    private val centeredInset get() = Fonts.px(8f)
+
+    /** Width of a [drawCentered] target at the face's natural size. */
+    fun centeredWidth(label: String): Float = width(label) + 2f * centeredInset
+
+    fun centeredTextWidth(targetWidth: Float): Float = (targetWidth - 2f * centeredInset).coerceAtLeast(1f)
+
     /**
      * Paint [label] left-aligned at [x] sitting on [baseline] (the y-up true
      * baseline, *not* a draw Y).
@@ -148,8 +155,7 @@ object Hyperlink {
         enabled: Boolean = true,
     ) {
         val font = face()
-        val inset = Fonts.px(8f)
-        val available = (rect.width - inset * 2f).coerceAtLeast(1f)
+        val available = centeredTextWidth(rect.width)
         Fonts.withFaceScale(font, Fonts.fitScale(width(label), available)) {
             val textW = width(label)
             draw(

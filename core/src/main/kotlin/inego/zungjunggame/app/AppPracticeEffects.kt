@@ -1,7 +1,10 @@
 package inego.zungjunggame.app
 
 import inego.zungjunggame.features.practice.PracticeSetupCodec
-import inego.zungjunggame.practice.PracticeExerciseSpec
+import inego.zungjunggame.features.practice.PracticeSetupState
+import inego.zungjunggame.features.practice.PracticePage
+import inego.zungjunggame.practice.PracticeGoals
+import inego.zungjunggame.practice.PracticeTask
 import inego.zungjunggame.runtime.RouteIds
 import inego.zungjunggame.runtime.RouteSpecs
 import inego.zungjunggame.ui.RouteUiState
@@ -26,20 +29,46 @@ internal class AppPracticeEffects(
         routes.openSetup()
     }
 
+    private val setup = Route.Modal(RouteIds.PRACTICE_SETUP).key
+    private val picker = Route.Modal(RouteIds.PRACTICE_PICKER).key
+
+    override fun pick(index: Int, duplicate: Boolean) {
+        val parent = routeUiState.read(setup, PracticeSetupCodec) ?: host.setupFallback()
+        val single = parent.page == PracticePage.Home
+        val seed = if (single) parent.goals else parent.working.combos.getOrNull(index) ?: PracticeGoals()
+        val draft = PracticeSetupState(page = PracticePage.Pick, pick = seed,
+            row = if (duplicate) -1 else index)
+        routes.showPicker(true)
+        routeUiState.put(picker, RouteUiValue(PracticeSetupCodec.type, PracticeSetupCodec.encode(draft)))
+    }
+
+    override fun applyPick() {
+        val draft = routeUiState.read(picker, PracticeSetupCodec) ?: return
+        val parent = routeUiState.read(setup, PracticeSetupCodec) ?: host.setupFallback()
+        val next = if (parent.page == PracticePage.Home) parent.copy(goals = draft.pick) else {
+            val items = parent.working.combos
+            val combos = if (draft.row < 0) items + draft.pick
+                else items.mapIndexed { i, old -> if (i == draft.row) draft.pick else old }
+            parent.copy(working = parent.working.copy(combos = combos))
+        }
+        routeUiState.put(setup, RouteUiValue(PracticeSetupCodec.type, PracticeSetupCodec.encode(next)), remember = true)
+        routes.showPicker(false)
+    }
+
     override fun startGeneration() {
         // When the player starts without editing, fall back to the host's setup draft.
         val draft = routeUiState.read(Route.Modal(RouteIds.PRACTICE_SETUP).key, PracticeSetupCodec)
             ?: host.setupFallback()
-        if (draft.goals.patterns.isEmpty()) return
+        if (draft.targets.any { it.patterns.isEmpty() }) return
         clearBlockedFeedback()
         host.startGeneration(
-            PracticeExerciseSpec(
-                goals = draft.goals,
+            PracticeTask(
+                combos = draft.targets,
                 difficulty = draft.difficulty.difficulty,
                 playerSeat = 0,
                 allowChickenHands = draft.allowChickenHands,
+                fastBots = draft.fastBots,
             ),
-            draft.fastBots,
         )
     }
 
@@ -51,6 +80,12 @@ internal class AppPracticeEffects(
         // Dismissing the card mid-generation must stop the worker, or the
         // finished exercise would hijack the screen a moment later.
         host.cancelGeneration()
+        val key = Route.Modal(RouteIds.PRACTICE_SETUP).key
+        val parent = routeUiState.read(key, PracticeSetupCodec)?.back()
+        if (parent != null) {
+            routeUiState.put(key, RouteUiValue(PracticeSetupCodec.type, PracticeSetupCodec.encode(parent)), remember = true)
+            return
+        }
         clearBlockedFeedback()
         routes.closeSetup()
     }

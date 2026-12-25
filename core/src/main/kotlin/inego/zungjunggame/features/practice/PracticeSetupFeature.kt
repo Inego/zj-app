@@ -3,6 +3,7 @@ package inego.zungjunggame.features.practice
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.OrthographicCamera
 import inego.zungjunggame.input.Intent
+import inego.zungjunggame.practice.PatternCatalog
 import inego.zungjunggame.runtime.FeatureRegistry
 import inego.zungjunggame.runtime.RouteActions
 import inego.zungjunggame.runtime.RouteIds
@@ -23,6 +24,25 @@ object PracticeSetupFeature {
         routeUi: RouteUiState = RouteUiState(),
     ) {
         val route = Route.Modal(RouteIds.PRACTICE_SETUP)
+        val picker = Route.Modal(RouteIds.PRACTICE_PICKER)
+        registry.register(
+            routeKey = picker.key,
+            factory = { registered ->
+                PracticeSetupComponent(registered, camera = camera,
+                    state = routeUi.port(picker.key, PracticeSetupCodec),
+                    parent = routeUi.port(route.key, PracticeSetupCodec))
+            },
+            spec = RouteSpecs.specFor(picker),
+            actions = object : RouteActions {
+                override fun back(route: Route) = Intent.PopRoute(picker.key)
+                override fun outside() = Intent.PopRoute(picker.key)
+                override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
+                    PracticeSetupActions.APPLY -> Intent.PracticeApplyPick
+                    PracticeSetupActions.CANCEL -> back(route)
+                    else -> null
+                }
+            },
+        )
         registry.register(
             routeKey = route.key,
             factory = { registered ->
@@ -48,12 +68,16 @@ object PracticeSetupFeature {
  * by the component and deliberately map to no intent.
  */
 object PracticeSetupActions : RouteActions {
+    const val PICK = "practice.pick"
+    const val APPLY = "practice.applyPick"
     const val START = "practice.startGeneration"
     const val CANCEL = "practice.cancelSetup"
 
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
+        PICK -> Intent.PracticePick(action.payload["index"] as Int, action.payload["duplicate"] == true)
         START -> Intent.PracticeStartGeneration
         CANCEL -> Intent.PracticeCloseSetup
+        in PatternCatalog.SUPPORTED -> Intent.OpenReference(action.id)
         else -> null
     }
 

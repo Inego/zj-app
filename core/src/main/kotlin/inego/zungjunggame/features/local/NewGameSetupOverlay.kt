@@ -21,6 +21,7 @@ import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.ui.InfoButton
+import inego.zungjunggame.render.ui.RadioGroup
 import inego.zungjunggame.render.ui.ModelDropdown
 import inego.zungjunggame.render.ui.OverlayChrome
 import inego.zungjunggame.render.ui.OverlayForm
@@ -181,16 +182,6 @@ class NewGameSetupOverlay(
         fun contains(px: Float, py: Float): Boolean =
             px >= left && px <= left + w && py >= bottom && py <= bottom + h
     }
-
-    /** One painted radio row, before it becomes a [Hit]. */
-    private data class RadioRow(
-        val label: String,
-        val selected: Boolean,
-        val kind: HitKind,
-        val roundsValue: Int? = null,
-        val botLevel: BotLevel? = null,
-        val hintMode: HintMode? = null,
-    )
 
     private sealed interface PointerResult {
         /** Start pressed — the draft is the owner's stored value. */
@@ -549,7 +540,7 @@ class NewGameSetupOverlay(
         // heights come from the form's rhythm so the card and its rows agree.
         val rowInset = Fonts.px(40f)
         val roundsW = roundOptions.maxOfOrNull {
-            Fonts.textWidth(sectionFont, roundOptionLabel(it)) + rowInset
+            RadioGroup.width(roundOptionLabel(it))
         } ?: 0f
         val allowChicken = draft.rules.allowChickenHands
         val botLabels = botOptions.map { botOptionLabel(it, allowChicken) }
@@ -642,14 +633,6 @@ class NewGameSetupOverlay(
         val hoverX = body.hoverX(pointerWorldX)
         val hoverY = body.hoverY(pointerWorldY)
 
-        val roundRows = roundOptions.map { rounds ->
-            RadioRow(
-                label = roundOptionLabel(rounds),
-                selected = draft.rules.rounds == rounds,
-                kind = HitKind.RoundsChoice,
-                roundsValue = rounds,
-            )
-        }
         val sectionLabels = buildList {
             add(sectionRounds)
             add(sectionBots)
@@ -668,7 +651,16 @@ class NewGameSetupOverlay(
                     sectionFont.color = Color.WHITE
                 }
                 when (index) {
-                    0 -> drawRadioGroup(roundRows, placement.group, placement.rows, batch, px, hoverX, hoverY)
+                    0 -> {
+                        RadioGroup.drawFrame(batch, px, placement.group)
+                        for ((i, rounds) in roundOptions.withIndex()) {
+                            val rect = placement.rows.getOrNull(i) ?: continue
+                            hits += Hit(HitKind.RoundsChoice, rect.left, rect.bottom, rect.width, rect.height,
+                                roundsValue = rounds)
+                            RadioGroup.drawRow(batch, px, rect, roundOptionLabel(rounds),
+                                draft.rules.rounds == rounds, rect.contains(hoverX, hoverY))
+                        }
+                    }
                     1 -> drawModelPicker(
                         batch, px, placement.group, Picker.Bots, botOptionLabel(draft.botLevel, allowChicken), hoverX, hoverY,
                     )
@@ -814,123 +806,6 @@ class NewGameSetupOverlay(
         val labelW = (rowWidth - checkInset).coerceAtLeast(1f)
         glyphLayout.setText(Fonts.button, label, Color.WHITE, labelW, Align.left, true)
         return max(rhythm.rowH, glyphLayout.height + Fonts.px(10f))
-    }
-
-    /**
-     * Framed exclusive choice: a vertical radio list, painted at the rects the
-     * form measured.
-     */
-    private fun drawRadioGroup(
-        rows: List<RadioRow>,
-        group: Rect,
-        rowRects: List<Rect>,
-        batch: SpriteBatch,
-        px: Texture,
-        pointerWorldX: Float,
-        pointerWorldY: Float,
-    ) {
-        // Group well — recessed frame so options read as one control.
-        OverlayChrome.drawPanel(
-            batch, px, group.left, group.bottom, group.width, group.height,
-            AppPalette.panelDeep,
-            AppPalette.tint(AppPalette.controlRim, 0.50f),
-            OverlayChrome.buttonRimPx(),
-        )
-
-        for ((index, row) in rows.withIndex()) {
-            val rect = rowRects.getOrNull(index) ?: continue
-            drawRadioRow(
-                row = row,
-                batch = batch,
-                px = px,
-                left = rect.left,
-                bottom = rect.bottom,
-                w = rect.width,
-                h = rect.height,
-                pointerX = pointerWorldX,
-                pointerY = pointerWorldY,
-            )
-        }
-    }
-
-    private fun drawRadioRow(
-        row: RadioRow,
-        batch: SpriteBatch,
-        px: Texture,
-        left: Float,
-        bottom: Float,
-        w: Float,
-        h: Float,
-        pointerX: Float,
-        pointerY: Float,
-    ) {
-        hits += Hit(
-            row.kind,
-            left,
-            bottom,
-            w,
-            h,
-            roundsValue = row.roundsValue,
-            botLevel = row.botLevel,
-            hintMode = row.hintMode,
-        )
-        val hovered =
-            !pointerX.isNaN() && !pointerY.isNaN() &&
-                hits.last().contains(pointerX, pointerY)
-        val selected = row.selected
-
-        if (selected || hovered) {
-            val bg = when {
-                selected && hovered -> AppPalette.tint(AppPalette.plateSelectedHover, 0.55f)
-                selected -> AppPalette.tint(AppPalette.plateSelected, 0.45f)
-                else -> AppPalette.tint(AppPalette.plateRaised, 0.45f)
-            }
-            batch.setColor(bg)
-            batch.draw(px, left, bottom, w, h)
-            batch.setColor(Color.WHITE)
-        }
-
-        // Circular radio outline (square approximation — distinct from chicken checkbox).
-        // The disc stays at its nominal size while the row still has room to hold it,
-        // so tightening the shared row pitch does not shrink the control itself.
-        val disc = min(Fonts.px(18f), (h - Fonts.px(6f)).coerceAtLeast(1f))
-        val discLeft = left + Fonts.px(6f)
-        val discBottom = bottom + (h - disc) * 0.5f
-        val outline = max(1.5f, Fonts.px(2f))
-        val rim = when {
-            selected -> AppPalette.tint(AppPalette.accent, 0.95f)
-            hovered -> AppPalette.tint(AppPalette.inkWarm, 0.90f)
-            else -> AppPalette.tint(AppPalette.inkWarm, 0.85f)
-        }
-        UiPlate.drawFrame(batch, px, discLeft, discBottom, disc, disc, rim, outline)
-        if (selected) {
-            val inset = Fonts.px(4f)
-            batch.setColor(AppPalette.accent)
-            batch.draw(
-                px,
-                discLeft + inset,
-                discBottom + inset,
-                disc - inset * 2f,
-                disc - inset * 2f,
-            )
-        }
-        batch.setColor(Color.WHITE)
-
-        val font = Fonts.button
-        val textLeft = discLeft + disc + Fonts.px(14f)
-        FittedLabel.draw(
-            batch = batch,
-            font = font,
-            text = row.label,
-            left = textLeft,
-            centerY = bottom + h * 0.5f,
-            maxWidth = (left + w - textLeft).coerceAtLeast(1f),
-            color = when {
-                selected -> AppPalette.labelInkHover
-                hovered -> AppPalette.ink
-                else -> AppPalette.inkWarm
-            },
-        )
     }
 
     private fun drawCheckRow(

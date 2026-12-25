@@ -75,9 +75,12 @@ private val secondColumn = listOf(
     listOf(row(P.CHICKEN_HAND)),
 )
 
+internal enum class SheetCellKind { Pattern, Radio, ListItem, Link, Separator, Points, Total }
+
 internal data class SheetCell(
     val id: String?, val name: String, val points: String, val rect: Rect,
     val dotBefore: Boolean = false, val groupDisabled: Boolean = false,
+    val kind: SheetCellKind = SheetCellKind.Pattern,
 )
 
 internal data class SheetPlan(
@@ -86,16 +89,25 @@ internal data class SheetPlan(
     val total: Int?, val target: Rect?, val clear: Rect?, val footer: Rect,
     val cells: List<SheetCell>, val rules: List<Rect>, val divider: Rect?,
 ) {
+    companion object {
+        const val CONTROL_RANK = 0
+        private const val PANEL_RANK = 1
+        private val absorb = ComponentAction("patternSheet.absorb")
+    }
+
     fun hits(actions: Map<String, ComponentAction>): Layout {
         val hits = HitRegions<ComponentAction>()
-        actions["close"]?.let { hits.add(close, it) }
-        if (clear != null) actions["clear"]?.let { hits.add(clear, it) }
+        // A miss on an input-owning layer means Outside. Keep disabled controls
+        // and empty space inside the sheet, behind every actionable region.
+        hits.add(panel, absorb, PANEL_RANK)
+        actions["close"]?.let { hits.add(close, it, CONTROL_RANK) }
+        if (clear != null) actions["clear"]?.let { hits.add(clear, it, CONTROL_RANK) }
         for (cell in cells) {
             val action = actions[cell.id] ?: continue
             val r = cell.rect
             val bottom = maxOf(r.bottom, view.bottom)
             val top = minOf(r.top, view.top)
-            if (top > bottom) hits.add(Rect(r.left, bottom, r.width, top - bottom), action)
+            if (top > bottom) hits.add(Rect(r.left, bottom, r.width, top - bottom), action, CONTROL_RANK)
         }
         return Layout(panel = panel, hitRegions = hits, gestureRegions = listOf(view),
             scrollable = true, scrollMaxY = height - view.height, scrollY = scroll)
@@ -181,13 +193,13 @@ internal class PatternSheetLayout(
         return col
     }
 
-    fun place(title: String, offset: Float, footerHeight: Float = 0f): SheetPlan {
+    fun place(title: String, offset: Float, footerHeight: Float = 0f, tabs: Float = 0f, bodyHeight: Float? = null): SheetPlan {
         val clearW = minOf(width / 3, Fonts.textWidth(Fonts.small, L10n.get("sheet.clear")) + px(26f))
         val labelW = Fonts.textWidth(Fonts.small, L10n.get("sheet.total")) + px(9f)
         val targetW = labelW + Fonts.textWidth(Fonts.wallCount, "8888")
         val inline = practice && wide && width >= Fonts.textWidth(Fonts.buttonBold, title) +
             targetW + clearW + bar + gap * 5
-        val header = (if (practice && !inline) 2 * bar else bar) + gap
+        val header = (if (practice && !inline) 2 * bar else bar) + gap + tabs
         val foot = if (footerHeight > 0f) footerHeight + inset else 0f
         val room = (area.height - 2 * inset - header - foot).coerceAtLeast(1f)
         val sectionGap = px(8f)
@@ -195,7 +207,7 @@ internal class PatternSheetLayout(
         fun spacing(col: Column) = 2 * verticalPad + col.breaks.size * sectionGap
         val preferred = columns.minOf { (room - spacing(it)) / it.lines.coerceAtLeast(1f) }
         val line = if (touch) preferred.coerceIn(px(34f), px(38f)) else preferred.coerceIn(px(27f), px(34f))
-        val height = columns.maxOf { it.lines * line + spacing(it) }
+        val height = bodyHeight ?: columns.maxOf { it.lines * line + spacing(it) }
         val viewH = minOf(height, room)
         val w = width + pad + maxOf(pad, VerticalScrollbar.gutterWidth() + px(3f))
         val h = header + viewH + foot + 2 * inset

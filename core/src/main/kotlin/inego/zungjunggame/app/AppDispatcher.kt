@@ -89,6 +89,8 @@ class AppDispatcher(
             Intent.OpenPracticeSetup -> practice?.openSetup() ?: return false
             Intent.PracticeStartGeneration -> practice?.startGeneration() ?: return false
             Intent.PracticeCancelGeneration -> practice?.cancelGeneration() ?: return false
+            is Intent.PracticePick -> practice?.pick(intent.index, intent.duplicate) ?: return false
+            Intent.PracticeApplyPick -> practice?.applyPick() ?: return false
             Intent.PracticeCloseSetup -> practice?.closeSetup() ?: return false
             Intent.PracticeHint -> practice?.hint() ?: return false
             Intent.PracticeNewDeal -> practice?.newDeal() ?: return false

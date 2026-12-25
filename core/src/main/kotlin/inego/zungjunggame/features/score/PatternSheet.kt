@@ -1,5 +1,6 @@
 package inego.zungjunggame.features.score
 
+import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
@@ -51,14 +52,7 @@ open class PatternSheet : GestureSurface<Float?> {
         closeButton.render(batch, pixel, x, y)
         val total = plan.total
         if (total != null && plan.target != null && plan.clear != null) {
-            val r = plan.target
-            val text = L10n.get("sheet.total")
-            val labelW = minOf(Fonts.textWidth(Fonts.small, text),
-                r.width - px(9f) - Fonts.textWidth(Fonts.wallCount, total.toString()))
-            FittedLabel.draw(batch, Fonts.small, text, r.left, r.centerY, labelW, AppPalette.groupLabelInk)
-            val numberLeft = r.left + labelW + px(9f)
-            FittedLabel.draw(batch, Fonts.wallCount, total.toString(), numberLeft, r.centerY,
-                r.right - numberLeft, AppPalette.totalAccent)
+            drawTargetTotal(batch, plan.target, total.toString())
             action(batch, plan.clear, L10n.get("sheet.clear"), plan.clear.contains(x, y), "clear" in disabled)
         }
         rule(Rect(title.left, v.top, plan.footer.width, px(1f)), AppPalette.rim)
@@ -73,6 +67,15 @@ open class PatternSheet : GestureSurface<Float?> {
                 drawCell(batch, cell, cell.id in selected, muted, hover, total == null)
             }
         }
+    }
+
+    private fun drawTargetTotal(batch: SpriteBatch, rect: Rect, points: String, alignRight: Boolean = false) {
+        val label = L10n.get("sheet.total")
+        val numberWidth = Fonts.textWidth(Fonts.wallCount, points)
+        val labelWidth = minOf(Fonts.textWidth(Fonts.small, label), rect.width - px(9f) - numberWidth)
+        FittedLabel.draw(batch, Fonts.small, label, rect.left, rect.centerY, labelWidth, AppPalette.groupLabelInk)
+        val x = if (alignRight) rect.right - numberWidth else rect.left + labelWidth + px(9f)
+        FittedLabel.draw(batch, Fonts.wallCount, points, x, rect.centerY, numberWidth, AppPalette.totalAccent)
     }
 
     protected fun action(batch: SpriteBatch, r: Rect, text: String, hover: Boolean, disabled: Boolean,
@@ -103,6 +106,37 @@ open class PatternSheet : GestureSurface<Float?> {
                          hover: Boolean, links: Boolean) {
         val r = cell.rect
         val cy = r.centerY
+        when (cell.kind) {
+            SheetCellKind.Link -> return Hyperlink.drawCentered(batch, WhitePixel.get(), cell.name, r, hover, !muted)
+            SheetCellKind.Separator -> {
+                FittedLabel.draw(batch, Fonts.small, cell.name, r.left, cy, r.width, AppPalette.inkMuted, FittedLabel.Align.Center)
+                return
+            }
+            SheetCellKind.Points -> {
+                FittedLabel.draw(batch, Fonts.smallBold, cell.points, r.left, cy, r.width, AppPalette.accent, FittedLabel.Align.Right)
+                return
+            }
+            SheetCellKind.Total -> {
+                batch.setColor(AppPalette.rim)
+                batch.draw(WhitePixel.get(), r.left, r.top - px(1f), r.width, px(1f))
+                batch.setColor(Color.WHITE)
+                drawTargetTotal(batch, r, cell.points, alignRight = true)
+                return
+            }
+            SheetCellKind.Radio -> return RadioGroup.drawRow(
+                batch, WhitePixel.get(), r, cell.name, active, hover, cell.points, enabled = !muted,
+            )
+            SheetCellKind.ListItem -> {
+                val align = if (cell.id == null) Align.left else Align.center
+                if (cell.id != null) action(batch, r, "", hover, muted, active)
+                val width = r.width - px(12f)
+                val h = Fonts.wrappedHeight(Fonts.small, cell.name, width, align)
+                Fonts.drawWrapped(batch, Fonts.small, cell.name, r.left + px(6f), cy + h / 2,
+                    width, align, if (active) AppPalette.accent else AppPalette.ink)
+                return
+            }
+            SheetCellKind.Pattern -> Unit
+        }
         if (cell.id == null) {
             FittedLabel.draw(batch, Fonts.smallBold, cell.name, r.left + px(4f), cy,
                 r.width - px(4f), if (muted) AppPalette.inkInert else AppPalette.groupLabelInk)

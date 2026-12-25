@@ -15,6 +15,11 @@ internal fun practiceRoutesPort(router: () -> Router?): PracticeRoutesPort {
     val boardRoute = Route.Layer(RouteIds.PRACTICE_BOARD)
     val gameMenuRoute = Route.Modal(RouteIds.GAME_MENU)
     return object : PracticeRoutesPort {
+        override fun showPicker(open: Boolean) {
+            val picker = Route.Modal(RouteIds.PRACTICE_PICKER)
+            if (open) router()?.push(picker) else router()?.remove(picker.key)
+        }
+
         override fun openSetup() {
             val current = router() ?: return
             // REPLACE shape: the setup card stands in the menu's place, so the
