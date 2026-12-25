@@ -6,9 +6,13 @@ import inego.zungjunggame.practice.BidChoice
 import inego.zungjunggame.practice.ExerciseErrorKind
 import inego.zungjunggame.practice.ExerciseStatus
 import inego.zungjunggame.practice.PracticeDeal
+import inego.zungjunggame.practice.PracticeDifficulty
 import inego.zungjunggame.practice.PracticeGoals
+import inego.zungjunggame.practice.PracticeTask
 import inego.zungjunggame.practice.ReactRevEvent
 import inego.zungjunggame.practice.RevEvent
+import inego.zungjunggame.state.Migration
+import inego.zungjunggame.state.MigrationResult
 import inego.zungjunggame.state.Schema
 import inego.zungjunggame.state.StateKey
 import java.io.ByteArrayInputStream
@@ -26,7 +30,12 @@ import java.io.IOException
  * board restore matches free-play and tutorial hydrate.
  */
 object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
-    override val version: Int = 1
+    override val version: Int = 2
+    override val migrations = listOf(
+        Migration { from, bytes ->
+            decodeOf(bytes, from)?.let { MigrationResult.Migrated(encode(it)) } ?: MigrationResult.Drop
+        },
+    )
 
     private const val MAGIC: Int = 0x5A4A5031 // "ZJP1"
     private const val EVENT_ACT: Int = 1
@@ -46,14 +55,19 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
             for (tile in value.deal.wall) d.writeInt(tile)
             d.writeBoolean(value.deal.allowChickenHands)
 
-            d.writeInt(value.goals.patterns.size)
-            for (pattern in value.goals.patterns) writeUtf(d, pattern)
-            d.writeInt(value.goals.minimumValueHonors)
+            val task = value.task
+            d.writeInt(task.combos.size)
+            d.writeInt(value.comboIndex)
+            for (goals in task.combos) {
+                d.writeInt(goals.patterns.size)
+                for (pattern in goals.patterns) writeUtf(d, pattern)
+                d.writeInt(goals.minimumValueHonors)
+            }
 
-            d.writeInt(value.difficultyMin)
-            d.writeInt(value.difficultyMax)
-            d.writeInt(value.playerSeat)
-            d.writeBoolean(value.fastBots)
+            d.writeInt(task.difficulty.liveRange.first)
+            d.writeInt(task.difficulty.liveRange.last)
+            d.writeInt(task.playerSeat)
+            d.writeBoolean(task.fastBots)
 
             d.writeInt(value.referenceEvents.size)
             for (ev in value.referenceEvents) {
@@ -93,12 +107,14 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
         return out.toByteArray()
     }
 
-    override fun decode(bytes: ByteArray): PracticeSessionSnapshot? {
+    override fun decode(bytes: ByteArray): PracticeSessionSnapshot? = decodeOf(bytes, version)
+
+    private fun decodeOf(bytes: ByteArray, format: Int): PracticeSessionSnapshot? {
         if (bytes.isEmpty()) return null
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { d ->
                 if (d.readInt() != MAGIC) return null
-                if (d.readInt() != version) return null
+                if (d.readInt() != format) return null
                 val game = SessionSnapshotSchema.readGameState(d)
                 SessionSnapshotSchema.readWallCursor(d, game)
 
@@ -110,18 +126,27 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
                 val allowChickenHands = d.readBoolean()
                 val deal = PracticeDeal(wallMode, dealer, wall, allowChickenHands)
 
-                val patternCount = d.readInt()
-                if (patternCount < 0 || patternCount > 128) return null
-                val patterns = LinkedHashSet<String>(patternCount)
-                repeat(patternCount) { patterns += readUtf(d) }
-                val minValueHonors = d.readInt()
-                val goals = PracticeGoals(patterns, minValueHonors)
+                // Version 1 stored a single combo with no count or selection.
+                val comboCount = if (format == 1) 1 else d.readInt()
+                val comboIndex = if (format == 1) 0 else d.readInt()
+                if (comboCount !in 1..(d.available() / 8) || comboIndex !in 0 until comboCount) return null
+                val combos = List(comboCount) {
+                    val patternCount = d.readInt()
+                    if (patternCount !in 0..128) return null
+                    val patterns = LinkedHashSet<String>(patternCount)
+                    repeat(patternCount) { patterns += readUtf(d) }
+                    PracticeGoals(patterns, d.readInt())
+                }
 
                 val difficultyMin = d.readInt()
                 val difficultyMax = d.readInt()
                 val playerSeat = d.readInt()
                 if (playerSeat !in 0 until NUM_PLAYERS) return null
                 val fastBots = d.readBoolean()
+                val task = PracticeTask(
+                    combos, PracticeDifficulty(difficultyMin, difficultyMax), playerSeat, allowChickenHands, fastBots,
+                )
+                if (task.combos.size != comboCount) return null
 
                 val eventCount = d.readInt()
                 if (eventCount < 0 || eventCount > 4096) return null
@@ -163,11 +188,8 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
                 PracticeSessionSnapshot(
                     game = game,
                     deal = deal,
-                    goals = goals,
-                    difficultyMin = difficultyMin,
-                    difficultyMax = difficultyMax,
-                    playerSeat = playerSeat,
-                    fastBots = fastBots,
+                    task = task,
+                    comboIndex = comboIndex,
                     referenceEvents = events,
                     refIndex = refIndex,
                     onLine = onLine,

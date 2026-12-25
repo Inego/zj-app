@@ -21,12 +21,13 @@ import inego.zungjunggame.practice.ExerciseStatus
 import inego.zungjunggame.practice.GuidedWithFallback
 import inego.zungjunggame.practice.HappyPathState
 import inego.zungjunggame.practice.PatternCatalog
-import inego.zungjunggame.practice.PracticeDifficulty
 import inego.zungjunggame.practice.PracticeExercise
 import inego.zungjunggame.practice.PracticeExerciseSession
 import inego.zungjunggame.practice.PracticeExerciseSpec
+import inego.zungjunggame.practice.PracticeGoals
 import inego.zungjunggame.practice.PracticePathRecoveryProvider
 import inego.zungjunggame.practice.PracticePathRecoveryRunner
+import inego.zungjunggame.practice.PracticeTask
 import inego.zungjunggame.practice.RevEvent
 import inego.zungjunggame.practice.ReverseBackendProvider
 import inego.zungjunggame.render.handend.HandEndAction
@@ -35,6 +36,7 @@ import inego.zungjunggame.render.seats.NameTone
 import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.session.hosts.FreePlayBreakdownPort
 import inego.zungjunggame.state.StateSlot
+import kotlin.random.Random
 
 /** Stack operations the practice host drives (setup modal, board, menu). */
 internal interface PracticeRoutesPort {
@@ -86,27 +88,30 @@ internal class PracticeHost(
         playHost.onPlayerMoveApplied = { onPlayerMoveApplied() }
     }
 
-    var generating: Boolean = false
-        private set
+    private class Generation(val task: PracticeTask) {
+        @Volatile var progress: ReverseBackendProvider.PracticeGenerationProgress? = null
+        @Volatile var result: Result<PracticeExercise>? = null
+    }
+
+    private var generation: Generation? = null
+    val generating: Boolean get() = generation != null
 
     var generationError: String? = null
         private set
 
-    @Volatile private var generationProgress: ReverseBackendProvider.PracticeGenerationProgress? = null
-
-    var currentSpec: PracticeExerciseSpec? = null
-        private set
-
-    var currentFastBots: Boolean = false
-        private set
-
-    @Volatile private var pendingResult: Result<PracticeExercise>? = null
+    // Keep the installed task intact until its replacement actually lands.
+    private var currentTask: PracticeTask? = null
+    val currentFastBots: Boolean get() = currentTask?.fastBots ?: false
 
     /** Start generating [spec]; false when no runner is installed. */
     fun startGeneration(
         spec: PracticeExerciseSpec,
         fastBots: Boolean = currentFastBots,
-    ): Boolean {
+    ): Boolean = startGeneration(
+        PracticeTask(listOf(spec.goals), spec.difficulty, spec.playerSeat, spec.allowChickenHands, fastBots),
+    )
+
+    fun startGeneration(task: PracticeTask): Boolean {
         val factory = ReverseBackendProvider.runnerFactory
         if (factory == null) {
             generationError = ReverseBackendProvider.unavailableReason
@@ -115,37 +120,34 @@ internal class PracticeHost(
         }
         runner?.cancel()
         val activeRunner = runner ?: factory().also { runner = it }
-        currentSpec = spec
-        currentFastBots = fastBots
-        pendingResult = null
+        val request = Generation(task)
+        generation = request
         generationError = null
-        generationProgress = null
-        generating = true
+        val seed = seedProvider()
+        val rng = Random(seed)
+        val spec = task.draw(rng)
         activeRunner.start(
             spec,
-            seedProvider(),
-            onProgress = { progress -> generationProgress = progress },
-            onDone = { result -> pendingResult = result },
+            if (task.combos.size == 1) seed else rng.nextLong(),
+            onProgress = { progress -> request.progress = progress },
+            onDone = { result -> request.result = result },
         )
         return true
     }
 
     fun cancelGeneration() {
         runner?.cancel()
-        pendingResult = null
-        generationProgress = null
-        generating = false
+        generation = null
         generationError = null
     }
 
-    /** Apply a finished generation; call once per frame while the setup is up. */
+    /** Apply a finished generation from setup or New Deal. */
     fun tickGeneration() {
-        val result = pendingResult ?: return
-        pendingResult = null
-        generationProgress = null
-        generating = false
+        val request = generation ?: return
+        val result = request.result ?: return
+        generation = null
         result.fold(
-            onSuccess = { exercise -> installExercise(exercise) },
+            onSuccess = { exercise -> installExercise(request.task, exercise) },
             onFailure = { error -> generationError = error.message ?: error.toString() },
         )
     }
@@ -205,8 +207,8 @@ internal class PracticeHost(
     fun newDeal() {
         cancelRecovery()
         playHost.session?.clearRecoveryPending()
-        val spec = currentSpec ?: return
-        startGeneration(spec, currentFastBots)
+        val task = currentTask ?: return
+        startGeneration(task)
     }
 
     fun leave() {
@@ -222,8 +224,8 @@ internal class PracticeHost(
     fun persist() {
         val slot = sessionSlot ?: return
         val session = playHost.session
-        val spec = currentSpec
-        if (session == null || spec == null) {
+        val task = currentTask
+        if (session == null || task == null) {
             slot.clear()
             return
         }
@@ -231,11 +233,8 @@ internal class PracticeHost(
             PracticeSessionSnapshot(
                 game = session.state,
                 deal = session.deal,
-                goals = session.goals,
-                difficultyMin = spec.difficulty.liveRange.first,
-                difficultyMax = spec.difficulty.liveRange.last,
-                playerSeat = session.playerSeat,
-                fastBots = currentFastBots,
+                task = task,
+                comboIndex = task.combos.indexOf(session.goals),
                 referenceEvents = session.currentReferenceEvents,
                 refIndex = session.referenceEventIndex,
                 onLine = session.onReferenceLine,
@@ -256,21 +255,16 @@ internal class PracticeHost(
     fun tryRestore(snapshot: PracticeSessionSnapshot?): Boolean {
         if (snapshot == null) return false
         cancelRecovery()
-        currentSpec = PracticeExerciseSpec(
-            goals = snapshot.goals,
-            difficulty = PracticeDifficulty(snapshot.difficultyMin..snapshot.difficultyMax),
-            playerSeat = snapshot.playerSeat,
-            allowChickenHands = snapshot.deal.allowChickenHands,
-        )
-        currentFastBots = snapshot.fastBots
+        val task = snapshot.task
+        currentTask = task
         val driver = GuidedWithFallback(snapshot.referenceEvents, engineProvider())
         val lastError = snapshot.lastErrorKind?.let { kind ->
             ExerciseError(kind, snapshot.lastErrorMessage.orEmpty(), null)
         }
         val session = PracticeExerciseSession.restore(
             deal = snapshot.deal,
-            goals = snapshot.goals,
-            playerSeat = snapshot.playerSeat,
+            goals = task.combos[snapshot.comboIndex],
+            playerSeat = task.playerSeat,
             driver = driver,
             game = snapshot.game,
             referenceEvents = snapshot.referenceEvents,
@@ -291,19 +285,19 @@ internal class PracticeHost(
     /** The setup card's generation status line for this frame. */
     fun generationUiState(): PracticeGenerationUiState = PracticeGenerationUiState(
         generating = generating,
-        progress = if (generating) generationProgress else null,
+        progress = generation?.progress,
         unavailableReason = ReverseBackendProvider.unavailableReason,
         error = generationError,
     )
 
     /** The setup card's opening draft: the current exercise's spec, if any. */
     fun setupFallback(): PracticeSetupState {
-        val spec = currentSpec ?: return PracticeSetupState(fastBots = currentFastBots)
+        val task = currentTask ?: return PracticeSetupState()
         return PracticeSetupState(
-            goals = spec.goals,
-            difficulty = difficultyChoice(spec.difficulty.liveRange),
+            goals = task.combos.singleOrNull() ?: PracticeGoals(),
+            difficulty = difficultyChoice(task.difficulty.liveRange),
             fastBots = currentFastBots,
-            allowChickenHands = spec.allowChickenHands,
+            allowChickenHands = task.allowChickenHands,
         )
     }
 
@@ -320,9 +314,13 @@ internal class PracticeHost(
     /** The top info row's right-side summary for this frame, or null when no exercise is up. */
     fun topInfo(): PracticeTopInfo? {
         val session = playHost.session ?: return null
-        val targets = PatternCatalog.ALL
-            .filter { it in session.goals.patterns }
-            .joinToString(" · ") { id -> session.goals.targetName(id, short = true) }
+        val targets = if (currentTask?.combos?.size == 1) {
+            PatternCatalog.ALL
+                .filter { it in session.goals.patterns }
+                .joinToString(" · ") { id -> session.goals.targetName(id, short = true) }
+        } else {
+            "???"
+        }
         return PracticeTopInfo(
             targets = targets,
             happyPath = session.happyPathState,
@@ -444,13 +442,14 @@ internal class PracticeHost(
         playHost.clearSession()
     }
 
-    private fun installExercise(exercise: PracticeExercise) {
+    private fun installExercise(task: PracticeTask, exercise: PracticeExercise) {
         cancelRecovery()
         // Always guided-with-fallback: opponents follow the reference line
         // while the player stays on it and answer with the live engine the
         // moment play leaves it — no mode choice to make or remember.
         val driver = GuidedWithFallback(exercise.trace.events, engineProvider())
         val session = PracticeExerciseSession(exercise, driver, autoAdvance = false)
+        currentTask = task
         playHost.installSession(session)
         breakdown.hide()
         routes.showBoard()
