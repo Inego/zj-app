@@ -53,7 +53,6 @@ class TocBrowserColumn : Disposable {
     private var bodyBottom = 0f
     private var bodyW = 0f
     private var bodyH = 0f
-    private var bodyTop = 0f
 
     // Safe panel (for pull clamp).
     private var panelLeft = 0f
@@ -111,6 +110,7 @@ class TocBrowserColumn : Disposable {
 
     /**
      * Compute column + content rects for this frame.
+     * [topRightChrome] is the space occupied by controls floating over the body.
      * Call before [render] and before host draws content into [contentLeft]….
      */
     fun layout(
@@ -122,6 +122,7 @@ class TocBrowserColumn : Disposable {
         bodyH: Float,
         screenW: Float,
         screenH: Float,
+        topRightChrome: Rect? = null,
     ) {
         this.panelLeft = panelLeft
         this.panelW = panelW
@@ -129,22 +130,16 @@ class TocBrowserColumn : Disposable {
         this.bodyBottom = bodyBottom
         this.bodyW = bodyW
         this.bodyH = bodyH
-        this.bodyTop = bodyBottom + bodyH
 
         compactMode = isCompactMode(screenW, screenH)
         if (compactMode) {
             updateDrawerAnim()
-            val eased = TileEasing.easeOutCubic(drawerProgress)
-            colBottom = bodyBottom
-            colH = bodyH
-            colW = compactDrawerWidth()
-            colLeft = bodyLeft - colW * (1f - eased)
+            layoutCompactDrawer(topRightChrome)
             // Content is always full body in compact (drawer overlays).
             contentLeft = bodyLeft
             contentBottom = bodyBottom
             contentW = bodyW
             contentH = bodyH
-            layoutEdgePullTab()
         } else {
             drawerProgress = if (drawerOpen) 1f else 0f
             pullW = 0f
@@ -463,10 +458,32 @@ class TocBrowserColumn : Disposable {
             worldX >= colLeft && worldX <= colLeft + colW &&
             worldY >= colBottom && worldY <= colBottom + colH
 
-    private fun compactDrawerWidth(): Float =
-        (bodyW * 0.78f)
-            .coerceIn(Fonts.px(200f), Fonts.px(320f))
+    private fun layoutCompactDrawer(topRightChrome: Rect?) {
+        pullW = Fonts.px(26f)
+        val minWidth = Fonts.px(200f)
+        colW = (bodyW * 0.78f)
+            .coerceIn(minWidth, Fonts.px(320f))
             .coerceAtMost(bodyW * 0.92f)
+        colBottom = bodyBottom
+        colH = bodyH
+
+        // Fit the fully open drawer, including its movable tab, before animating.
+        // Where even the minimum list width won't fit, start below the controls.
+        if (topRightChrome != null && topRightChrome.bottom < bodyBottom + bodyH) {
+            val gap = Fonts.px(8f)
+            val available = topRightChrome.left - bodyLeft - gap - pullW
+            if (available >= minWidth) {
+                colW = minOf(colW, available)
+            } else {
+                colH = (topRightChrome.bottom - gap - bodyBottom).coerceAtLeast(1f)
+            }
+        }
+
+        val eased = TileEasing.easeOutCubic(drawerProgress)
+        colLeft = bodyLeft - colW * (1f - eased)
+        pullH = minOf(Fonts.px(64f), colH)
+        layoutEdgePullTab()
+    }
 
     /** The compact drawer has not reached its open or closed target. */
     fun isDrawerAnimating(): Boolean {
@@ -487,8 +504,6 @@ class TocBrowserColumn : Disposable {
     }
 
     private fun layoutEdgePullTab() {
-        pullW = Fonts.px(26f)
-        pullH = Fonts.px(64f)
         pullLeft = colLeft + colW
         if (pullLeft < panelLeft) pullLeft = panelLeft
         if (pullLeft + pullW > panelLeft + panelW) {
@@ -501,8 +516,8 @@ class TocBrowserColumn : Disposable {
     }
 
     private fun pullTabBottomRange(): Pair<Float, Float> {
-        val minBottom = bodyBottom
-        val maxBottom = (bodyBottom + bodyH - pullH).coerceAtLeast(minBottom)
+        val minBottom = colBottom
+        val maxBottom = (colBottom + colH - pullH).coerceAtLeast(minBottom)
         return minBottom to maxBottom
     }
 

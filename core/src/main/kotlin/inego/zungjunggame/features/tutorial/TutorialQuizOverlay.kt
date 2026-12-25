@@ -325,6 +325,7 @@ class TutorialQuizOverlay(
         screenH: Float,
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
+        titleInHeader: Boolean = false,
     ) {
         if (!visible) return
         val q = quiz ?: return
@@ -354,7 +355,7 @@ class TutorialQuizOverlay(
         val contentW = screenW - padX * 2f
         val portrait = screenH > screenW
 
-        val title = if (titleKey.isEmpty()) "" else L10n.get(titleKey)
+        val title = if (titleInHeader || titleKey.isEmpty()) "" else L10n.get(titleKey)
         val prompt = L10n.get(q.promptKey)
         val fullyCorrect = answerReview?.fullyCorrect == true ||
             (passed && q.isCorrect(currentAnswer()))
@@ -545,16 +546,17 @@ class TutorialQuizOverlay(
         pointerWorldX: Float = Float.NaN,
         pointerWorldY: Float = Float.NaN,
     ): Float {
-        glyphLayout.setText(titleFont, title, Color.WHITE, contentW, Align.center, true)
-        val titleH = glyphLayout.height
-        val titleTop = screenH - padTop
-        titleFont.color = Color(AppPalette.accent.r, AppPalette.accent.g, AppPalette.accent.b, alpha)
-        titleFont.draw(batch, title, contentLeft, titleTop, contentW, Align.center, true)
-        titleFont.color = Color.WHITE
+        var promptTop = screenH - padTop
+        if (title.isNotEmpty()) {
+            glyphLayout.setText(titleFont, title, Color.WHITE, contentW, Align.center, true)
+            titleFont.color = AppPalette.tint(AppPalette.accent, alpha)
+            titleFont.draw(batch, title, contentLeft, promptTop, contentW, Align.center, true)
+            titleFont.color = Color.WHITE
+            promptTop -= glyphLayout.height + titlePromptGap
+        }
 
         ensurePromptMarkup(prompt)
         val promptH = promptBlock.measure(contentW)
-        val promptTop = titleTop - titleH - titlePromptGap
         promptBlock.draw(
             batch = batch,
             left = contentLeft,

@@ -160,7 +160,7 @@ class BoardComponent(
         val snapshot = view.session
         val menuPresent = BoardMenuChrome.presentIn(snapshot.kind)
         val safe = boardSafeInsets(frame)
-        val viewport = boardViewport(area, frame.constraints.worldHeight, safe, menuPresent)
+        val viewport = boardViewport(area, safe, menuPresent)
         val tableView = if (snapshot.boardHosted) boardTableView(snapshot, view.inputs.revealedSeats) else null
         table().motion(tableView, viewport, view.inputs)
         // Only real motion asks for a present. This used to read
@@ -251,13 +251,13 @@ class BoardComponent(
         val snapshot = view.session
         val menuPresent = BoardMenuChrome.presentIn(snapshot.kind)
         var drawnLayout: TableLayout? = null
-        var menuRect: Rect? = null
+        var menuBounds: Rect? = null
         if (snapshot.boardHosted) {
             val tableView = boardTableView(snapshot, view.inputs.revealedSeats)
             if (tableView != null) {
                 val area = tutorialBoardArea(frame)
                 val safe = boardSafeInsets(frame)
-                val viewport = boardViewport(area, c.worldHeight, safe, menuPresent)
+                val viewport = boardViewport(area, safe, menuPresent)
                 val board = table()
                 val input = view.renderInput
                 // The player's remembered HINT / claim-row places live in
@@ -296,15 +296,16 @@ class BoardComponent(
                 // Board chrome, not a route: the same rect the measure pass
                 // publishes, painted after the table so parked HINT / claim chrome
                 // cannot cover it. The HUD in [chrome] keeps its text left of it.
-                if (menuPresent && drawnLayout != null) menuRect = viewport.topRightChrome?.let(BoardMenuChrome::menu)
+                if (menuPresent && drawnLayout != null) menuBounds = viewport.topRightChrome
             }
         }
         chrome.draw(canvas, c, snapshot, drawnLayout?.feltChrome())
-        menuRect?.let { rect ->
-            val coin = BoardMenuChrome.coin(rect)
+        menuBounds?.let { bounds ->
+            val menu = BoardMenuChrome.menu(bounds)
+            val coin = BoardMenuChrome.coin(bounds)
             coinButton.layoutAt(coin.left, coin.bottom, coin.width)
             coinButton.render(canvas.batch, WhitePixel.get(), c.pointerX, c.pointerY)
-            menuButton.layoutAt(rect.left, rect.bottom, rect.width)
+            menuButton.layoutAt(menu.left, menu.bottom, menu.width)
             menuButton.render(
                 batch = canvas.batch,
                 whitePixel = WhitePixel.get(),
@@ -369,55 +370,23 @@ internal fun boardTableView(snapshot: SessionSnapshot, revealedSeats: Set<Int>):
     }
 
 /**
- * True when the table's pane reaches the top of this layer's space, where the
- * context's top-right menu floats — the board's own in free play / online, the
- * shell's in a tutorial lesson. A coach hands the table a pane below its copy
- * band, so the corner is out of the table's reach and needs no reserve.
- */
-private fun menuOverlapsTable(area: SlideChromeLayout.BoardArea, spaceHeight: Float): Boolean =
-    area.height >= spaceHeight - 0.5f
-
-/**
- * The square a menu floats over the table in, or null where none does.
- *
- * The board's own menu (free play, online) takes the window's top-right corner,
- * clear of what actually occupies that corner ([BoardMenuChrome.windowRect]). A
- * tutorial shell paints the context's menu on its safe-inset panel instead, and
- * the table reserves through the same square either way, so the seat column
- * moves aside for whichever owner painted it. In a tutorial [safe] is zeros — the
- * board's space already sits inside the shell's cut — and the shell's square is
- * then placed from the panel's own edges.
- */
-private fun boardMenuSquare(
-    area: SlideChromeLayout.BoardArea,
-    spaceHeight: Float,
-    safe: SafeArea.Insets,
-    menuPresent: Boolean,
-): Rect? = when {
-    menuPresent -> BoardMenuChrome.windowRect(area.width, area.height)
-    menuOverlapsTable(area, spaceHeight) ->
-        BoardMenuChrome.panelRect(area.width, area.height, safe)
-    else -> null
-}
-
-/**
  * Builds the immutable [TableViewport] for one board frame so motion, hit
  * measurement, and paint all read the same geometry inputs without mutating
  * fields on [PlayTableView].
  */
 internal fun boardViewport(
     area: SlideChromeLayout.BoardArea,
-    spaceHeight: Float,
     safe: SafeArea.Insets,
     menuPresent: Boolean,
 ): TableViewport {
-    val menu = boardMenuSquare(area, spaceHeight, safe, menuPresent)
+    // Embedded boards receive the lesson pane already clear of the shell's controls.
+    val menu = if (menuPresent) BoardMenuChrome.windowRect(area.width, area.height) else null
     return TableViewport(
         width = area.width,
         height = area.height,
         safeInsets = BoardMenuChrome.tableInsets(area.width, area.height, safe, menu),
         bottomReservePx = area.bottomReserve,
-        topRightChrome = menu?.let(BoardMenuChrome::reservation),
+        topRightChrome = menu?.let { BoardMenuChrome.reservation(it, area.width, area.height) },
         topHud = menuPresent,
         parkBounds = boardParkBounds(area, safe),
     )
@@ -454,8 +423,8 @@ object DefaultBoardMeasure : BoardMeasure {
         if (!session.boardHosted) return BoardMeasurement(emptyList())
         val menuPresent = BoardMenuChrome.presentIn(session.kind)
         val board = table()
-        val viewport = boardViewport(area, c.worldHeight, safeInsets, menuPresent)
-        val menu = viewport.topRightChrome?.let(BoardMenuChrome::menu)
+        val viewport = boardViewport(area, safeInsets, menuPresent)
+        val menuBounds = viewport.topRightChrome
         val tableView = boardTableView(session, view.inputs.revealedSeats)
         val boxes = board.refreshHits(
             tableView,
@@ -469,10 +438,10 @@ object DefaultBoardMeasure : BoardMeasure {
         // Present exactly when the table paints: the board draws its menu only
         // alongside a hosted table view and only on the board contexts that own
         // one, so the region and the pixels agree.
-        if (menuPresent && tableView != null && menu != null) {
-            regions += BoardRegion(BoardMenuChrome.coin(menu), ComponentAction("patternScores.open"), RANK_MENU)
+        if (menuPresent && tableView != null && menuBounds != null) {
+            regions += BoardRegion(BoardMenuChrome.coin(menuBounds), ComponentAction("patternScores.open"), RANK_MENU)
             regions += BoardRegion(
-                rect = menu,
+                rect = BoardMenuChrome.menu(menuBounds),
                 action = ComponentAction(BoardActions.MENU),
                 rank = RANK_MENU,
             )

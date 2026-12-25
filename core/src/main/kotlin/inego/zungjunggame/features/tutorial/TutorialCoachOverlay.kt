@@ -717,9 +717,10 @@ class TutorialCoachOverlay(
         liveFocus: Rect? = null,
         /** True when the pointer is over a live-hand tile (hover cursor). */
         handPointerActive: Boolean = false,
+        titleInHeader: Boolean = false,
     ) {
         if (!visible) return
-            val plan = planFrame(screenW, screenH)
+            val plan = planFrame(screenW, screenH, titleInHeader)
             paintFrame(
                 batch = batch,
                 screenW = screenW,
@@ -831,7 +832,7 @@ class TutorialCoachOverlay(
          * Measuring is separated from painting so the layout that the hit tests
          * read ([hitsControl], [linkAt]) is the same one the paint consumed.
          */
-        private fun planFrame(screenW: Float, screenH: Float): FramePlan {
+        private fun planFrame(screenW: Float, screenH: Float, titleInHeader: Boolean): FramePlan {
             this.liveFocusAnchor = null
             Fonts.ensureCreated()
 
@@ -853,7 +854,7 @@ class TutorialCoachOverlay(
         val bodyLineHeight = copy.bodyLineAdvance()
         val btnFont = Fonts.button
 
-        val title = copy.title(titleKey)
+        val title = if (titleInHeader) "" else copy.title(titleKey)
                 // Count beat uses ShowSettled; present() always commits a roll first.
                 val diceFaces = if (bodyKey == "tutorial.orient.wall.count") {
                     val faces = checkNotNull(wallBuildView.diceFacesOrNull()) {
@@ -899,7 +900,8 @@ class TutorialCoachOverlay(
             measureBodyH = { scale, maxW -> copy.measureBodyH(maxW, scale) },
             measureCopyBandH = { scale, maxW -> copy.measureBandH(bandMarkups, maxW, scale) },
             measureCopyBandTitleH = { scale, maxW ->
-                measureBandTitleH(titleFont, scale, maxW)
+                // The live board keeps its campaign-wide pane through every beat.
+                if (titleInHeader && !boardOverlay) 0f else measureBandTitleH(titleFont, scale, maxW)
             },
             fitBodyScale = { base, maxW, maxH -> copy.fitBodyScale(maxW, base, maxH) },
             measurePrimaryLabelW = {
