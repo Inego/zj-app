@@ -1,5 +1,6 @@
 package inego.zungjunggame.features.practice
 
+import inego.zungjunggame.features.confirm.ConfirmQuestion
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.OrthographicCamera
 import inego.zungjunggame.input.Intent
@@ -83,11 +84,15 @@ object PracticeSetupActions : RouteActions {
     const val APPLY = "practice.applyPick"
     const val START = "practice.startGeneration"
     const val CANCEL = "practice.cancelSetup"
+    const val DELETE_LIST = "practice.deleteList"
 
     override fun toIntent(route: Route, action: ComponentAction): Intent? = when (action.id) {
-        PICK -> Intent.PracticePick(action.payload["index"] as Int, action.payload["duplicate"] == true)
+        PICK -> Intent.PracticePick(action.payload["index"] as Int)
         START -> Intent.PracticeStartGeneration
         CANCEL -> Intent.PracticeCloseSetup
+        DELETE_LIST -> Intent.PushRoute(ConfirmQuestion.DeletePracticeList(
+            action.payload["index"] as Int, action.payload["name"] as String,
+        ).route())
         in PatternCatalog.SUPPORTED -> Intent.OpenReference(action.id)
         else -> null
     }

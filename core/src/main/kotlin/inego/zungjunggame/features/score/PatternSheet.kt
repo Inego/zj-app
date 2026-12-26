@@ -57,7 +57,7 @@ open class PatternSheet : GestureSurface<Float?> {
         if (plan.clear != null) {
             action(batch, plan.clear, L10n.get("sheet.clear"), plan.clear.contains(x, y), "clear" in disabled)
         }
-        if (plan.header is SheetHeader.Title) {
+        if (plan.showBodyDividers) {
             rule(Rect(box.left, v.top, plan.footer.width, px(1f)), AppPalette.rim)
             if (plan.footer.height > 0f) rule(Rect(box.left, v.bottom - px(1f), plan.footer.width, px(1f)), AppPalette.rim)
         }
@@ -73,12 +73,12 @@ open class PatternSheet : GestureSurface<Float?> {
         }
     }
 
-    private fun drawTargetTotal(batch: SpriteBatch, rect: Rect, points: String, alignRight: Boolean = false) {
+    private fun drawTargetTotal(batch: SpriteBatch, rect: Rect, points: String) {
         val label = L10n.get("sheet.total")
         val numberWidth = Fonts.textWidth(Fonts.wallCount, points)
         val labelWidth = minOf(Fonts.textWidth(Fonts.small, label), rect.width - px(9f) - numberWidth)
         FittedLabel.draw(batch, Fonts.small, label, rect.left, rect.centerY, labelWidth, AppPalette.groupLabelInk)
-        val x = if (alignRight) rect.right - numberWidth else rect.left + labelWidth + px(9f)
+        val x = rect.left + labelWidth + px(9f)
         FittedLabel.draw(batch, Fonts.wallCount, points, x, rect.centerY, numberWidth, AppPalette.totalAccent)
     }
 
@@ -121,15 +121,29 @@ open class PatternSheet : GestureSurface<Float?> {
                 return
             }
             SheetCellKind.Total -> {
-                batch.setColor(AppPalette.rim)
-                batch.draw(WhitePixel.get(), r.left, r.top - px(1f), r.width, px(1f))
-                batch.setColor(Color.WHITE)
-                drawTargetTotal(batch, r, cell.points, alignRight = true)
+                FittedLabel.draw(batch, Fonts.buttonBold, cell.points, r.left, cy, r.width,
+                    AppPalette.totalAccent, FittedLabel.Align.Right)
                 return
             }
             SheetCellKind.Radio -> return RadioGroup.drawRow(
                 batch, WhitePixel.get(), r, cell.name, active, hover, cell.points, enabled = !muted,
+                detailWidth = cell.detailWidth,
             )
+            SheetCellKind.Edit, SheetCellKind.Remove -> {
+                val remove = cell.kind == SheetCellKind.Remove
+                if (hover && !muted) action(batch, r, "", hover, muted)
+                val size = r.height * 0.45f
+                batch.setColor(when {
+                    muted -> OverlayChrome.inertInk()
+                    hover && remove -> AppPalette.danger
+                    hover -> AppPalette.inkStrong
+                    else -> AppPalette.inkQuiet
+                })
+                batch.draw(if (remove) UiIcons.trash else UiIcons.pencil,
+                    r.centerX - size / 2, cy - size / 2, size, size)
+                batch.setColor(Color.WHITE)
+                return
+            }
             SheetCellKind.ListItem -> {
                 val align = if (cell.id == null) Align.left else Align.center
                 if (cell.id != null) action(batch, r, "", hover, muted, active)

@@ -27,6 +27,8 @@ object UiIcons : Disposable {
     private var globeTex: Texture? = null
     private var bellTex: Texture? = null
     private var menuTex: Texture? = null
+    private var pencilTex: Texture? = null
+    private var trashTex: Texture? = null
 
     val close: Texture
         get() {
@@ -94,6 +96,18 @@ object UiIcons : Disposable {
             return menuTex!!
         }
 
+    val pencil: Texture
+        get() {
+            ensureLoaded()
+            return pencilTex!!
+        }
+
+    val trash: Texture
+        get() {
+            ensureLoaded()
+            return trashTex!!
+        }
+
     fun ensureLoaded() {
         if (loaded) return
         // Build-then-swap even on first load: a failure part-way disposes the
@@ -128,6 +142,8 @@ object UiIcons : Disposable {
         track(load("ui/globe.png")),
         track(load("ui/bell.png")),
         track(load("ui/menu.png")),
+        track(load("ui/pencil.png")),
+        track(load("ui/trash_2.png")),
     )
 
     /** Fields, in the order [buildIcons] produces them. */
@@ -142,12 +158,14 @@ object UiIcons : Disposable {
         globeTex = icons[7]
         bellTex = icons[8]
         menuTex = icons[9]
+        pencilTex = icons[10]
+        trashTex = icons[11]
     }
 
     /**
      * Re-read every icon from its PNG. Render thread only.
      *
-     * Build-then-publish: the ten replacements are uploaded before any field is
+     * Build-then-publish: all replacements are uploaded before any field is
      * published, so a failure part-way leaves the previous icon set published
      * rather than a mix of new and disposed handles. On failure the partial
      * uploads are disposed and the old set (and [loaded]) stays.
@@ -161,7 +179,7 @@ object UiIcons : Disposable {
         if (!loaded) return
         val previous = listOfNotNull(
             closeTex, backTex, chevronLeftTex, chevronRightTex,
-            chevronUpTex, chevronDownTex, infoTex, globeTex, bellTex, menuTex,
+            chevronUpTex, chevronDownTex, infoTex, globeTex, bellTex, menuTex, pencilTex, trashTex,
         )
         buildThenSwap(
             previous = previous,
@@ -198,6 +216,8 @@ object UiIcons : Disposable {
         globeTex = null
         bellTex = null
         menuTex = null
+        pencilTex = null
+        trashTex = null
         loaded = false
     }
 
@@ -213,6 +233,8 @@ object UiIcons : Disposable {
         globeTex?.disposeQuietly()
         bellTex?.disposeQuietly()
         menuTex?.disposeQuietly()
+        pencilTex?.disposeQuietly()
+        trashTex?.disposeQuietly()
         closeTex = null
         backTex = null
         chevronLeftTex = null
@@ -223,6 +245,8 @@ object UiIcons : Disposable {
         globeTex = null
         bellTex = null
         menuTex = null
+        pencilTex = null
+        trashTex = null
         loaded = false
     }
 

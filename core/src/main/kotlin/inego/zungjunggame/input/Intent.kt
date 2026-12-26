@@ -64,7 +64,7 @@ sealed interface Intent {
     data object PracticeCancelGeneration : Intent
 
     /** Dismiss the practice setup card without starting. */
-    data class PracticePick(val index: Int, val duplicate: Boolean) : Intent
+    data class PracticePick(val index: Int) : Intent
     data object PracticeApplyPick : Intent
     data object PracticeCloseSetup : Intent
 

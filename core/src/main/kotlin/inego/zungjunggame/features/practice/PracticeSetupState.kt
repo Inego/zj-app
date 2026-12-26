@@ -16,11 +16,7 @@ enum class PracticeDifficultyChoice(val difficulty: PracticeDifficulty) {
     Expert(PracticeDifficulty.EXPERT),
     ;
 
-    fun label(withRange: Boolean): String {
-        val text = L10n.get("practice.difficulty.${name.lowercase()}")
-        val range = difficulty.liveRange
-        return if (withRange) "$text · ${range.first}–${range.last}" else text
-    }
+    fun label(): String = L10n.get("practice.difficulty.${name.lowercase()}")
 
     companion object {
         fun fromId(id: String?): PracticeDifficultyChoice =
@@ -34,7 +30,7 @@ internal fun PracticeGoals.targetName(id: String, short: Boolean = false): Strin
 
 data class ComboList(val name: String, val combos: List<PracticeGoals>)
 
-enum class PracticePage { Home, View, Edit, Pick, Delete, Rename }
+enum class PracticePage { Home, View, Edit, Pick, Rename }
 
 private val bigHands = listOf(
     setOf(P.ALL_SEQUENCES, P.THREE_SIMILAR_SEQUENCES),
@@ -100,10 +96,17 @@ data class PracticeSetupState(
     val active get() = if (page == PracticePage.Pick) pick else goals
 
     fun go(to: PracticePage) = copy(page = to, scroll = 0f, blocked = null)
+    internal fun leaveList() = go(PracticePage.Home).copy(working = ComboList("", emptyList()), editing = -1)
+
+    internal fun applyRename(text: String): PracticeSetupState? {
+        val name = text.trim().ifEmpty { return null }
+        return go(PracticePage.Edit).copy(working = working.copy(name = name), nameDraft = name)
+    }
+
     fun back() = when (page) {
         PracticePage.Home -> null
-        PracticePage.Delete, PracticePage.Rename, PracticePage.Pick -> go(PracticePage.Edit)
-        else -> go(PracticePage.Home).copy(working = ComboList("", emptyList()), editing = -1)
+        PracticePage.Rename, PracticePage.Pick -> go(PracticePage.Edit)
+        PracticePage.View, PracticePage.Edit -> leaveList()
     }
 }
 

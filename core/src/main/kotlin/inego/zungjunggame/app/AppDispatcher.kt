@@ -1,6 +1,7 @@
 package inego.zungjunggame.app
 
 import inego.zungjunggame.features.confirm.ConfirmPrompt
+import inego.zungjunggame.features.confirm.ConfirmQuestion
 import inego.zungjunggame.i18n.AppLocale
 import inego.zungjunggame.input.Intent
 import inego.zungjunggame.input.IntentSink
@@ -52,9 +53,13 @@ class AppDispatcher(
             Intent.Back -> return back()
             Intent.BackConsumed -> return true
             is Intent.PushRoute -> return push(intent.route)
-            is Intent.PopRoute -> {
-                if (intent.key != Route.Modal(RouteIds.PATTERN_SCORES).key) return back()
-                chrome.patternScores(false)
+            is Intent.PopRoute -> when (intent.key) {
+                Route.Modal(RouteIds.PATTERN_SCORES).key -> chrome.patternScores(false)
+                Route.Modal(RouteIds.PRACTICE_PICKER).key -> practice?.closePicker() ?: return false
+                else -> {
+                    log("AppDispatcher: unhandled pop route '${intent.key.value}'")
+                    return false
+                }
             }
             Intent.ExitToMainMenu -> session.exitToMainMenu()
 
@@ -89,7 +94,7 @@ class AppDispatcher(
             Intent.OpenPracticeSetup -> practice?.openSetup() ?: return false
             Intent.PracticeStartGeneration -> practice?.startGeneration() ?: return false
             Intent.PracticeCancelGeneration -> practice?.cancelGeneration() ?: return false
-            is Intent.PracticePick -> practice?.pick(intent.index, intent.duplicate) ?: return false
+            is Intent.PracticePick -> practice?.pick(intent.index) ?: return false
             Intent.PracticeApplyPick -> practice?.applyPick() ?: return false
             Intent.PracticeCloseSetup -> practice?.closeSetup() ?: return false
             Intent.PracticeHint -> practice?.hint() ?: return false
@@ -212,7 +217,7 @@ class AppDispatcher(
         when (val id = routeId(route)) {
             RouteIds.CONFIRM -> {
                 // The route names the question; a confirm that names none is not a card.
-                val prompt = ConfirmPrompt.of(route)
+                val prompt = ConfirmQuestion.of(route)
                 if (prompt == null) {
                     log("AppDispatcher: confirm route carries no question")
                     return false

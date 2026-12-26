@@ -2,7 +2,7 @@ package inego.zungjunggame.app
 
 import inego.zungjunggame.audio.SoundCue
 import inego.zungjunggame.engine.Choice
-import inego.zungjunggame.features.confirm.ConfirmPrompt
+import inego.zungjunggame.features.confirm.ConfirmQuestion
 import inego.zungjunggame.i18n.AppLocale
 import inego.zungjunggame.render.wallbuild.WallBuildDeal
 import inego.zungjunggame.render.wallbuild.WallBuildHandoffSnapshot
@@ -110,7 +110,7 @@ interface SessionEffects {
     fun enterFromRoot()
     fun exitToMainMenu()
     /** Raise the shared confirm card asking [prompt]; its route carries the question. */
-    fun confirm(prompt: ConfirmPrompt)
+    fun confirm(prompt: ConfirmQuestion)
     fun confirmYes()
     fun confirmNo()
 }
@@ -119,8 +119,10 @@ interface SessionEffects {
 interface PracticeEffects {
     /** Raise the setup card over the current context. */
     fun openSetup()
-    fun pick(index: Int, duplicate: Boolean)
+    fun pick(index: Int)
     fun applyPick()
+    fun closePicker()
+    fun deleteList(index: Int, name: String)
 
     /** Start generating from the setup route's stored draft. */
     fun startGeneration()

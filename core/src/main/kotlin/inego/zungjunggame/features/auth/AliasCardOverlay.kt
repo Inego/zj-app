@@ -5,7 +5,6 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.Texture
-import com.badlogic.gdx.Input
 import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.utils.Disposable
 import inego.zungjunggame.i18n.L10n
@@ -230,7 +229,7 @@ class AliasCardOverlay : Disposable, GestureSurface<ModalVerdict> {
 
     /** True when [keycode] is the card's submit key (Enter) and it can be taken. */
     fun isSubmitKey(keycode: Int): Boolean =
-        (keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER) && !busy
+        !busy && OverlayTextField.isSubmitKey(keycode)
 
     fun render(
         batch: SpriteBatch,
