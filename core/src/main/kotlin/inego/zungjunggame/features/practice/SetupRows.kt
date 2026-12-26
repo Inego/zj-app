@@ -47,9 +47,11 @@ internal class SetupRows(
     private val labelWidth = options.maxOfOrNull { RadioGroup.width(it.controls.first().second) } ?: 0f
     private val detailWidth = options.maxOfOrNull { RadioGroup.detailWidth(it.radioDetail.orEmpty()) } ?: 0f
     private val listWidth: Float = labelWidth + detailWidth + gap + actionWidth
+    private val comboWidth = if (namesWidth == 0f) 0f else
+        namesWidth + scoreWidth + if (rows.any { it.buttons != null }) buttonsWidth else 0f
     val width: Float = if (fitFrom == null) maxWidth else minOf(maxWidth, maxOf(
         fitFrom, singleWidth, listWidth, rows.maxOfOrNull { naturalWidths(it.controls).sum() } ?: 0f,
-        if (namesWidth > 0f) namesWidth + scoreWidth + buttonsWidth + gap else 0f,
+        comboWidth,
     ))
     var height = 0f
         private set
@@ -73,16 +75,19 @@ internal class SetupRows(
             } else if (combo == null) {
                 addControls(controls, controlWidths(controls))
             } else {
-                val inline = buttons != null && width - buttonsWidth - scoreWidth >= minOf(namesWidth, px(240f))
-                val right = if (inline) width - buttonsWidth else width
-                val linksHeight = addPatterns(combo, right - scoreWidth)
+                val tableWidth = minOf(width, comboWidth)
+                val left = (width - tableWidth) / 2
+                val inline = buttons != null && tableWidth - buttonsWidth - scoreWidth >= minOf(namesWidth, px(240f))
+                val edge = left + tableWidth
+                val right = if (inline) edge - buttonsWidth else edge
+                val linksHeight = addPatterns(combo, left, right - scoreWidth)
                 addPoints(combo.targetPoints, right - gap, linksHeight)
                 height += linksHeight
                 if (buttons != null) {
                     if (!inline) height += bar
                     val y = -height + if (inline) (linksHeight - bar) / 2 else 0f
-                    val remove = Rect(width - bar, y, bar, bar)
-                    val edit = remove.copy(left = width - buttonsWidth)
+                    val remove = Rect(edge - bar, y, bar, bar)
+                    val edit = remove.copy(left = edge - buttonsWidth)
                     cells += SheetCell(buttons.edit, "", "", edit, kind = SheetCellKind.Edit)
                     cells += SheetCell(buttons.remove, "", "", remove, kind = SheetCellKind.Remove)
                 }
@@ -149,14 +154,14 @@ internal class SetupRows(
     }
 
     /** Keep a separator with the following name. Only split a name if it exceeds a full line. */
-    private fun addPatterns(combo: PracticeGoals, available: Float): Float {
-        var x = 0f
+    private fun addPatterns(combo: PracticeGoals, left: Float, right: Float): Float {
+        var x = left
         var depth = bar
         combo.patterns.forEachIndexed { index, id ->
             val name = combo.targetName(id, short = true)
             val prefix = if (index == 0) 0f else plus
-            if (x > 0f && x + prefix + Hyperlink.centeredWidth(name) > available) {
-                x = 0f
+            if (x > left && x + prefix + Hyperlink.centeredWidth(name) > right) {
+                x = left
                 depth += bar
             }
             if (prefix > 0f) {
@@ -164,7 +169,7 @@ internal class SetupRows(
                 cells += SheetCell(null, "+", "", rect, kind = SheetCellKind.Separator)
                 x += prefix
             }
-            val last = addLink(id, name, x, available - x, depth)
+            val last = addLink(id, name, x, right - x, depth)
             x = last.right
             depth = -last.bottom - height
         }

@@ -87,6 +87,7 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
         val singleLabel = L10n.get("practice.single")
         val mixedLabel = L10n.get("practice.mixed")
         val titleW = if (header is SheetHeader.Title) Fonts.textWidth(Fonts.buttonBold, header.text) + bar + gap else 0f
+        val summaryW = metadata?.let { Fonts.textWidth(Fonts.small, it) } ?: 0f
         val single = singleRow?.let {
             SetupRows(listOf(it), if (landscape) layout.available else layout.width, bar,
                 single = true, fitFrom = if (landscape) 0f else null)
@@ -96,7 +97,10 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
                 val tabW = maxOf(Fonts.textWidth(Fonts.small, singleLabel), Fonts.textWidth(Fonts.small, mixedLabel)) + px(24f)
                 maxOf(titleW, 2 * tabW + gap, choiceW, actionsW, single.width)
             }
-            draft.page == PracticePage.Edit -> maxOf(titleW, buttonsW + if (side == null) 0f else sideW + gap)
+            draft.page == PracticePage.View || draft.page == PracticePage.Edit -> maxOf(
+                titleW + if (metadata == null) 0f else gap + summaryW,
+                buttonsW + if (side == null) 0f else sideW + gap,
+            )
             else -> null
         }
         val content = SetupRows(rows, if (fitFrom == null) layout.width else layout.available, bar, fitFrom = fitFrom)
@@ -120,7 +124,7 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             if (home) bar else 0f, bodyHeight, width)
         val summary = metadata?.let {
             val box = base.headerBox
-            val w = minOf(box.width * 0.5f, Fonts.textWidth(Fonts.small, it))
+            val w = minOf(summaryW, maxOf(box.width * 0.5f, width - titleW - gap))
             SetupControl("summary", it, Rect(box.right - w, box.bottom, w, box.height))
         }
         val extras = mutableListOf<SetupControl>()
