@@ -65,6 +65,7 @@ class FreePlayPresenter(
      * the Strong bot level plays; ranking only, with no MC refinement.
      */
     private val strongEngine: PlayingEngine,
+    private val advancedEngine: PlayingEngine,
     private val opponentEngine: () -> PlayingEngine = { engine },
     private val neuralEngine: (LocalModelId) -> PlayingEngine = { strongEngine },
     private val noviceHintEngine: PlayingEngine = engine,
@@ -369,6 +370,7 @@ class FreePlayPresenter(
                     HintMode.BEGINNER -> showEngineHint(beginnerHintEngine, state, allowedList)
                     HintMode.INTERMEDIATE -> showEngineHint(intermediateHintEngine, state, allowedList)
                     HintMode.STANDARD_BOT -> startMcHintSearch(liveHand, state, allowedList)
+                    HintMode.ADVANCED -> showEngineHint(advancedEngine, state, allowedList)
                     HintMode.STRONG -> showEngineHint(strongEngine, state, allowedList)
                     is HintMode.Neural -> showNeuralHint(hintMode, liveHand, state, allowedList)
                     HintMode.OMNISCIENT -> {

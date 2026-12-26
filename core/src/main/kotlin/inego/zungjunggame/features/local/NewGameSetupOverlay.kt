@@ -1003,6 +1003,7 @@ class NewGameSetupOverlay(
         BotLevel.BEGINNER -> rated(L10n.get("setup.bots.beginner"), level.rating(allowChicken))
         BotLevel.INTERMEDIATE -> rated(L10n.get("setup.bots.intermediate"), level.rating(allowChicken))
         BotLevel.STANDARD -> rated(L10n.get("setup.bots.standard"), level.rating(allowChicken))
+        BotLevel.ADVANCED -> rated(L10n.get("setup.bots.advanced"), level.rating(allowChicken))
         BotLevel.STRONG -> rated(L10n.get("setup.strong"), level.rating(allowChicken))
         is BotLevel.Neural -> modelLabel(level.model)
     }
@@ -1014,6 +1015,7 @@ class NewGameSetupOverlay(
         HintMode.BEGINNER -> botOptionLabel(BotLevel.BEGINNER, allowChicken)
         HintMode.INTERMEDIATE -> botOptionLabel(BotLevel.INTERMEDIATE, allowChicken)
         HintMode.STANDARD_BOT -> rated(L10n.get("setup.hints.standard"), BotLevel.STANDARD.rating(allowChicken))
+        HintMode.ADVANCED -> botOptionLabel(BotLevel.ADVANCED, allowChicken)
         HintMode.STRONG -> botOptionLabel(BotLevel.STRONG, allowChicken)
         HintMode.OMNISCIENT -> FittedLabel.Label(L10n.get("setup.hints.omniscient"))
         is HintMode.Neural -> modelLabel(mode.model)
@@ -1035,12 +1037,13 @@ class NewGameSetupOverlay(
         /** The local setup's radio: 1 / 2 / 4 / Unlimited (`null` = Unlimited). */
         val DEFAULT_ROUND_OPTIONS: List<Int?> = listOf(1, 2, GameConfig.DEFAULT_ROUNDS, null)
 
-        /** Novice, Beginner, Intermediate, Standard, Strong; the draft's default is Beginner. */
+        /** Novice, Beginner, Intermediate, Standard, Advanced, Strong; the draft's default is Beginner. */
         val DEFAULT_BOT_OPTIONS: List<BotLevel> = listOf(
             BotLevel.NOVICE,
             BotLevel.BEGINNER,
             BotLevel.INTERMEDIATE,
             BotLevel.STANDARD,
+            BotLevel.ADVANCED,
             BotLevel.STRONG,
         )
 
@@ -1051,6 +1054,7 @@ class NewGameSetupOverlay(
             HintMode.BEGINNER,
             HintMode.INTERMEDIATE,
             HintMode.STANDARD_BOT,
+            HintMode.ADVANCED,
             HintMode.STRONG,
             HintMode.OMNISCIENT,
         )

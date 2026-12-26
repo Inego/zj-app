@@ -10,6 +10,7 @@ import inego.zungjunggame.BootDiagnostics
 import inego.zungjunggame.engine.BotLevel
 import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.LocalGameConfig
+import inego.zungjunggame.engines.AdvancedEngine
 import inego.zungjunggame.engines.DefaultEngine
 import inego.zungjunggame.engines.DefaultEngineConfig
 import inego.zungjunggame.engines.EvEngine
@@ -352,6 +353,7 @@ class AppGraph(
         val beginnerEngine = GreedyMeldEngine()
         val intermediateEngine = DefaultEngine(DefaultEngineConfig.intermediate())
         val strongEngine = EvEngine(EvEngineConfig(matchAware = false))
+        val advancedEngine = AdvancedEngine(engine, strongEngine)
         val bundledModels = LocalModelCatalog.read().associateBy { it.id }
         val neuralEngines = mutableMapOf<LocalModelId, PlayingEngine>()
         // The runtime per model, with a null entry for "open was tried and this
@@ -385,6 +387,7 @@ class AppGraph(
         val engineForLevel: (BotLevel) -> PlayingEngine = { level ->
             when (level) {
                 BotLevel.STANDARD -> engine
+                BotLevel.ADVANCED -> advancedEngine
                 BotLevel.STRONG -> strongEngine
                 BotLevel.INTERMEDIATE -> intermediateEngine
                 BotLevel.BEGINNER -> beginnerEngine
@@ -638,6 +641,7 @@ class AppGraph(
             breakdown = breakdownPort,
             board = board,
             engine = engine,
+            advancedEngine = advancedEngine,
             strongEngine = strongEngine,
             neuralEngine = neuralEngine,
             noviceHintEngine = noviceEngine,

@@ -53,6 +53,8 @@ sealed class BotLevel(
     /** The full default policy: the canonical 1200-Elo origin (1123 no-chicken). */
     data object STANDARD : BotLevel("standard", 1200, 1123)
 
+    data object ADVANCED : BotLevel("advanced", 1260, 1237)
+
     /**
      * Strongest heuristic policy: the Ev expected-value engine ([inego.zungjunggame.engines.EvEngine])
      * in its linear, match-unaware form (~1335 Elo chicken / ~1328 no-chicken).
@@ -73,6 +75,7 @@ sealed class BotLevel(
             BEGINNER.id -> BEGINNER
             INTERMEDIATE.id -> INTERMEDIATE
             STANDARD.id -> STANDARD
+            ADVANCED.id -> ADVANCED
             STRONG.id -> STRONG
             else -> LocalModelId.decode(id)?.let(::Neural) ?: DEFAULT
         }
@@ -100,6 +103,8 @@ sealed class HintMode(
 
     /** Standard bot advice (`DefaultEngine.rank` + desktop UCB flat MC). */
     data object STANDARD_BOT : HintMode("standard")
+
+    data object ADVANCED : HintMode(BotLevel.ADVANCED.id)
 
     /**
      * Strong bot advice: the linear, match-unaware Ev policy
@@ -132,6 +137,7 @@ sealed class HintMode(
             BEGINNER.id -> BEGINNER
             INTERMEDIATE.id -> INTERMEDIATE
             STANDARD_BOT.id -> STANDARD_BOT
+            ADVANCED.id -> ADVANCED
             STRONG.id -> STRONG
             OMNISCIENT.id -> OMNISCIENT
             else -> LocalModelId.decode(id)?.let(::Neural) ?: DEFAULT
