@@ -22,8 +22,8 @@ import kotlin.math.max
 
 /**
  * Stateless table render pass: active-seat felt emphasis, board tiles + wall
- * marker + connector curves, seat labels, claim panel, hint hand labels,
- * patternless notice, HINT button, and turn status banner.
+ * marker + connector curves, seat labels, turn status banner, claim panel,
+ * hint hand labels, patternless notice, and HINT button.
  *
  * Holds no mutable state; GL resources and scene collaborators are owned by
  * [PlayTableView].
@@ -152,6 +152,30 @@ internal class TableRenderer(
 
         drawSeatLabels(batch, view, layout, seats, inputs)
 
+        if (status.showTurnStatus) {
+            TurnStatusBanner.draw(
+                batch = batch,
+                font = font,
+                view = view,
+                screenW = screenW,
+                humanSeat = inputs.humanSeat,
+                humanDiscarding = humanDiscarding,
+                humanClaiming = showClaimPanel,
+                wallCountTopY = sceneMotion.liveWallMarker.countTopY(wallCy, layout.handH, layout.chromeScale),
+                feltTopY = screenH - layout.edgeInsetOpposite - layout.handH,
+                labelScale = layout.chromeScale,
+                decisionTimeLeftMs = if (live && humanChoices != null) null else status.decisionTimeLeftMs,
+                decisionSlackMs = status.decisionSlackMs,
+                decisionBaseMs = status.decisionBaseMs,
+                decisionPreparing = status.decisionPreparing,
+                connectionStatus = status.connectionStatus,
+                feedback = status.statusFeedback,
+                shutdownPhase = status.shutdownPhase,
+                shutdownRemainingMs = status.shutdownRemainingMs,
+                shutdownMessage = status.shutdownMessage,
+            )
+        }
+
         val optionGrades = if (inputs.hintsEnabled && live && hints.study != null && view.isHumanInteractiveTurn) {
             inego.zungjunggame.render.hint.StudyOverlay.optionGrades(hints)
         } else {
@@ -256,29 +280,6 @@ internal class TableRenderer(
             hintButton.clear()
         }
 
-        if (status.showTurnStatus) {
-            TurnStatusBanner.draw(
-                batch = batch,
-                font = font,
-                view = view,
-                screenW = screenW,
-                humanSeat = inputs.humanSeat,
-                humanDiscarding = humanDiscarding,
-                humanClaiming = showClaimPanel,
-                wallCountTopY = sceneMotion.liveWallMarker.countTopY(wallCy, layout.handH, layout.chromeScale),
-                feltTopY = screenH - layout.edgeInsetOpposite - layout.handH,
-                labelScale = layout.chromeScale,
-                decisionTimeLeftMs = status.decisionTimeLeftMs,
-                decisionSlackMs = status.decisionSlackMs,
-                decisionBaseMs = status.decisionBaseMs,
-                decisionPreparing = status.decisionPreparing,
-                connectionStatus = status.connectionStatus,
-                feedback = status.statusFeedback,
-                shutdownPhase = status.shutdownPhase,
-                shutdownRemainingMs = status.shutdownRemainingMs,
-                shutdownMessage = status.shutdownMessage,
-            )
-        }
         if (inputs.hintsEnabled && live && hints.study != null && view.isHumanInteractiveTurn) {
             val hover = claimPanel.hoveredChoice() ?: pointerState.hoveredHand?.let {
                 inego.zungjunggame.engine.Choice.discard(it.tileType)
