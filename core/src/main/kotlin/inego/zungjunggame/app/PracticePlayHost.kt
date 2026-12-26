@@ -195,7 +195,8 @@ class PracticePlayHost(
 
     fun needsFrame(): Boolean {
         val current = session ?: return false
-        return stepper.needsFrame(current.state, current.status == ExerciseStatus.IN_PROGRESS) ||
+        return current.checkingFeasibility ||
+            stepper.needsFrame(current.state, current.status == ExerciseStatus.IN_PROGRESS) ||
             emitter.needsPresentFrame()
     }
 

@@ -36,7 +36,7 @@ data class ComboList(val name: String, val combos: List<PracticeGoals>)
 
 enum class PracticePage { Home, View, Edit, Pick, Delete, Rename }
 
-internal val everyday = listOf(
+private val bigHands = listOf(
     setOf(P.ALL_SEQUENCES, P.THREE_SIMILAR_SEQUENCES),
     setOf(P.MIXED_ONE_SUIT, P.VALUE_HONOR_SETS),
     setOf(P.ALL_SEQUENCES, P.NINE_TILE_STRAIGHT),
@@ -44,6 +44,36 @@ internal val everyday = listOf(
     setOf(P.ALL_SEQUENCES, P.NO_TERMINALS, P.THREE_SIMILAR_SEQUENCES),
     setOf(P.ALL_SEQUENCES, P.CONCEALED_HAND, P.THREE_SIMILAR_SEQUENCES),
 ).map { PracticeGoals(it) }
+
+// The 5–15 point finishes in the top 50 by total points at https://www.zungjung.org/selfplay/
+private val smallHands = listOf(
+    setOf(P.VALUE_HONOR_SETS),
+    setOf(P.ALL_SEQUENCES, P.CONCEALED_HAND),
+    setOf(P.ALL_SEQUENCES),
+    setOf(P.ALL_SEQUENCES, P.TWO_IDENTICAL_SEQUENCES),
+    setOf(P.ALL_SEQUENCES, P.NO_TERMINALS),
+    setOf(P.ALL_SEQUENCES, P.CONCEALED_HAND, P.NO_TERMINALS),
+    setOf(P.VALUE_HONOR_SETS, P.ONE_KONG),
+    setOf(P.CONCEALED_HAND),
+    setOf(P.NO_TERMINALS),
+    setOf(P.TWO_IDENTICAL_SEQUENCES),
+    setOf(P.CONCEALED_HAND, P.NO_TERMINALS),
+    setOf(P.CONCEALED_HAND, P.VALUE_HONOR_SETS),
+    setOf(P.ONE_KONG),
+    setOf(P.NO_TERMINALS, P.TWO_IDENTICAL_SEQUENCES),
+    setOf(P.CONCEALED_HAND, P.TWO_CONCEALED_TRIPLETS),
+).map { PracticeGoals(it) }
+
+// Negative IDs persist alongside nonnegative custom list indices.
+internal enum class PracticePreset(val id: Int, val key: String, val combos: List<PracticeGoals>) {
+    BigHands(-1, "bigHands", bigHands),
+    SmallHands(-2, "smallHands", smallHands);
+
+    companion object {
+        val defaultPreset = BigHands
+        fun fromId(id: Int) = entries.firstOrNull { it.id == id } ?: defaultPreset
+    }
+}
 
 data class PracticeSetupState(
     val goals: PracticeGoals = PracticeGoals(),
@@ -54,7 +84,7 @@ data class PracticeSetupState(
     val blocked: String? = null,
     val mixed: Boolean = false,
     val lists: List<ComboList> = emptyList(),
-    val selected: Int = -1,
+    val selected: Int = PracticePreset.defaultPreset.id,
     val page: PracticePage = PracticePage.Home,
     val editing: Int = -1,
     val working: ComboList = ComboList("", emptyList()),
@@ -62,8 +92,10 @@ data class PracticeSetupState(
     val pick: PracticeGoals = PracticeGoals(),
     val nameDraft: String = "",
 ) {
-    val selectedList get() = lists.getOrNull(selected)
-    val targets get() = if (mixed) selectedList?.combos ?: everyday else listOf(goals)
+    internal val viewedPreset get() = PracticePreset.fromId(editing)
+    private val selectedPreset get() = if (selected in lists.indices) null else PracticePreset.fromId(selected)
+    internal val selectedId get() = selectedPreset?.id ?: selected
+    val targets get() = if (mixed) selectedPreset?.combos ?: lists[selected].combos else listOf(goals)
     val picker get() = page == PracticePage.Pick
     val active get() = if (page == PracticePage.Pick) pick else goals
 

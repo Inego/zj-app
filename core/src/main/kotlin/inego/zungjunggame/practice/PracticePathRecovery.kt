@@ -111,7 +111,7 @@ object PracticePathRecovery {
         val filtered = ChoiceList()
         for (choice in legal) {
             if (choice.kind == ChoiceKind.Hu) continue
-            if (PracticeGoalGuard.goalInvariantViolation(sim, goals, playerSeat, choice) != null) continue
+            if (!PracticeGoalGuard.allowsBid(sim, goals, playerSeat, choice)) continue
             filtered.pushBack(choice)
         }
         return pick(engine, sim, if (filtered.isEmpty()) buf else filtered)

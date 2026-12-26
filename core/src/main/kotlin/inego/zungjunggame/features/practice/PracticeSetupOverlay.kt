@@ -6,24 +6,16 @@ import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.utils.Disposable
 import inego.zungjunggame.features.score.PatternSheet
 import inego.zungjunggame.features.score.PatternSheetLayout
+import inego.zungjunggame.features.score.SheetHeader
 import inego.zungjunggame.features.score.SheetPlan
 import inego.zungjunggame.features.score.patternCellKey
 import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.practice.PatternCatalog
-import inego.zungjunggame.practice.ReverseBackendProvider.PracticeGenerationProgress
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.fonts.Fonts.px
 import inego.zungjunggame.render.ui.*
 import inego.zungjunggame.ui.*
-
-/** One frame of generation status for setup or an in-session deal. */
-data class PracticeGenerationUiState(
-    val generating: Boolean = false,
-    val progress: PracticeGenerationProgress? = null,
-    val unavailableReason: String? = null,
-    val error: String? = null,
-)
 
 internal data class SetupControl(val key: String, val text: String, val rect: Rect)
 
@@ -34,7 +26,6 @@ internal data class PracticeSetupPlan(
     val chicken: SetupControl, val fast: SetupControl,
     val cancel: SetupControl, val start: SetupControl,
     val selected: Set<String>, val disabled: Set<String>, val message: String?,
-    val loadProgress: PracticeGenerationProgress? = null,
 ) {
     fun hits(actions: Map<String, ComponentAction>): Layout {
         val layout = sheet.hits(actions)
@@ -46,7 +37,6 @@ internal data class PracticeSetupPlan(
 }
 
 class PracticeSetupOverlay : PatternSheet(), Disposable {
-    internal val progressBar = PracticeProgress()
     internal val name by lazy { OverlayTextField(28).apply { promptTitle = { L10n.get("practice.rename") } } }
 
     override fun onPointerDown(x: Float, y: Float): Boolean {
@@ -60,15 +50,20 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
     }
 
     internal fun measure(
-        frame: Frame, draft: PracticeSetupState, disabled: Set<String>, generating: Boolean,
-        message: String?, progress: PracticeGenerationProgress?,
+        frame: Frame, draft: PracticeSetupState, disabled: Set<String>, message: String?,
         rows: List<SetupRow>, primary: String, side: String?, metadata: String?,
     ): PracticeSetupPlan {
-        val loadProgress = progress?.takeIf {
-            generating && (it is PracticeGenerationProgress.Downloading || it is PracticeGenerationProgress.Starting)
-        }
         val picks = draft.active.patterns.mapTo(mutableSetOf()) { patternCellKey(it, draft.active.count(it)) }
-        val layout = PatternSheetLayout(frame, PatternCatalog.SUPPORTED, draft.active.targetPoints.takeIf { draft.picker }, disabled)
+        fun title(key: String) = SheetHeader.Title(L10n.get("practice.$key"))
+        val header = when (draft.page) {
+            PracticePage.Home -> title("title")
+            PracticePage.Pick -> SheetHeader.Target(draft.active.targetPoints)
+            PracticePage.Edit -> title("editList")
+            PracticePage.View -> title(draft.viewedPreset.key)
+            PracticePage.Delete -> title("delete")
+            PracticePage.Rename -> title("rename")
+        }
+        val layout = PatternSheetLayout(frame, PatternCatalog.SUPPORTED, header, disabled)
         val gap = px(10f)
         val bar = layout.bar
         val rowStep = bar + px(4f)
@@ -83,12 +78,10 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
         val fast = L10n.get("setup.fast_bots")
         val cancel = L10n.get("practice.cancel")
         val start = if (primary.isEmpty()) "" else L10n.get("practice.$primary")
-        val working = L10n.get("practice.generating")
         val chickenW = Fonts.textWidth(Fonts.small, chicken) + px(24f)
         val fastW = Fonts.textWidth(Fonts.small, fast) + px(24f)
         val cancelW = Fonts.textWidth(Fonts.small, cancel) + px(26f)
-        val startW = maxOf(Fonts.textWidth(Fonts.smallBold, start) + px(38f),
-            Fonts.textWidth(Fonts.smallBold, working) + px(12f))
+        val startW = Fonts.textWidth(Fonts.smallBold, start) + px(38f)
         val checksW = chickenW + gap + fastW
         val buttonsW = cancelW + gap + startW
         val actionsW = checksW + gap + buttonsW
@@ -97,27 +90,21 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             actionsW <= width -> 1
             else -> 2
         }
-        val noticeHeight = when {
-            loadProgress != null -> Fonts.small.lineHeight + px(8f) + gap
-            message != null -> Fonts.wrappedHeight(Fonts.small, message, width, Align.left) + gap
-            else -> 0f
-        }
+        val noticeHeight = message?.let { Fonts.wrappedHeight(Fonts.small, it, width, Align.left) + gap } ?: 0f
         val home = draft.page == PracticePage.Home
-        val title = when (draft.page) {
-            PracticePage.Home -> "title"
-            PracticePage.Pick -> "selected"
-            PracticePage.Edit -> "editList"
-            PracticePage.View -> "everyday"
-            PracticePage.Delete -> "delete"
-            PracticePage.Rename -> "rename"
-        }
         val single = home && !draft.mixed
         val body = SetupRows(rows, width, bar, single)
-        val base = layout.place(L10n.get("practice.$title"), draft.scroll,
+        val bodyHeight = when {
+            draft.picker -> null
+            // Both tabs share one window. Content changes only the scroll range.
+            home -> 6 * rowStep + gap
+            else -> maxOf(2 * rowStep, body.height) + gap
+        }
+        val base = layout.place(draft.scroll,
             noticeHeight + bar + if (home) extraRows * rowStep else 0f,
-            if (home) bar else 0f, if (draft.picker) null else if (home) 6 * rowStep + gap else maxOf(2 * rowStep, body.height) + gap)
+            if (home) bar else 0f, bodyHeight)
         val summary = metadata?.let {
-            val box = base.titleBox
+            val box = base.headerBox
             val w = minOf(box.width * 0.5f, Fonts.textWidth(Fonts.small, it))
             SetupControl("summary", it, Rect(box.right - w, box.bottom, w, box.height))
         }
@@ -137,8 +124,8 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             val scroll = draft.scroll.coerceIn(0f, height - base.view.height)
             val inset = if (single) (height - body.height) / 2 else 0f
             val cells = body.place(footer.left, base.view.top + scroll - inset)
-            val titleBox = if (summary == null) base.titleBox else base.titleBox.copy(width = base.titleBox.width - summary.rect.width - gap)
-            base.copy(titleBox = titleBox, height = height, scroll = scroll, cells = cells, rules = emptyList(), divider = null)
+            val headerBox = if (summary == null) base.headerBox else base.headerBox.copy(width = base.headerBox.width - summary.rect.width - gap)
+            base.copy(headerBox = headerBox, height = height, scroll = scroll, cells = cells, rules = emptyList(), divider = null)
         }
         val footerH = footer.height
         val scale = minOf(1f, width / choiceW)
@@ -163,7 +150,7 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
         val cancelBox = if (!home) Rect(startBox.left - unit, footer.bottom, unit - gap, bar) else Rect(startBox.left - gap - cancelW * btnFit, footer.bottom, cancelW * btnFit, bar)
         val selected = buildSet {
             add(if (draft.mixed) "mixed" else "single")
-            add("list" + if (draft.selectedList == null) -1 else draft.selected)
+            add("list" + draft.selectedId)
             addAll(picks)
             add(draft.difficulty.name)
             if (draft.allowChickenHands) add("chicken")
@@ -176,11 +163,10 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             chicken = SetupControl("chicken", chicken, chickenBox),
             fast = SetupControl("fast", fast, fastBox),
             cancel = SetupControl("cancel", cancel, cancelBox),
-            start = SetupControl("start", if (generating) working else start, startBox),
+            start = SetupControl("start", start, startBox),
             selected = selected,
             disabled = disabled,
             message = message,
-            loadProgress = loadProgress,
         )
     }
 
@@ -217,21 +203,12 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
                 (r.right - textLeft).coerceAtLeast(1f), control.ink())
         }
         val footer = plan.sheet.footer
-        val loadProgress = plan.loadProgress
-        if (loadProgress != null) {
-            progressBar.draw(batch, footer, loadProgress)
-        } else {
-            plan.message?.let {
-                Fonts.drawWrapped(batch, Fonts.small, it, footer.left, footer.top, footer.width, Align.left, AppPalette.warning)
-            }
+        plan.message?.let {
+            Fonts.drawWrapped(batch, Fonts.small, it, footer.left, footer.top, footer.width, Align.left, AppPalette.warning)
         }
         if (plan.rename != null) {
             val r = plan.sheet.view
-            if (!name.focused) {
-                name.setExact(plan.rename)
-                name.focus()
-                name.selectAll()
-            }
+            if (!name.focused) name.beginEdit(plan.rename)
             name.layout(footer.left, r.centerY - px(18f), footer.width, px(36f))
             name.render(batch, pixel, Fonts.small, c.pointerX, c.pointerY)
         } else if (name.focused) name.blur()

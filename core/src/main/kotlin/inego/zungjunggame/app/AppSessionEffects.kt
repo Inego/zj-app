@@ -33,6 +33,7 @@ import inego.zungjunggame.session.SessionRegistry
 internal class AppSessionEffects(
     private val table: PlayTableView,
     private val freePlayHost: FreePlayHost,
+    private val practice: PracticeEffects,
     private val freePlayPresenter: FreePlayPresenter,
     private val sessionRegistry: SessionRegistry,
     private val onlineCoordinator: OnlineCoordinator,
@@ -78,7 +79,7 @@ internal class AppSessionEffects(
 
     override fun hint() {
         if (kind == SessionKind.Practice) {
-            practiceHint()
+            practice.hint()
         } else {
             freePlayPresenter.highlightEngineHint(hand)
         }
@@ -156,9 +157,8 @@ internal class AppSessionEffects(
                 refreshAccount()
                 onlineCoordinator.parkOnlineTable()
             }
-            // Practice owns no persisted session: leaving drops the exercise
-            // and generation, and the pop below takes the board with it.
-            SessionKind.Practice -> leavePractice()
+            // Explicitly leaving practice clears the saved exercise as well.
+            SessionKind.Practice -> practice.leave()
             SessionKind.Menu -> Unit
         }
         // Leaving a context for the main menu *is* popping back to the floor.
@@ -201,12 +201,6 @@ internal class AppSessionEffects(
 
     /** Live lesson exit, resolved by the graph (`SessionKind.Tutorial` only). */
     internal var exitTutorial: () -> Unit = {}
-
-    /** Practice exit, resolved by the graph (`SessionKind.Practice` only). */
-    internal var leavePractice: () -> Unit = {}
-
-    /** Practice reference hint, resolved by the graph (`SessionKind.Practice` only). */
-    internal var practiceHint: () -> Unit = {}
 
     /** Drop the shared confirm card; the question leaves with the route that carried it. */
     internal fun dismissConfirm() {

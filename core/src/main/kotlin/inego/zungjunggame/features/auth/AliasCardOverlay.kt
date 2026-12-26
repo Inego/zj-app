@@ -101,10 +101,8 @@ class AliasCardOverlay : Disposable, GestureSurface<ModalVerdict> {
         this.kind = kind
         aliasField.setMaxLength(kind.maxLength)
         aliasField.acceptEdit = kind.acceptEdit ?: { _, _ -> true }
-        aliasField.setExact(seed)
         aliasField.enabled = true
-        aliasField.focus()
-        aliasField.selectAll()
+        aliasField.beginEdit(seed)
         errorText = ""
         busy = false
         hits.clear()

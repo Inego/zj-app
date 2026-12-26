@@ -23,6 +23,7 @@ data class BoardHitBoxes(
     val claim: List<ClaimActionPanel.ButtonHit>,
     val hint: HintButtonOverlay.Hit?,
     val study: List<inego.zungjunggame.render.hint.StudyCell> = emptyList(),
+    val felt: FeltChrome? = null,
 )
 
 /**
@@ -292,7 +293,7 @@ class PlayTableView(
         val study = if (hint != null) hintButton.study.layout(
             inputs.hints, layout, hoveredChoiceForHint(), hintHit = hint, pointerX = pointerX, pointerY = pointerY,
         ) else emptyList()
-        return BoardHitBoxes(pointerState.handHits.toList(), claim, hint, study)
+        return BoardHitBoxes(pointerState.handHits.toList(), claim, hint, study, layout.feltChrome())
     }
 
     /** World pose of the prompted hand tile (first match), or null when none is highlighted. */

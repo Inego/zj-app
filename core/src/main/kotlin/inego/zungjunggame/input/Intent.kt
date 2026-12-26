@@ -71,6 +71,8 @@ sealed interface Intent {
     /** Publish the reference-line hint on the practice board. */
     data object PracticeHint : Intent
 
+    data object PracticeTargetTap : Intent
+
     /** Generate a fresh practice deal for the current spec. */
     data object PracticeNewDeal : Intent
 

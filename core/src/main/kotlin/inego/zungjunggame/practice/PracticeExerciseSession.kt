@@ -7,12 +7,15 @@ import inego.zungjunggame.engine.DecisionType
 import inego.zungjunggame.engine.GameState
 import inego.zungjunggame.engine.HandScoreDetails
 import inego.zungjunggame.engine.Scoring
+import inego.zungjunggame.engine.SeatWinds
 import inego.zungjunggame.engine.WallMode
 import inego.zungjunggame.engines.PlayingEngine
 
 enum class ExerciseStatus {
     IN_PROGRESS, SOLVED, FAILED_GOAL_BROKEN, FAILED_WRONG_WIN, FAILED_OPPONENT_WIN, FAILED_DRAW,
 }
+
+enum class TargetReveal { Hidden, Pending, Revealed }
 
 enum class ExerciseErrorKind {
     GOAL_INVARIANT_BROKEN, MISSED_TARGET_WIN, WRONG_WIN, OPPONENT_WIN, DRAW,
@@ -115,6 +118,21 @@ class PracticeExerciseSession(
     var achievedScore: HandScoreDetails? = null
         private set
 
+    private var proof: PracticeGoalSearch? = null
+    internal val checkingFeasibility get() = proof != null
+
+    /** The first tap asks inline. The second reveals the target for this deal only. */
+    var targetReveal = TargetReveal.Hidden
+        private set
+
+    fun tapTarget() {
+        if (status != ExerciseStatus.IN_PROGRESS || goalBroken) return
+        targetReveal = when (targetReveal) {
+            TargetReveal.Hidden -> TargetReveal.Pending
+            TargetReveal.Pending, TargetReveal.Revealed -> TargetReveal.Revealed
+        }
+    }
+
     private var goalBroken = false
     private var terminalCounted = false
 
@@ -133,7 +151,7 @@ class PracticeExerciseSession(
     /** True while applied choices still match the reference line. */
     val onReferenceLine: Boolean get() = onLine
 
-    /** True when a goal-breaking exposure is currently on the line. */
+    /** True only after ruling out every structural completion. */
     val isGoalBroken: Boolean get() = goalBroken
 
     /** Whether a known winning line is active; see [HappyPathState]. */
@@ -155,6 +173,7 @@ class PracticeExerciseSession(
     private val pending = inego.zungjunggame.engines.nn.PendingNeuralChoice()
 
     init {
+        refreshFeasibility()
         if (autoAdvance) advanceToPlayerTurn()
     }
 
@@ -249,13 +268,8 @@ class PracticeExerciseSession(
             ?: throw IllegalArgumentException("illegal player choice $choice; legal=$legal")
 
         var error: ExerciseError? = null
-        PracticeGoalGuard.goalInvariantViolation(state, goals, playerSeat, canonical)?.let { message ->
-            error = ExerciseError(ExerciseErrorKind.GOAL_INVARIANT_BROKEN, message, canonical)
-            errorCount++
-            lastError = error
-            goalBroken = true
-        }
-        if (error == null && canonical.kind != ChoiceKind.Hu) {
+        val previouslyBroken = goalBroken
+        if (canonical.kind != ChoiceKind.Hu) {
             val hu = legal.firstOrNull { it.kind == ChoiceKind.Hu }
             if (hu != null && PracticeGoalGuard.huSatisfiesGoals(state, goals, playerSeat)) {
                 error = ExerciseError(
@@ -274,6 +288,9 @@ class PracticeExerciseSession(
             advanceToPlayerTurn()
         } else if (state.isTerminal()) {
             resolveTerminal()
+        }
+        if (!previouslyBroken && goalBroken && lastError?.kind == ExerciseErrorKind.GOAL_INVARIANT_BROKEN) {
+            error = lastError
         }
         return MoveOutcome(status, error, applied = true)
     }
@@ -361,7 +378,21 @@ class PracticeExerciseSession(
             appliedSinceSnapshot += AppliedStep(actor, state.decisionType, choice)
         }
 
+        // The last reactor can resolve a bid made on a previous beat.
+        val previousMelds = state.players[playerSeat].meldCount
+        val playerBid = when {
+            actor == playerSeat -> choice
+            wasReact && state.kongRobWindow && state.lastDiscarder == playerSeat -> Choice.promoteKong(state.lastDiscarded)
+            wasReact && state.hasPendingReaction[playerSeat] -> state.pendingReactions[playerSeat]
+            else -> null
+        }
         state.applyChoice(choice)
+        if (state.isTerminal()) proof = null
+        else if (state.decisionType == DecisionType.ActOnHand || !wasReact || actor == playerSeat) {
+            val committed = state.players[playerSeat].meldCount > previousMelds ||
+                (playerBid?.kind == ChoiceKind.PromoteKong && !state.kongRobWindow)
+            refreshFeasibility(if (committed) playerBid else null)
+        }
 
         if (wasReact && refReactBids != null &&
             (state.isTerminal() || state.decisionType != DecisionType.ReactToDiscard)
@@ -369,6 +400,45 @@ class PracticeExerciseSession(
             if (referenceEvents.getOrNull(refIndex) is ReactRevEvent) refIndex++
             refReactBids = null
         }
+    }
+
+    /** A verified reference line already witnesses a solution. Otherwise restart on
+     * changed public supply, never on another player's still-private reaction bid. */
+    private fun refreshFeasibility(committed: Choice? = null) {
+        proof = null
+        if (goalBroken || state.isTerminal() || goals.patterns.isEmpty() ||
+            !PatternCatalog.SUPPORTED.containsAll(goals.patterns)) return
+        if (onLine && driver is GuidedWithFallback && refIndex < referenceEvents.size) return
+        // The fourth tile has left our concealed hand but the promoted kong has
+        // not landed yet. Wait for resolution instead of treating the tile as lost.
+        if (state.kongRobWindow && state.lastDiscarder == playerSeat) return
+        // Only an incompatible declaration is a player error. The public supply can
+        // run out through no action of theirs, regardless of when a search finishes.
+        if (committed != null && !PracticeShape(goals, SeatWinds.tileForPlayer(playerSeat, state.eastSeat))
+                .accepts(state.players[playerSeat])) {
+            markBroken()
+            errorCount++
+            lastError = ExerciseError(ExerciseErrorKind.GOAL_INVARIANT_BROKEN,
+                "No target completion after declaring $committed", committed)
+            return
+        }
+        proof = PracticeGoalSearch(state, goals, playerSeat)
+        advanceFeasibility()
+    }
+
+    /** Continue a bounded slice per frame. Suspended work carries no verdict. */
+    internal fun advanceFeasibility() {
+        when (proof?.advance()) {
+            Feasibility.Impossible -> markBroken()
+            Feasibility.Possible -> proof = null
+            Feasibility.Pending, null -> Unit
+        }
+    }
+
+    private fun markBroken() {
+        proof = null
+        goalBroken = true
+        clearRecoveryPending()
     }
 
     private fun resolveTerminal() {
@@ -479,6 +549,7 @@ class PracticeExerciseSession(
         refReactBids = if (midWindow) current.bids else null
 
         referenceEvents = events
+        proof = null
         onLine = true
         recoveryPendingMoves = null
         appliedSinceSnapshot.clear()
@@ -503,6 +574,7 @@ class PracticeExerciseSession(
             playerMoves: Int,
             errorCount: Int,
             goalBroken: Boolean,
+            targetReveal: TargetReveal,
             lastError: ExerciseError?,
             autoAdvance: Boolean = false,
         ): PracticeExerciseSession {
@@ -515,6 +587,7 @@ class PracticeExerciseSession(
                 autoAdvance = false,
             )
             session.autoAdvance = autoAdvance
+            session.proof = null
             session.state = game
             session.refIndex = refIndex.coerceIn(0, referenceEvents.size)
             session.onLine = onLine
@@ -522,6 +595,7 @@ class PracticeExerciseSession(
             session.playerMoves = playerMoves
             session.errorCount = errorCount
             session.goalBroken = goalBroken
+            session.targetReveal = targetReveal
             session.lastError = lastError
             session.terminalCounted = status != ExerciseStatus.IN_PROGRESS
             session.achievedScore = if (status != ExerciseStatus.IN_PROGRESS && game.handScore > 0) {
@@ -529,6 +603,7 @@ class PracticeExerciseSession(
             } else {
                 null
             }
+            if (!session.terminalCounted) session.refreshFeasibility()
             return session
         }
     }

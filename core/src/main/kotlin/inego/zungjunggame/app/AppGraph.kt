@@ -918,6 +918,7 @@ class AppGraph(
         }
 
         fun boardRenderInput(): BoardRenderInput = BoardRenderInput(
+            practiceInfo = if (sessionRegistry.kind == SessionKind.Practice) practiceHost.topInfo() else null,
             showTurnStatus = tutorialHost.showTableTurnStatus(),
             decisionSlackMs = sessionRegistry.playHost.decisionSlackMs,
             decisionBaseMs = sessionRegistry.playHost.decisionBaseMs,
@@ -1015,34 +1016,24 @@ class AppGraph(
                 // No board is registered for the menu context; nothing to adorn.
                 SessionKind.Menu -> Unit
 
-                SessionKind.FreePlay, SessionKind.Online, SessionKind.Practice -> {
+                SessionKind.FreePlay, SessionKind.Online -> {
                     val nowMs = TimeUtils.millis()
                     freePlayPresenter.renderHandStatusBadge(
                         batch = canvas.batch,
                         screenW = c.worldWidth,
                         screenH = c.worldHeight,
-                        leftBandInnerX = felt.leftBandInnerX,
-                        rightBandInnerX = felt.rightBandInnerX,
-                        hud = felt.hud,
+                        felt = felt,
                         sessionKind = snapshot.kind,
-                        boardHosted = true,
-                        labelScale = felt.labelScale,
                         playHost = sessionRegistry.playHost,
                         latencyMs = if (snapshot.kind == SessionKind.Online) {
                             onlineCoordinator.presenceClient.freshRttMs(nowMs)
                         } else {
                             null
                         },
-                        practiceInfo = if (snapshot.kind == SessionKind.Practice) {
-                            practiceHost.topInfo()
-                        } else {
-                            null
-                        },
-                        nowMs = nowMs,
                     )
                 }
 
-                SessionKind.Tutorial -> Unit
+                SessionKind.Practice, SessionKind.Tutorial -> Unit
             }
         }
         val gameMenuRenderInput = { route: Route ->
@@ -1302,7 +1293,14 @@ class AppGraph(
         // every domain the whole graph (the old AppEffectPorts). The forward
         // seams (`exitTutorial`, the two online-home callbacks) are assigned once
         // the runtime object they need exists.
+        val practiceEffects = AppPracticeEffects(
+            host = practiceHost,
+            playHost = practicePlayHost,
+            routes = practiceRoutes,
+            routeUiState = routeUiState,
+        )
         sessionEffects = AppSessionEffects(
+            practice = practiceEffects,
             table = table,
             freePlayHost = freePlayHost,
             freePlayPresenter = freePlayPresenter,
@@ -1355,14 +1353,6 @@ class AppGraph(
             tutorialHost = tutorialHost,
             sessionRegistry = sessionRegistry,
         )
-        val practiceEffects = AppPracticeEffects(
-            host = practiceHost,
-            playHost = practicePlayHost,
-            routes = practiceRoutes,
-            routeUiState = routeUiState,
-        )
-        sessionEffects.leavePractice = { practiceEffects.leave() }
-        sessionEffects.practiceHint = { practiceEffects.hint() }
         val accountEffects = AppAccountEffects(
             accountController = accountController,
             transitions = transitions,

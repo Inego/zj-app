@@ -83,10 +83,15 @@ internal data class SheetCell(
     val kind: SheetCellKind = SheetCellKind.Pattern,
 )
 
+internal sealed interface SheetHeader {
+    data class Title(val text: String) : SheetHeader
+    data class Target(val points: Int) : SheetHeader
+}
+
 internal data class SheetPlan(
     val panel: Rect, val view: Rect, val height: Float, val scroll: Float,
-    val title: String, val titleBox: Rect, val close: Rect,
-    val total: Int?, val target: Rect?, val clear: Rect?, val footer: Rect,
+    val header: SheetHeader, val headerBox: Rect, val close: Rect,
+    val clear: Rect?, val footer: Rect,
     val cells: List<SheetCell>, val rules: List<Rect>, val divider: Rect?,
 ) {
     companion object {
@@ -117,12 +122,12 @@ internal data class SheetPlan(
 /** Measure once in reading order. A column's width and row breaks are independent
  * of selection, scroll position and the number of digits in the target. */
 internal class PatternSheetLayout(
-    frame: Frame, private val ids: Set<String>, private val total: Int? = null,
+    frame: Frame, private val ids: Set<String>, private val header: SheetHeader,
     private val disabled: Set<String> = emptySet(),
 ) {
     init { Fonts.ensureCreated() }
 
-    private val practice = total != null
+    private val practice = header is SheetHeader.Target
     private val area: Rect = OverlayViewport.available(frame.constraints.worldWidth, frame.constraints.worldHeight)
     private val touch = InputProfile.detect() == InputProfile.Touch
     val bar = maxOf(CloseButton.defaultSide(), px(if (touch) 44f else 34f))
@@ -193,15 +198,10 @@ internal class PatternSheetLayout(
         return col
     }
 
-    fun place(title: String, offset: Float, footerHeight: Float = 0f, tabs: Float = 0f, bodyHeight: Float? = null): SheetPlan {
-        val clearW = minOf(width / 3, Fonts.textWidth(Fonts.small, L10n.get("sheet.clear")) + px(26f))
-        val labelW = Fonts.textWidth(Fonts.small, L10n.get("sheet.total")) + px(9f)
-        val targetW = labelW + Fonts.textWidth(Fonts.wallCount, "8888")
-        val inline = practice && wide && width >= Fonts.textWidth(Fonts.buttonBold, title) +
-            targetW + clearW + bar + gap * 5
-        val header = (if (practice && !inline) 2 * bar else bar) + gap + tabs
+    fun place(offset: Float, footerHeight: Float = 0f, tabs: Float = 0f, bodyHeight: Float? = null): SheetPlan {
+        val headerHeight = bar + gap + tabs
         val foot = if (footerHeight > 0f) footerHeight + inset else 0f
-        val room = (area.height - 2 * inset - header - foot).coerceAtLeast(1f)
+        val room = (area.height - 2 * inset - headerHeight - foot).coerceAtLeast(1f)
         val sectionGap = px(8f)
         val verticalPad = px(8f)
         fun spacing(col: Column) = 2 * verticalPad + col.breaks.size * sectionGap
@@ -210,7 +210,7 @@ internal class PatternSheetLayout(
         val height = bodyHeight ?: columns.maxOf { it.lines * line + spacing(it) }
         val viewH = minOf(height, room)
         val w = width + pad + maxOf(pad, VerticalScrollbar.gutterWidth() + px(3f))
-        val h = header + viewH + foot + 2 * inset
+        val h = headerHeight + viewH + foot + 2 * inset
         val (x, y) = OverlayViewport.placeCentered(w, h, area)
         val panel = Rect(x, y, w, h)
         val left = x + pad
@@ -218,17 +218,11 @@ internal class PatternSheetLayout(
         val view = Rect(left, y + inset + foot, width + VerticalScrollbar.gutterWidth(), viewH)
         val scroll = offset.coerceIn(0f, height - viewH)
         val close = Rect(right - bar, panel.top - inset - bar, bar, bar)
-        val clear = when {
-            !practice -> null
-            inline -> Rect(close.left - gap - clearW, close.bottom, clearW, bar)
-            else -> Rect(right - clearW, close.bottom - bar, clearW, bar)
-        }
-        val target = clear?.let {
-            val start = if (inline) it.left - 2 * gap - labelW - Fonts.textWidth(Fonts.wallCount, total.toString()) else left
-            Rect(start, it.bottom, it.left - 2 * gap - start, bar)
-        }
-        val titleEnd = if (inline) requireNotNull(target).right - targetW else close.left
-        val titleBox = Rect(left, close.bottom, titleEnd - left - gap, bar)
+        val clear = if (practice) {
+            val clearW = minOf(width / 3, Fonts.textWidth(Fonts.small, L10n.get("sheet.clear")) + px(26f))
+            Rect(close.left - gap - clearW, close.bottom, clearW, bar)
+        } else null
+        val headerBox = Rect(left, close.bottom, (clear ?: close).left - gap - left, bar)
         val footer = Rect(left, y + inset, width, footerHeight)
         val cells = mutableListOf<SheetCell>()
         val rules = mutableListOf<Rect>()
@@ -247,6 +241,6 @@ internal class PatternSheetLayout(
         }
         val divider = if (wide) Rect(left + (width - bodyWidth) / 2 + columns.first().width + spread / 2,
             view.bottom + gap, px(1f), (viewH - 2 * gap).coerceAtLeast(0f)) else null
-        return SheetPlan(panel, view, height, scroll, title, titleBox, close, total, target, clear, footer, cells, rules, divider)
+        return SheetPlan(panel, view, height, scroll, header, headerBox, close, clear, footer, cells, rules, divider)
     }
 }

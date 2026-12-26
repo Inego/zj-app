@@ -11,8 +11,7 @@ import inego.zungjunggame.practice.PracticeGoals
 import inego.zungjunggame.practice.PracticeTask
 import inego.zungjunggame.practice.ReactRevEvent
 import inego.zungjunggame.practice.RevEvent
-import inego.zungjunggame.state.Migration
-import inego.zungjunggame.state.MigrationResult
+import inego.zungjunggame.practice.TargetReveal
 import inego.zungjunggame.state.Schema
 import inego.zungjunggame.state.StateKey
 import java.io.ByteArrayInputStream
@@ -30,12 +29,7 @@ import java.io.IOException
  * board restore matches free-play and tutorial hydrate.
  */
 object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
-    override val version: Int = 2
-    override val migrations = listOf(
-        Migration { from, bytes ->
-            decodeOf(bytes, from)?.let { MigrationResult.Migrated(encode(it)) } ?: MigrationResult.Drop
-        },
-    )
+    override val version: Int = 4
 
     private const val MAGIC: Int = 0x5A4A5031 // "ZJP1"
     private const val EVENT_ACT: Int = 1
@@ -101,20 +95,19 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
             d.writeInt(value.playerMoves)
             d.writeInt(value.errorCount)
             d.writeBoolean(value.goalBroken)
+            d.writeByte(value.targetReveal.ordinal)
             d.writeInt(value.lastErrorKind?.ordinal ?: -1)
             writeNullableUtf(d, value.lastErrorMessage)
         }
         return out.toByteArray()
     }
 
-    override fun decode(bytes: ByteArray): PracticeSessionSnapshot? = decodeOf(bytes, version)
-
-    private fun decodeOf(bytes: ByteArray, format: Int): PracticeSessionSnapshot? {
+    override fun decode(bytes: ByteArray): PracticeSessionSnapshot? {
         if (bytes.isEmpty()) return null
         return try {
             DataInputStream(ByteArrayInputStream(bytes)).use { d ->
                 if (d.readInt() != MAGIC) return null
-                if (d.readInt() != format) return null
+                if (d.readInt() != version) return null
                 val game = SessionSnapshotSchema.readGameState(d)
                 SessionSnapshotSchema.readWallCursor(d, game)
 
@@ -126,9 +119,8 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
                 val allowChickenHands = d.readBoolean()
                 val deal = PracticeDeal(wallMode, dealer, wall, allowChickenHands)
 
-                // Version 1 stored a single combo with no count or selection.
-                val comboCount = if (format == 1) 1 else d.readInt()
-                val comboIndex = if (format == 1) 0 else d.readInt()
+                val comboCount = d.readInt()
+                val comboIndex = d.readInt()
                 if (comboCount !in 1..(d.available() / 8) || comboIndex !in 0 until comboCount) return null
                 val combos = List(comboCount) {
                     val patternCount = d.readInt()
@@ -177,6 +169,7 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
                 val playerMoves = d.readInt()
                 val errorCount = d.readInt()
                 val goalBroken = d.readBoolean()
+                val targetReveal = TargetReveal.entries.getOrNull(d.readUnsignedByte()) ?: return null
                 val errorOrd = d.readInt()
                 val lastErrorKind = if (errorOrd == -1) {
                     null
@@ -197,6 +190,7 @@ object PracticeSessionSnapshotSchema : Schema<PracticeSessionSnapshot> {
                     playerMoves = playerMoves,
                     errorCount = errorCount,
                     goalBroken = goalBroken,
+                    targetReveal = targetReveal,
                     lastErrorKind = lastErrorKind,
                     lastErrorMessage = lastErrorMessage,
                 )

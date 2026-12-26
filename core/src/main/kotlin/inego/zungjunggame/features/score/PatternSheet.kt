@@ -45,18 +45,22 @@ open class PatternSheet : GestureSurface<Float?> {
             batch.draw(pixel, r.left, r.bottom, r.width, r.height)
             batch.setColor(Color.WHITE)
         }
-        val title = plan.titleBox
-        FittedLabel.draw(batch, Fonts.buttonBold, plan.title, title.left, title.centerY, title.width, AppPalette.inkStrong)
+        val box = plan.headerBox
+        when (val header = plan.header) {
+            is SheetHeader.Title -> FittedLabel.draw(batch, Fonts.buttonBold, header.text, box.left, box.centerY,
+                box.width, AppPalette.inkStrong)
+            is SheetHeader.Target -> drawTargetTotal(batch, box, header.points.toString())
+        }
         val close = plan.close
         closeButton.layoutAt(close.left, close.bottom, close.width)
         closeButton.render(batch, pixel, x, y)
-        val total = plan.total
-        if (total != null && plan.target != null && plan.clear != null) {
-            drawTargetTotal(batch, plan.target, total.toString())
+        if (plan.clear != null) {
             action(batch, plan.clear, L10n.get("sheet.clear"), plan.clear.contains(x, y), "clear" in disabled)
         }
-        rule(Rect(title.left, v.top, plan.footer.width, px(1f)), AppPalette.rim)
-        if (plan.footer.height > 0f) rule(Rect(title.left, v.bottom - px(1f), plan.footer.width, px(1f)), AppPalette.rim)
+        if (plan.header is SheetHeader.Title) {
+            rule(Rect(box.left, v.top, plan.footer.width, px(1f)), AppPalette.rim)
+            if (plan.footer.height > 0f) rule(Rect(box.left, v.bottom - px(1f), plan.footer.width, px(1f)), AppPalette.rim)
+        }
         plan.divider?.let { rule(it, sectionRule) }
         body.drawBody(batch, camera, pixel, c.pointerX, c.pointerY) {
             for (r in plan.rules) rule(r, sectionRule)
@@ -64,7 +68,7 @@ open class PatternSheet : GestureSurface<Float?> {
                 if (!cell.rect.intersects(v)) continue
                 val muted = cell.groupDisabled || cell.id in disabled
                 val hover = !muted && body.hitsContent(x, y) && cell.rect.contains(x, y)
-                drawCell(batch, cell, cell.id in selected, muted, hover, total == null)
+                drawCell(batch, cell, cell.id in selected, muted, hover, plan.header is SheetHeader.Title)
             }
         }
     }

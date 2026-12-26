@@ -6,6 +6,7 @@ import inego.zungjunggame.practice.ExerciseStatus
 import inego.zungjunggame.practice.PracticeDeal
 import inego.zungjunggame.practice.PracticeTask
 import inego.zungjunggame.practice.RevEvent
+import inego.zungjunggame.practice.TargetReveal
 
 /**
  * In-progress (or just-finished, still hosted) Pattern Practice exercise that
@@ -27,6 +28,7 @@ data class PracticeSessionSnapshot(
     val playerMoves: Int,
     val errorCount: Int,
     val goalBroken: Boolean,
+    val targetReveal: TargetReveal,
     val lastErrorKind: ExerciseErrorKind?,
     val lastErrorMessage: String?,
 )

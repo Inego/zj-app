@@ -77,15 +77,12 @@ internal class AppPracticeEffects(
     }
 
     override fun closeSetup() {
-        // Dismissing the card mid-generation must stop the worker, or the
-        // finished exercise would hijack the screen a moment later.
-        host.cancelGeneration()
-        val key = Route.Modal(RouteIds.PRACTICE_SETUP).key
-        val parent = routeUiState.read(key, PracticeSetupCodec)?.back()
+        val parent = routeUiState.read(setup, PracticeSetupCodec)?.back()
         if (parent != null) {
-            routeUiState.put(key, RouteUiValue(PracticeSetupCodec.type, PracticeSetupCodec.encode(parent)), remember = true)
+            routeUiState.put(setup, RouteUiValue(PracticeSetupCodec.type, PracticeSetupCodec.encode(parent)), remember = true)
             return
         }
+        host.resetGeneration()
         clearBlockedFeedback()
         routes.closeSetup()
     }
@@ -104,6 +101,10 @@ internal class AppPracticeEffects(
 
     override fun hint() {
         playHost.publishHint()
+    }
+
+    override fun tapTarget() {
+        playHost.session?.tapTarget()
     }
 
     override fun newDeal() {
