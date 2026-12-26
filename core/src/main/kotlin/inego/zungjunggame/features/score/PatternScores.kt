@@ -52,7 +52,7 @@ private class PatternScoresComponent(
 
     override fun layout(frame: Frame): Layout {
         val ids = PatternValues.BASE_POINTS.keys
-        plan = PatternSheetLayout(frame, ids).place(L10n.get("sheet.title"), state.read() ?: 0f)
+        plan = PatternSheetLayout(frame, ids, SheetHeader.Title(L10n.get("sheet.title"))).place(state.read() ?: 0f)
         return plan.hits((ids + "close").associateWith { ComponentAction(it) })
     }
 

@@ -19,11 +19,8 @@ import inego.zungjunggame.engines.nn.NnPlayingEngine
 import inego.zungjunggame.hints.OmniscientHintSearch
 import inego.zungjunggame.hints.UcbFlatMcHintSearch
 import inego.zungjunggame.i18n.L10n
-import inego.zungjunggame.net.PatternlessRule
 import inego.zungjunggame.platform.McHints
 import inego.zungjunggame.platform.SafeArea
-import inego.zungjunggame.practice.HappyPathState
-import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.hint.*
@@ -31,7 +28,7 @@ import inego.zungjunggame.engine.StudyPreview
 import inego.zungjunggame.engine.PlayerState
 import inego.zungjunggame.render.hint.TableHintState
 import inego.zungjunggame.render.online.LatencyLabel
-import inego.zungjunggame.render.table.HudBand
+import inego.zungjunggame.render.table.FeltChrome
 import inego.zungjunggame.render.table.PlayTableView
 import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.render.seats.NameTone
@@ -47,17 +44,6 @@ import inego.zungjunggame.ui.stack.SessionKind
 import inego.zungjunggame.session.table.TableViewState
 import inego.zungjunggame.session.snapshots.formatHandStatusLabel
 import inego.zungjunggame.render.ui.AppPalette
-import inego.zungjunggame.render.ui.TextFit
-import kotlin.math.PI
-import kotlin.math.sin
-
-/** Right-side summary painted on the top info row during Pattern Practice. */
-data class PracticeTopInfo(
-    val targets: String,
-    val happyPath: HappyPathState,
-    val goalBroken: Boolean = false,
-    val generationError: String? = null,
-)
 
 /**
  * Presentation side of free play: top-right status badge, hand-end score
@@ -138,7 +124,6 @@ class FreePlayPresenter(
     }
 
     private val statusGlyph = GlyphLayout()
-    private val ruleGlyph = GlyphLayout()
 
     private companion object {
         const val MC_HINT_UI_REFRESH_SEC = 1.0f
@@ -234,138 +219,38 @@ class FreePlayPresenter(
      * Top-right status: "N/M" when finite (the template carries the numbers
      * alone — no "Hand"/"Раздача" — so the mobile HUD stays narrow), "Hand N"
      * when unlimited, where a lone number has no denominator to explain it.
-     * Tutorial shows a fixed label.
-     *
-     * The session detail — the online ping, or the restart clock once a shutdown
-     * is announced — and the counter share **one line**, so the whole badge sits
-     * in the free strip above the Opposite hand. It is right-aligned to
-     * [rightBandInnerX], the Right seat's nominal tile band's inner face, not to
-     * the menu button: the button is density-scaled chrome in the corner, while
-     * the column is a short-side proportion, and anchoring to the button put the
-     * digits on the outermost meld of the Right hand.
-     *
-     * The rule badge ([PatternlessRule]) is the counter's mirror image. In
-     * landscape the Left seat is on the short edge, so its hand runs the full
-     * height through the top-left corner: the badge sits on the felt right of it,
-     * left-aligned to [leftBandInnerX], and the counter sits left of the Right
-     * band. In portrait the table publishes a dedicated [HudBand]
-     * under the menu ([hud]): the whole line hangs below the button, the rule
-     * badge at the window's left safe edge and the counter at its right safe
-     * edge, and the Opposite seat's label and row start below the band. Either
-     * way the row anchors come from nominal geometry, so a claim rescaling a row
-     * never drags the badges.
-     *
-     * The detail comes **first** and the counter last, flush against the anchor.
-     * The ping is volatile (2↔3 digits), the hand number is not; putting the
-     * counter on the right keeps it from sliding horizontally as the ping
-     * changes.
-     *
-     * [labelScale] is the table's shared felt-label scale (see
-     * [inego.zungjunggame.render.table.TableLayout.feltChrome]). Every HUD
-     * line uses it, so the rule badge, hand counter and detail shrink with the
-     * tiles and the seat labels instead of keeping their desktop size in a
-     * narrow window.
+     * The online detail precedes the counter so ping changes never move the counter.
      */
     fun renderHandStatusBadge(
         batch: SpriteBatch,
         screenW: Float,
         screenH: Float,
-        leftBandInnerX: Float,
-        rightBandInnerX: Float,
-        hud: HudBand? = null,
+        felt: FeltChrome,
         sessionKind: SessionKind,
-        boardHosted: Boolean,
-        labelScale: Float,
-        playHost: PlayHost? = null,
+        playHost: PlayHost,
         latencyMs: Int? = null,
-        practiceInfo: PracticeTopInfo? = null,
-        nowMs: Long = 0L,
     ) {
-        if (!boardHosted || sessionKind == SessionKind.Tutorial) return
         Fonts.ensureCreated()
         val font = Fonts.label
-        val pad = Fonts.px(16f)
-        val safe = SafeArea.current()
-        val topPad = kotlin.math.max(pad, safe.top + pad)
-        // The portrait band places the whole line under the menu, edge to edge.
-        // Landscape has no band: stop a gap short of the Left column on the felt
-        // side, like the counter at the other end.
-        val hudLeft = hud?.leftX ?: if (screenW > screenH) {
-            leftBandInnerX + Fonts.px(10f)
-        } else {
-            kotlin.math.max(pad, safe.left + pad)
-        }
-        val hudRight = hud?.rightX ?: (rightBandInnerX - Fonts.px(10f))
-        val handBaselineY = hud?.topY ?: (screenH - topPad)
-
-        // Top rule badge: "Patternless OK" or "Min. 5 pts".
-        val allowChicken = playHost?.allowChickenHands ?: session.gameConfig.rules.allowChickenHands
-        val ruleText = PatternlessRule.standalone(allowChicken)
-
-        if (sessionKind == SessionKind.Practice) {
-            Fonts.withFaceScale(font, labelScale) {
-                ruleGlyph.setText(font, ruleText)
-                Fonts.drawText(batch, font, ruleText, hudLeft, handBaselineY, font.color)
-            }
-            val ruleRight = hudLeft + ruleGlyph.width + Fonts.px(12f)
-            val info = practiceInfo ?: return
-            val availableW = hudRight - ruleRight
-            if (availableW <= Fonts.px(20f)) return
-
-            val (rightText, rightColor, showDot) = when {
-                info.generationError != null -> Triple(info.generationError, AppPalette.danger, false)
-                else -> Triple(info.targets, if (info.goalBroken) AppPalette.danger else font.color, true)
-            }
-            if (rightText.isEmpty()) return
-
-            val dotSize = Fonts.px(6f) * labelScale
-            val dotGap = Fonts.px(6f) * labelScale
-            val maxTextW = (availableW - if (showDot) dotSize + dotGap else 0f).coerceAtLeast(1f)
-            val naturalW = Fonts.withFaceScale(font, labelScale) { Fonts.textWidth(font, rightText) }
-            val drawScale = if (naturalW > maxTextW && naturalW > 0f) {
-                (labelScale * (maxTextW / naturalW)).coerceAtLeast(labelScale * 0.72f)
-            } else {
-                labelScale
-            }
-            var fittedW = 0f
-            val capOffset = (font.capHeight * (labelScale - drawScale)) * 0.5f
-            Fonts.withFaceScale(font, drawScale) {
-                val fitted = TextFit.ellipsize(font, rightText, maxTextW)
-                fittedW = Fonts.textWidth(font, fitted)
-                Fonts.drawText(batch, font, fitted, hudRight - fittedW, handBaselineY - capOffset, rightColor)
-            }
-            if (showDot) {
-                val dotColor = when {
-                    info.goalBroken -> AppPalette.danger
-                    info.happyPath == HappyPathState.Known -> AppPalette.success
-                    info.happyPath == HappyPathState.Searching -> {
-                        val phase = (nowMs % 1600L) / 1600f
-                        val alpha = 0.55f + 0.35f * sin(phase * 2f * PI.toFloat())
-                        AppPalette.tint(AppPalette.accent, alpha)
-                    }
-                    else -> AppPalette.rimInert
-                }
-                val dotX = hudRight - fittedW - dotGap - dotSize
-                val dotY = handBaselineY - font.capHeight * labelScale * 0.5f - dotSize * 0.5f
-                batch.setColor(dotColor)
-                batch.draw(WhitePixel.get(), dotX, dotY, dotSize, dotSize)
-                batch.setColor(Color.WHITE)
-            }
-            return
-        }
+        val row = HandStatusRow(felt, screenW, screenH, SafeArea.current(), playHost.allowChickenHands)
+        val labelScale = row.scale
+        val handBaselineY = row.top
+        val hudRight = row.right
+        val ruleRight = row.ruleRight
+        row.drawRule(batch)
 
         val label = formatHandStatusLabel(
             sessionKind = sessionKind,
-            handNumber = playHost?.currentHandNumber ?: session.currentHandNumber(),
-            maxHands = playHost?.maxHands ?: session.gameConfig.rules.maxHands,
+            handNumber = playHost.currentHandNumber,
+            maxHands = playHost.maxHands ?: session.gameConfig.rules.maxHands,
         )
 
         // The restart clock outranks the ping: both share the detail slot, and an
         // announced restart is the one the player must see.
         var detailText: String? = null
         var detailColor: Color? = null
-        val shutdownPhase = playHost?.shutdownPhase
-        val shutdownRemainingMs = playHost?.shutdownRemainingMs
+        val shutdownPhase = playHost.shutdownPhase
+        val shutdownRemainingMs = playHost.shutdownRemainingMs
         if (sessionKind == SessionKind.Online) {
             if (shutdownPhase != null && shutdownRemainingMs != null) {
                 val totalSeconds = (shutdownRemainingMs / 1000L).coerceAtLeast(0L)
@@ -385,13 +270,9 @@ class FreePlayPresenter(
         }
 
         Fonts.withFaceScale(font, labelScale) {
-            ruleGlyph.setText(font, ruleText)
-            Fonts.drawText(batch, font, ruleText, hudLeft, handBaselineY, font.color)
-
             statusGlyph.setText(font, label)
         }
         val labelW = statusGlyph.width
-        val ruleRight = hudLeft + ruleGlyph.width + Fonts.px(12f)
 
         val detail = detailText
         val detailFont = Fonts.small

@@ -24,9 +24,8 @@ import inego.zungjunggame.ui.stack.Route
 
 /**
  * Pattern Practice setup as a stack component, structured like the New
- * Game setup: the overlay is controlled, the draft lives in the route's
- * UI state, and while a generation is in flight the card keeps painting
- * so the worker's completion lands without another input.
+ * Game setup: the overlay is controlled and the draft lives in the route's
+ * UI state.
  */
 class PracticeSetupComponent(
     route: Route,
@@ -57,10 +56,6 @@ class PracticeSetupComponent(
             if (draft.nameDraft != overlay.name.text)
                 frame.emit(RouteUiActions.write(PracticeSetupCodec, draft.copy(nameDraft = overlay.name.text)))
         }
-        if (generation().generating) {
-            overlay.progressBar.advance(frame.constraints.deltaSec)
-            frame.keepPainting()
-        }
         val before = overlay.scrollOffset()
         val after = overlay.advance(frame.constraints.deltaSec)
         if (after != before) frame.emit(scrollWrite(state, fallback, after))
@@ -75,43 +70,40 @@ class PracticeSetupComponent(
         var conflict: String? = null
         val blocked = mutableSetOf<String>()
         fun edit(key: String, next: PracticeSetupState) {
-            if (status.generating) blocked.add(key)
-            else actions[key] = RouteUiActions.write(PracticeSetupCodec, next)
+            actions[key] = RouteUiActions.write(PracticeSetupCodec, next)
         }
-        fun change(g: PracticeGoals) = if (draft.page == PracticePage.Pick)
-            draft.copy(pick = g, blocked = null) else draft.copy(goals = g, blocked = null)
-        if (draft.picker) for (id in PatternCatalog.ALL) {
-            val counts = if (id == PatternIds.VALUE_HONOR_SETS) 1..4 else 1..1
-            for (count in counts) {
-                val key = patternCellKey(id, count)
-                val next = PatternCatalog.toggle(goals, id, count)
-                if (goals.count(id) != count && !availability.allowsToggle(next)) {
-                    blocked.add(key)
-                    if (draft.blocked == key) conflict = PatternCatalog.CONFLICT
-                    edit(key, draft.copy(blocked = key))
-                } else {
-                    edit(key, change(next))
+        if (draft.picker) {
+            fun changePick(pick: PracticeGoals) = draft.copy(pick = pick, blocked = null)
+            for (id in PatternCatalog.ALL) {
+                val counts = if (id == PatternIds.VALUE_HONOR_SETS) 1..4 else 1..1
+                for (count in counts) {
+                    val key = patternCellKey(id, count)
+                    val next = PatternCatalog.toggle(goals, id, count)
+                    if (goals.count(id) != count && !availability.allowsToggle(next)) {
+                        blocked.add(key)
+                        if (draft.blocked == key) conflict = PatternCatalog.CONFLICT
+                        edit(key, draft.copy(blocked = key))
+                    } else {
+                        edit(key, changePick(next))
+                    }
                 }
             }
+            if (goals.patterns.isEmpty()) blocked.add("clear")
+            else edit("clear", changePick(PracticeGoals()))
         }
-        if (draft.active.patterns.isEmpty()) blocked.add("clear")
-        else edit("clear", change(PracticeGoals()))
         PracticeDifficultyChoice.entries.forEach {
             edit(it.name, draft.copy(difficulty = it))
         }
         edit("chicken", draft.copy(allowChickenHands = !draft.allowChickenHands))
         edit("fast", draft.copy(fastBots = !draft.fastBots))
         fun openPicker(key: String, index: Int = -1, duplicate: Boolean = false) {
-            if (status.generating) blocked.add(key)
-            else actions[key] = ComponentAction(PracticeSetupActions.PICK,
+            actions[key] = ComponentAction(PracticeSetupActions.PICK,
                 mapOf("index" to index, "duplicate" to duplicate))
         }
         val rows = mutableListOf<SetupRow>()
         fun label(key: String) = L10n.get("practice.$key")
         fun row(vararg controls: Pair<String, String>, combo: PracticeGoals? = null) {
-            combo?.patterns?.forEach { id ->
-                if (status.generating) blocked.add(id) else actions[id] = ComponentAction(id)
-            }
+            combo?.patterns?.forEach { id -> actions[id] = ComponentAction(id) }
             rows += SetupRow(controls.toList(), combo)
         }
         fun line(text: String) = row("" to text)
@@ -131,46 +123,46 @@ class PracticeSetupComponent(
                 val range = listOf(scores.min(), scores.max()).distinct().joinToString("–")
                 return listOfNotNull(name, "${scores.size} ${label("combos")}", "$range ${label("pts")}").joinToString("  ·  ")
             }
-            val preset = ComboList(label("everyday"), everyday)
+            fun PracticePreset.localized() = ComboList(label(key), combos)
             when (page) {
                 PracticePage.Home -> {
                     edit("single", home.copy(mixed = false))
                     edit("mixed", home.copy(mixed = true))
-                    if (!status.generating && status.unavailableReason == null && (mixed || availability.canStart))
+                    if (status.unavailableReason == null && (mixed || availability.canStart))
                         actions["start"] = ComponentAction(PracticeSetupActions.START)
                     if (!mixed) {
-                        if (goals.patterns.isEmpty()) {
-                            row("choose" to label("choosePatterns"))
-                        } else {
-                            row("choose" to label("edit"), "clear" to L10n.get("sheet.clear"), combo = goals)
-                        }
+                        val combo = goals.takeIf { it.patterns.isNotEmpty() }
+                        val button = if (combo == null) "choosePatterns" else "change_patterns"
+                        row("choose" to label(button), combo = combo)
                         openPicker("choose")
                     } else {
                         line(label("chooseList"))
                         fun option(index: Int, list: ComboList, action: String, caption: String) {
                             val key = "list$index"
-                            val detail = summary(list, name = null) +
-                                if (index == -1) "  ·  " + label("recommended") else ""
+                            val detail = summary(list, name = null)
                             rows += SetupRow(listOf(key to list.name, action to label(caption)), null, radioDetail = detail)
                             edit(key, copy(selected = index))
                         }
-                        option(-1, preset, "view", "view")
-                        edit("view", go(PracticePage.View))
+                        PracticePreset.entries.forEach { preset ->
+                            val action = "view${preset.id}"
+                            option(preset.id, preset.localized(), action, "view")
+                            edit(action, go(PracticePage.View).copy(editing = preset.id))
+                        }
                         lists.forEachIndexed { i, list ->
                             option(i, list, "edit$i", "edit")
                             edit("edit$i", editor(list, i))
                         }
                         rows += SetupRow(listOf("create" to label("create")), null, compact = true)
                         edit("create", editor(ComboList(defaultName, emptyList()), -1))
-                        line(label(if (targets.size == 1) "visible" else "hidden"))
                     }
                 }
                 PracticePage.View, PracticePage.Edit -> {
                     val view = page == PracticePage.View
                     if (view) {
+                        val preset = viewedPreset.localized()
                         metadata = summary(preset, name = null)
                         primary = "use"
-                        edit("start", home.copy(selected = -1))
+                        edit("start", home.copy(selected = viewedPreset.id))
                         side = "copy"
                         edit("side", editor(preset.copy(name = defaultName), -1))
                     } else {
@@ -185,7 +177,7 @@ class PracticeSetupComponent(
                             edit("side", go(PracticePage.Delete))
                         }
                     }
-                    (if (view) everyday else items).forEachIndexed { i, combo ->
+                    (if (view) viewedPreset.combos else items).forEachIndexed { i, combo ->
                         if (view) row(combo = combo) else {
                             row("row$i" to label("edit"), "dup$i" to label("duplicate"),
                                 "remove$i" to label("remove"), combo = combo)
@@ -220,7 +212,7 @@ class PracticeSetupComponent(
                     primary = "delete"
                     edit("start", home.copy(lists = lists.filterIndexed { j, _ -> j != editing },
                         selected = when {
-                            selected == editing -> -1
+                            selected == editing -> PracticePreset.defaultPreset.id
                             selected > editing -> selected - 1
                             else -> selected
                         }))
@@ -230,8 +222,8 @@ class PracticeSetupComponent(
         if ("start" !in actions) blocked.add("start")
         actions["close"] = ComponentAction(PracticeSetupActions.CANCEL)
         actions["cancel"] = actions.getValue("close")
-        plan = overlay.measure(frame, draft, blocked, status.generating,
-            status.error ?: status.unavailableReason ?: conflict, status.progress, rows, primary, side, metadata)
+        plan = overlay.measure(frame, draft, blocked,
+            status.error ?: status.unavailableReason ?: conflict, rows, primary, side, metadata)
         return plan.hits(actions)
     }
 

@@ -29,6 +29,7 @@ import inego.zungjunggame.practice.PracticePathRecoveryProvider
 import inego.zungjunggame.practice.PracticePathRecoveryRunner
 import inego.zungjunggame.practice.PracticeTask
 import inego.zungjunggame.practice.RevEvent
+import inego.zungjunggame.practice.TargetReveal
 import inego.zungjunggame.practice.ReverseBackendProvider
 import inego.zungjunggame.render.handend.HandEndAction
 import inego.zungjunggame.render.handend.HandEndChipSpec
@@ -37,6 +38,7 @@ import inego.zungjunggame.render.seats.PlayerLabels
 import inego.zungjunggame.session.hosts.FreePlayBreakdownPort
 import inego.zungjunggame.state.StateSlot
 import kotlin.random.Random
+import kotlin.time.TimeSource
 
 /** Stack operations the practice host drives (setup modal, board, menu). */
 internal interface PracticeRoutesPort {
@@ -123,7 +125,6 @@ internal class PracticeHost(
         val activeRunner = runner ?: factory().also { runner = it }
         val request = Generation(task)
         generation = request
-        generationError = null
         val seed = seedProvider()
         val rng = Random(seed)
         val spec = task.draw(rng)
@@ -133,6 +134,7 @@ internal class PracticeHost(
             onProgress = { progress -> request.progress = progress },
             onDone = { result -> request.result = result },
         )
+        routes.showDealProgress(true)
         return true
     }
 
@@ -141,9 +143,15 @@ internal class PracticeHost(
         routes.showDealProgress(false)
     }
 
+    /** A cancelled retry returns to the same setup, including its previous feedback. */
     fun cancelGeneration() {
+        if (!generating) return
         endGeneration()
         runner?.cancel()
+    }
+
+    fun resetGeneration() {
+        cancelGeneration()
         generationError = null
     }
 
@@ -153,7 +161,10 @@ internal class PracticeHost(
         val result = request.result ?: return
         endGeneration()
         result.fold(
-            onSuccess = { exercise -> installExercise(request.task, exercise) },
+            onSuccess = { exercise ->
+                generationError = null
+                installExercise(request.task, exercise)
+            },
             onFailure = { error -> generationError = error.message ?: error.toString() },
         )
     }
@@ -194,11 +205,19 @@ internal class PracticeHost(
         // A replacement may be cancelled. Keep the current hand and its
         // pending recovery intact until it resumes or installExercise retires it.
         if (generating) return
+        val session = playHost.session ?: return
+        if (session.checkingFeasibility) {
+            // Amortize the search on fast devices while keeping frames responsive.
+            val start = TimeSource.Monotonic.markNow()
+            do {
+                session.advanceFeasibility()
+            } while (session.checkingFeasibility && start.elapsedNow().inWholeMilliseconds < 1)
+        }
+        if (session.isGoalBroken && recoveryInFlightMoves != null) cancelRecovery()
         val parked = pendingRecovery ?: return
         pendingRecovery = null
         if (recoveryInFlightMoves != parked.expectedMoves) return
         recoveryInFlightMoves = null
-        val session = playHost.session ?: return
         if (parked.events != null &&
             session.installRecoveredPath(parked.expectedMoves, parked.events)
         ) {
@@ -216,14 +235,13 @@ internal class PracticeHost(
     fun newDeal() {
         if (generating) return
         val task = currentTask ?: return
-        if (startGeneration(task)) routes.showDealProgress(true)
+        startGeneration(task)
     }
 
     fun leave() {
         runner?.trimMemory()
         cancelRecovery()
-        cancelGeneration()
-        generationError = null
+        resetGeneration()
         breakdown.hide()
         playHost.clearSession()
         sessionSlot?.clear()
@@ -251,6 +269,7 @@ internal class PracticeHost(
                 playerMoves = session.playerMoves,
                 errorCount = session.errorCount,
                 goalBroken = session.isGoalBroken,
+                targetReveal = session.targetReveal,
                 lastErrorKind = session.lastError?.kind,
                 lastErrorMessage = session.lastError?.message,
             ),
@@ -283,6 +302,7 @@ internal class PracticeHost(
             playerMoves = snapshot.playerMoves,
             errorCount = snapshot.errorCount,
             goalBroken = snapshot.goalBroken,
+            targetReveal = snapshot.targetReveal,
             lastError = lastError,
             autoAdvance = false,
         )
@@ -291,9 +311,8 @@ internal class PracticeHost(
         return true
     }
 
-    /** The setup card's generation status line for this frame. */
+    /** Progress for the modal and feedback for the setup card. */
     fun generationUiState(): PracticeGenerationUiState = PracticeGenerationUiState(
-        generating = generating,
         progress = generation?.progress,
         unavailableReason = ReverseBackendProvider.unavailableReason,
         error = generationError,
@@ -323,15 +342,16 @@ internal class PracticeHost(
     /** The top info row's right-side summary for this frame, or null when no exercise is up. */
     fun topInfo(): PracticeTopInfo? {
         val session = playHost.session ?: return null
-        val targets = if (currentTask?.combos?.size == 1 || session.status != ExerciseStatus.IN_PROGRESS) {
+        val visible = currentTask?.combos?.size == 1 || session.targetReveal == TargetReveal.Revealed ||
+            session.isGoalBroken || session.status != ExerciseStatus.IN_PROGRESS
+        val targets = if (visible) {
             PatternCatalog.ALL
                 .filter { it in session.goals.patterns }
                 .joinToString(" · ") { id -> session.goals.targetName(id, short = true) }
-        } else {
-            "???"
-        }
+        } else null
         return PracticeTopInfo(
             targets = targets,
+            revealPending = !visible && session.targetReveal == TargetReveal.Pending,
             happyPath = session.happyPathState,
             goalBroken = session.isGoalBroken,
             generationError = generationError,

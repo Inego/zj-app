@@ -21,8 +21,8 @@ import kotlin.math.max
  * `isKeyJustPressed(BACKSPACE)`). [keyTyped] ignores control characters so a
  * desktop Backspace does not double-delete after [keyDown].
  *
- * On a profile with no hardware keyboard a tap opens [OverlayTextPrompt]
- * instead of placing a caret: there is nothing to type with otherwise.
+ * On touch, [beginEdit] opens [OverlayTextPrompt] immediately. A later tap
+ * can reopen it without resetting the draft.
  *
  * A value wider than the plate scrolls horizontally around the caret instead of
  * painting past the field. This is what lets the special-key card hold a long
@@ -53,7 +53,7 @@ class OverlayTextField(
     val text: String
         get() = buffer.text
 
-    /** Title of the OS dialog a touch tap opens. Read at request time so locale can change. */
+    /** Title of the OS dialog. Read at request time so locale can change. */
     var promptTitle: () -> String = { "" }
 
     private var font: BitmapFont? = null
@@ -93,9 +93,25 @@ class OverlayTextField(
         worldX >= left && worldX <= left + width &&
             worldY >= bottom && worldY <= bottom + height
 
+    /** Take keyboard focus without starting a new edit. */
     fun focus() {
         focused = true
         resetBlink()
+    }
+
+    /** Select the entire seed before the native prompt snapshots the field. */
+    fun beginEdit(seed: String) {
+        buffer.setExact(seed)
+        buffer.selectAll()
+        activate()
+    }
+
+    /** Returns true when the OS takes over editing. */
+    private fun activate(): Boolean {
+        focus()
+        if (!enabled || !textPrompt.replacesKeyboard) return false
+        requestOsText()
+        return true
     }
 
     fun blur() {
@@ -103,6 +119,7 @@ class OverlayTextField(
         dragging = false
         pasteGen += 1
         promptGen += 1
+        textPrompt.dismiss()
         buffer.setCaret(buffer.caret, extend = false)
     }
 
@@ -135,11 +152,6 @@ class OverlayTextField(
         set(value) {
             buffer.acceptEdit = value
         }
-
-    fun selectAll() {
-        buffer.selectAll()
-        resetBlink()
-    }
 
     /**
      * @param command Ctrl or Cmd/SYM.
@@ -205,12 +217,7 @@ class OverlayTextField(
 
     fun pointerDown(worldX: Float, worldY: Float, extend: Boolean): Boolean {
         if (!enabled || !contains(worldX, worldY)) return false
-        focused = true
-        resetBlink()
-        if (textPrompt.replacesKeyboard) {
-            requestOsText()
-            return true
-        }
+        if (activate()) return true
         buffer.setCaret(indexAtX(worldX), extend)
         dragging = true
         return true

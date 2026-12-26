@@ -4,6 +4,7 @@ import inego.zungjunggame.engine.NUM_TILE_TYPES
 import inego.zungjunggame.persist.UiPreferences
 import inego.zungjunggame.platform.SafeArea
 import inego.zungjunggame.render.assets.WhitePixel
+import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.table.FeltChrome
 import inego.zungjunggame.render.table.HandHit
 import inego.zungjunggame.render.table.PlayTableView
@@ -43,6 +44,7 @@ data class BoardRegion(val rect: Rect, val action: ComponentAction, val rank: In
 data class BoardMeasurement(
     val regions: List<BoardRegion>,
     val anchors: Map<String, Rect> = emptyMap(),
+    val felt: FeltChrome? = null,
 )
 
 /**
@@ -95,6 +97,7 @@ data class BoardRenderInput(
     val decisionSlackMs: Long? = null,
     val decisionBaseMs: Long? = null,
     val statusFeedback: String? = null,
+    val practiceInfo: PracticeTopInfo? = null,
 )
 
 /**
@@ -145,6 +148,7 @@ class BoardComponent(
     consumeFor = ParkRelease::consumed,
 ), Component {
     override val id: ComponentId = ComponentId(route.key.value)
+    private var practiceBadge: PracticeBadge? = null
 
     /**
      * The top-right menu control on a local or online board; geometry comes from
@@ -181,16 +185,27 @@ class BoardComponent(
         val constraints = frame.constraints
         val view = boardView(frame.appModel())
         val area = tutorialBoardArea(frame)
+        val safe = boardSafeInsets(frame)
         val measurement = measure.measure(
             table,
             view,
             constraints,
             area,
-            boardSafeInsets(frame),
+            safe,
         )
+        val info = view.renderInput.practiceInfo
+        val felt = measurement.felt
+        practiceBadge = if (info != null && felt != null) {
+            Fonts.ensureCreated()
+            val row = HandStatusRow(felt, area.width, area.height, safe, view.inputs.allowChickenHands)
+            PracticeBadge(row, info)
+        } else null
         val hitRegions = HitRegions<ComponentAction>()
         for ((rect, action, rank) in measurement.regions.sortedBy { it.rank }) {
             hitRegions.add(rect, action, rank)
+        }
+        practiceBadge?.revealBounds?.let {
+            hitRegions.add(it, ComponentAction(BoardActions.REVEAL_TARGET), DefaultBoardMeasure.RANK_MENU)
         }
         // Study cells, HINT and individual claim buttons can be dragged. The
         // claim row's *whole-row* grab area — the gaps between buttons that
@@ -207,7 +222,7 @@ class BoardComponent(
         // The playable rect this frame laid the table into. A layer above that is
         // composed into the same space (the hand-end card) reads it from here
         // instead of deriving a pane of its own.
-        val paneRect = boardParkBounds(area, boardSafeInsets(frame))
+        val paneRect = boardParkBounds(area, safe)
         val regions = measurement.anchors + (BoardAnchors.PANE to paneRect)
         return Layout(
             hitRegions = hitRegions,
@@ -300,6 +315,7 @@ class BoardComponent(
             }
         }
         chrome.draw(canvas, c, snapshot, drawnLayout?.feltChrome())
+        if (drawnLayout != null) practiceBadge?.draw(canvas.batch, c.pointerX, c.pointerY)
         menuBounds?.let { bounds ->
             val menu = BoardMenuChrome.menu(bounds)
             val coin = BoardMenuChrome.coin(bounds)
@@ -516,6 +532,6 @@ object DefaultBoardMeasure : BoardMeasure {
                 }
             }
         }
-        return BoardMeasurement(regions, anchors)
+        return BoardMeasurement(regions, anchors, boxes.felt)
     }
 }

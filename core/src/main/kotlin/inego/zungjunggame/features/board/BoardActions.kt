@@ -22,6 +22,7 @@ object BoardActions : RouteActions {
     const val DISCARD = "board.discard"
     const val CLAIM = "board.claim"
     const val HINT = "board.hint"
+    const val REVEAL_TARGET = "board.revealTarget"
     const val MENU = "board.menu"
     const val SCORE_BREAKDOWN = "board.scoreBreakdown"
     const val PATTERN_INFO = "board.patternInfo"
@@ -62,6 +63,7 @@ object BoardActions : RouteActions {
         CLAIM -> (action.payload[KEY_CHOICE] as? Choice)?.let { Intent.ApplyChoice(it) }
 
         HINT -> Intent.Hint
+        REVEAL_TARGET -> Intent.PracticeTargetTap
 
         // Same intent the system-back path raises: the menu card's own gate decides
         // whether a card is pushed or the surface already is the menu.

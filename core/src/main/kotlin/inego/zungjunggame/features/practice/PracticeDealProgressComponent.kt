@@ -16,7 +16,14 @@ import inego.zungjunggame.ui.*
 import inego.zungjunggame.ui.stack.Route
 import kotlin.math.cos
 
-/** The current hand stays underneath this card until its replacement is verified. */
+/** Progress for the modal and feedback for the setup card. */
+data class PracticeGenerationUiState(
+    val progress: PracticeGenerationProgress? = null,
+    val unavailableReason: String? = null,
+    val error: String? = null,
+)
+
+/** Covers the setup card or the current hand while a new exercise is generated. */
 internal class PracticeDealProgressComponent(
     route: Route,
     private val generation: () -> PracticeGenerationUiState,
@@ -91,7 +98,7 @@ private data class DealProgressPlan(
         UiPlate.drawRoundedPlate(batch, pixel, panel, px(9f), AppPalette.panel, AppPalette.rim, px(1f))
         FittedLabel.draw(batch, Fonts.body, title, heading.left, heading.centerY, heading.width,
             AppPalette.inkStrong, FittedLabel.Align.Center)
-        bar.draw(batch, progress, status, FittedLabel.Align.Center)
+        bar.draw(batch, progress, status)
         val hover = cancel.contains(c.pointerX, c.pointerY)
         OverlayChrome.drawButton(batch, pixel, Fonts.small, cancelLabel, cancel.left, cancel.bottom,
             cancel.width, cancel.height, OverlayChrome.rowFill(hover, false), AppPalette.rim, AppPalette.ink)
@@ -99,7 +106,7 @@ private data class DealProgressPlan(
 }
 
 /** Only downloads have a known total. Model startup and sampling show activity. */
-internal class PracticeProgress {
+private class PracticeProgress {
     companion object {
         fun width(): Float = maxOf(
             Fonts.textWidth(Fonts.small, L10n.get("nn.load.downloading") + " 100%"),
@@ -115,8 +122,7 @@ internal class PracticeProgress {
         phase = (phase + seconds / 1.6f) % 1f
     }
 
-    fun draw(batch: SpriteBatch, area: Rect, status: PracticeGenerationProgress?,
-             align: FittedLabel.Align = FittedLabel.Align.Left) {
+    fun draw(batch: SpriteBatch, area: Rect, status: PracticeGenerationProgress?) {
         val font = Fonts.small
         val percent = (status as? PracticeGenerationProgress.Downloading)?.percent
         val key = when (status) {
@@ -126,7 +132,7 @@ internal class PracticeProgress {
         }
         val label = FittedLabel.Label(L10n.get(key), percent?.let { " $it%" })
         FittedLabel.draw(batch, font, label, area.left, area.top - font.lineHeight / 2, area.width,
-            AppPalette.inkMuted, AppPalette.strengthInk, align)
+            AppPalette.inkMuted, AppPalette.strengthInk, FittedLabel.Align.Center)
         val pixel = WhitePixel.get()
         val y = area.top - font.lineHeight - px(8f)
         val h = px(4f)

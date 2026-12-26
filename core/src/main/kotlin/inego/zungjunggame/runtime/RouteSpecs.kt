@@ -72,7 +72,7 @@ object RouteSpecs {
         // The app-level gate covers a local game whose bundled policy is still
         // arriving; readiness, not the player, takes it down.
         RouteIds.NEURAL_LOAD,
-        // The current runner owns this modal. A restart restores the previous hand.
+        // The runner owns this modal. A restart returns to setup or the previous hand.
         RouteIds.PRACTICE_DEAL_PROGRESS,
         // The hand-end presenter shows the breakdown from live hand state.
         RouteIds.SCORE_BREAKDOWN,
