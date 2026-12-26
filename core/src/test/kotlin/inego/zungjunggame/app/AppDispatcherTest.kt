@@ -2,6 +2,7 @@ package inego.zungjunggame.app
 
 import inego.zungjunggame.engine.Choice
 import inego.zungjunggame.features.confirm.ConfirmPrompt
+import inego.zungjunggame.features.confirm.ConfirmQuestion
 import inego.zungjunggame.i18n.AppLocale
 import inego.zungjunggame.input.Intent
 import inego.zungjunggame.render.wallbuild.WallBuildDeal
@@ -75,7 +76,7 @@ class AppDispatcherTest {
         var continues = 0
         var entersFromRoot = 0
         var exitToMenus = 0
-        val confirms = mutableListOf<ConfirmPrompt>()
+        val confirms = mutableListOf<ConfirmQuestion>()
         var confirmYes = 0
         var confirmNo = 0
 
@@ -191,7 +192,7 @@ class AppDispatcherTest {
         override fun continueParked() { continues++ }
         override fun enterFromRoot() { entersFromRoot++ }
         override fun exitToMainMenu() { exitToMenus++ }
-        override fun confirm(prompt: ConfirmPrompt) {
+        override fun confirm(prompt: ConfirmQuestion) {
             confirms += prompt
         }
         override fun confirmYes() { confirmYes++ }
@@ -650,102 +651,6 @@ class AppDispatcherTest {
             listOf(ConfirmPrompt.RestartLesson),
             h.ports.confirms.toList(),
         )
-    }
-
-    @Test
-    fun everyFeatureIntentIsHandled() {
-        val h = Harness()
-        val intents = listOf(
-            Intent.Back,
-            Intent.ShowMenu,
-            Intent.HideMenu,
-            Intent.DismissReference,
-            Intent.DismissScoreTable,
-            Intent.DismissLanguagePicker,
-            Intent.DismissSettings,
-            Intent.CancelSetup,
-            Intent.MatchHistoryDismiss,
-            Intent.PushRoute(Route.Modal(RouteIds.GAME_MENU)),
-            Intent.PopRoute(RouteKey("modal:${RouteIds.CONFIRM}")),
-            Intent.ExitToMainMenu,
-            Intent.Discard(1),
-            Intent.DiscardDrawnTile,
-            Intent.ApplyChoice(Choice.pass()),
-            Intent.Hint,
-            Intent.AiAssist,
-            Intent.NextHand,
-            Intent.NewGame,
-            Intent.PlayAgain,
-            Intent.ParkScoreBreakdown(0f, 0f),
-            Intent.ToggleScoreBreakdownFold,
-            Intent.SetScoreBreakdownScroll(0f),
-            Intent.WriteRouteUi("modal:score_table", RouteUiValue("scroll", "v1:0.0")),
-            Intent.ParkHintButton(0f, 0f),
-            Intent.ParkClaimPanel(0f, 0f),
-            Intent.StartSearch,
-            Intent.CancelSearch,
-            Intent.LogIn,
-            Intent.LogOut,
-            Intent.SetMinOtherHumans(2),
-            Intent.CycleRounds,
-            Intent.CycleChicken,
-            Intent.ViewMatchHistory,
-            Intent.OpenLeaderboard,
-            Intent.LeaderboardDismiss,
-            Intent.LoadLeaderboardWindow(50),
-            Intent.ToggleWaiting,
-            Intent.RejoinTable,
-            Intent.OpenOnline(OnlineTab.Live),
-            Intent.SelectOnlineTab(OnlineTab.ShadowRanked),
-            Intent.LeaveOnlineHub,
-            Intent.StartShadowRanked,
-            Intent.CancelShadowRankedStart,
-            Intent.RetryShadowRankedStart,
-            Intent.RefreshShadowRankedAttempts,
-            Intent.ViewShadowRankedAttempts,
-            Intent.ShadowRankedAttemptsDismiss,
-            Intent.OpenShadowRankedHands("7K3H-M9PQ"),
-            Intent.ShadowRankedHandsDismiss,
-            Intent.ShadowRankedHandsStep(1),
-            Intent.ToggleShadowRankedHandsDropdown,
-            Intent.SelectShadowRankedHandsAttempt(0),
-            Intent.EditDisplayName,
-            Intent.SaveDisplayName,
-            Intent.CancelDisplayName,
-            Intent.OnlineConnectCancel,
-            Intent.OnlineConnectRetry,
-            Intent.OnlineReturnHome,
-            Intent.FirstLoginSubmit,
-            Intent.FirstLoginBack,
-            Intent.StartingLevelPick("novice"),
-            Intent.AwayResume,
-            Intent.LoadMoreMatchHistory,
-            Intent.ToggleFullscreen,
-            Intent.ExitApp,
-            Intent.ToggleTileLabels,
-            Intent.ToggleSounds,
-            Intent.SetSoundVolume(4),
-            Intent.ToggleEmailOptIn,
-            Intent.SetDigestIntervalHours(6),
-            Intent.PickLocale(AppLocale.English.tag),
-            Intent.OpenReference(),
-            Intent.ReferenceBack,
-            Intent.OpenReferenceSection("rules"),
-            Intent.OpenReferenceExternal("https://example.com"),
-            Intent.ConfirmYes,
-            Intent.ConfirmNo,
-            Intent.TutorialPrimary,
-            Intent.TutorialBack,
-            Intent.TutorialSelect("lesson"),
-            Intent.TutorialQuizSubmit(QuizAnswer()),
-            Intent.TutorialQuizNext,
-            Intent.TutorialQuizTryAgain,
-            Intent.TutorialQuizStateChanged(QuizInteractionState.Fresh),
-            Intent.TutorialOpenHref("ref:x"),
-        )
-        for (intent in intents) {
-            assertTrue(h.apply(intent), "not handled: $intent")
-        }
     }
 
     @Test

@@ -51,7 +51,7 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
 
     internal fun measure(
         frame: Frame, draft: PracticeSetupState, disabled: Set<String>, message: String?,
-        rows: List<SetupRow>, primary: String, side: String?, metadata: String?,
+        rows: List<SetupRow>, singleRow: SetupRow?, primary: String, side: String?, metadata: String?,
     ): PracticeSetupPlan {
         val picks = draft.active.patterns.mapTo(mutableSetOf()) { patternCellKey(it, draft.active.count(it)) }
         fun title(key: String) = SheetHeader.Title(L10n.get("practice.$key"))
@@ -60,20 +60,16 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
             PracticePage.Pick -> SheetHeader.Target(draft.active.targetPoints)
             PracticePage.Edit -> title("editList")
             PracticePage.View -> title(draft.viewedPreset.key)
-            PracticePage.Delete -> title("delete")
             PracticePage.Rename -> title("rename")
         }
         val layout = PatternSheetLayout(frame, PatternCatalog.SUPPORTED, header, disabled)
         val gap = px(10f)
         val bar = layout.bar
         val rowStep = bar + px(4f)
-        val width = layout.width
         val choices = PracticeDifficultyChoice.entries
-        // Only the active segment shows its range. Budget for the longest range
-        // so a change in difficulty never pushes the actions onto a new line.
-        val short = choices.map { Fonts.textWidth(Fonts.small, it.label(false)) + px(18f) }
-        val extra = choices.indices.maxOf { Fonts.textWidth(Fonts.small, choices[it].label(true)) + px(18f) - short[it] }
-        val choiceW = short.sum() + extra
+        val labels = choices.map { it.label() }
+        val widths = labels.map { Fonts.textWidth(Fonts.small, it) + px(18f) }
+        val choiceW = widths.sum()
         val chicken = L10n.get("setup.chicken")
         val fast = L10n.get("setup.fast_bots")
         val cancel = L10n.get("practice.cancel")
@@ -85,69 +81,86 @@ class PracticeSetupOverlay : PatternSheet(), Disposable {
         val checksW = chickenW + gap + fastW
         val buttonsW = cancelW + gap + startW
         val actionsW = checksW + gap + buttonsW
+        val sideW = side?.let { Fonts.textWidth(Fonts.small, L10n.get("practice.$it")) + px(26f) } ?: 0f
+        val home = singleRow != null
+        val landscape = frame.constraints.worldWidth > frame.constraints.worldHeight
+        val singleLabel = L10n.get("practice.single")
+        val mixedLabel = L10n.get("practice.mixed")
+        val titleW = if (header is SheetHeader.Title) Fonts.textWidth(Fonts.buttonBold, header.text) + bar + gap else 0f
+        val single = singleRow?.let {
+            SetupRows(listOf(it), if (landscape) layout.available else layout.width, bar,
+                single = true, fitFrom = if (landscape) 0f else null)
+        }
+        val fitFrom = when {
+            single != null && landscape -> {
+                val tabW = maxOf(Fonts.textWidth(Fonts.small, singleLabel), Fonts.textWidth(Fonts.small, mixedLabel)) + px(24f)
+                maxOf(titleW, 2 * tabW + gap, choiceW, actionsW, single.width)
+            }
+            draft.page == PracticePage.Edit -> maxOf(titleW, buttonsW + if (side == null) 0f else sideW + gap)
+            else -> null
+        }
+        val content = SetupRows(rows, if (fitFrom == null) layout.width else layout.available, bar, fitFrom = fitFrom)
+        val width = content.width
+        val body = if (single != null && !draft.mixed) single else content
         val extraRows = when {
             choiceW + gap + actionsW <= width -> 0
             actionsW <= width -> 1
             else -> 2
         }
         val noticeHeight = message?.let { Fonts.wrappedHeight(Fonts.small, it, width, Align.left) + gap } ?: 0f
-        val home = draft.page == PracticePage.Home
-        val single = home && !draft.mixed
-        val body = SetupRows(rows, width, bar, single)
         val bodyHeight = when {
             draft.picker -> null
-            // Both tabs share one window. Content changes only the scroll range.
+            // Both tabs share the taller natural height, up to six visible rows.
+            single != null && landscape -> minOf(6 * rowStep, maxOf(single.height, content.height)) + gap
             home -> 6 * rowStep + gap
             else -> maxOf(2 * rowStep, body.height) + gap
         }
         val base = layout.place(draft.scroll,
             noticeHeight + bar + if (home) extraRows * rowStep else 0f,
-            if (home) bar else 0f, bodyHeight)
+            if (home) bar else 0f, bodyHeight, width)
         val summary = metadata?.let {
             val box = base.headerBox
             val w = minOf(box.width * 0.5f, Fonts.textWidth(Fonts.small, it))
             SetupControl("summary", it, Rect(box.right - w, box.bottom, w, box.height))
         }
         val extras = mutableListOf<SetupControl>()
-        fun extra(key: String, label: String, rect: Rect) {
-            extras += SetupControl(key, L10n.get("practice.$label"), rect)
-        }
         val footer = base.footer
         if (home) {
             val w = (width + gap) / 2
             fun tab(i: Int) = Rect(footer.left + i * w, base.view.top, w - gap, bar)
-            extra("single", "single", tab(0))
-            extra("mixed", "mixed", tab(1))
+            extras += SetupControl("single", singleLabel, tab(0))
+            extras += SetupControl("mixed", mixedLabel, tab(1))
         }
         val sheet = if (draft.picker) base else {
             val height = maxOf(base.view.height, body.height + gap)
             val scroll = draft.scroll.coerceIn(0f, height - base.view.height)
-            val inset = if (single) (height - body.height) / 2 else 0f
-            val cells = body.place(footer.left, base.view.top + scroll - inset)
+            val inset = if (body === single) (height - body.height) / 2 else 0f
+            val cells = body.place(footer.left + (width - body.width) / 2, base.view.top + scroll - inset)
             val headerBox = if (summary == null) base.headerBox else base.headerBox.copy(width = base.headerBox.width - summary.rect.width - gap)
-            base.copy(headerBox = headerBox, height = height, scroll = scroll, cells = cells, rules = emptyList(), divider = null)
+            base.copy(headerBox = headerBox, height = height, scroll = scroll, cells = cells,
+                showBodyDividers = !home)
         }
         val footerH = footer.height
         val scale = minOf(1f, width / choiceW)
         var x = footer.left
         val choiceY = footer.bottom + footerH - noticeHeight - bar
         val segments = choices.mapIndexed { i, choice ->
-            val active = draft.difficulty == choice
-            val w = (short[i] + if (active) extra else 0f) * scale
+            val w = widths[i] * scale
             val r = Rect(x, choiceY, w, bar)
             x += w
-            SetupControl(choice.name, choice.label(active), r)
+            SetupControl(choice.name, labels[i], r)
         }
         val checkY = if (extraRows == 2) footer.bottom + rowStep else footer.bottom
         val checkLeft = if (extraRows == 0) x + gap else footer.left
         val checkFit = if (extraRows == 2) minOf(1f, (width - gap) / (chickenW + fastW)) else 1f
         val chickenBox = Rect(checkLeft, checkY, chickenW * checkFit, bar)
         val fastBox = Rect(chickenBox.right + gap, checkY, fastW * checkFit, bar)
-        val btnFit = if (extraRows == 2) minOf(1f, (width - gap) / (cancelW + startW)) else 1f
-        val unit = width / (if (side == null) 2 else 3)
-        if (side != null) extra("side", side, Rect(footer.left, footer.bottom, unit - gap, bar))
-        val startBox = if (!home) Rect(footer.right - unit, footer.bottom, unit, bar) else Rect(footer.right - startW * btnFit, footer.bottom, startW * btnFit, bar)
-        val cancelBox = if (!home) Rect(startBox.left - unit, footer.bottom, unit - gap, bar) else Rect(startBox.left - gap - cancelW * btnFit, footer.bottom, cancelW * btnFit, bar)
+        val gaps = if (side == null) gap else 2 * gap
+        val btnFit = minOf(1f, (width - gaps) / (cancelW + startW + sideW))
+        if (side != null) extras += SetupControl("side", L10n.get("practice.$side"),
+            Rect(footer.left, footer.bottom, sideW * btnFit, bar))
+        val startBox = Rect(footer.right - startW * btnFit, footer.bottom, startW * btnFit, bar)
+        val cancelBox = Rect(startBox.left - gap - cancelW * btnFit, footer.bottom, cancelW * btnFit, bar)
         val selected = buildSet {
             add(if (draft.mixed) "mixed" else "single")
             add("list" + draft.selectedId)

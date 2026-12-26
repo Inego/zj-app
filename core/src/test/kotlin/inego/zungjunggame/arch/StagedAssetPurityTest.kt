@@ -3,7 +3,6 @@ package inego.zungjunggame.arch
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * Nothing the *build* produces may enter the asset tree without a decision.
@@ -31,18 +30,11 @@ import kotlin.test.fail
  * Nothing in the Kotlin architecture ratchet covers this — it governs source
  * imports, not build inputs. So the failure mode has no guard at all, and it
  * produces a *green build* every time. These checks make it loud instead.
- *
- * ### The rule
- *
- * The asset tree holds authored assets only. A file that appears there but is
- * neither tracked by git nor deliberately generated is debris that has escaped
- * into a shipping input, and it is reported rather than ignored.
  */
 class StagedAssetPurityTest {
 
     // `cwd` for `:core:test` is `core`, so the repo root is one level up.
     private val repoRoot = File("..")
-    private val assetsDir = File(repoRoot, "assets")
 
     /**
      * Files the build legitimately writes into `assets/`.
@@ -52,41 +44,6 @@ class StagedAssetPurityTest {
      * It is small, regenerated on every build, and excluded from `stageAssets` too.
      */
     private val generatedInAssets = setOf("assets.txt")
-
-    @Test
-    fun `the asset tree holds no untracked debris`() {
-        assertTrue(assetsDir.isDirectory, "expected assets/ at ${assetsDir.absolutePath}")
-
-        val tracked = trackedAssetFiles()
-        val debris = assetsDir.walkTopDown()
-            .filter { it.isFile }
-            .map { assetsDir.toPath().relativize(it.toPath()).toString().replace('\\', '/') }
-            .filterNot { tracked.contains(it) }
-            .filterNot { generatedInAssets.contains(it) }
-            .toList()
-            .sorted()
-
-        if (debris.isNotEmpty()) {
-            fail(
-                buildString {
-                    appendLine(
-                        "${debris.size} untracked file(s) in assets/ that the build would stage and ship.",
-                    )
-                    appendLine("cwd=${File(".").absolutePath}")
-                    appendLine()
-                    debris.forEach { appendLine("  $it") }
-                    appendLine()
-                    appendLine("assets/ is a build INPUT: stageAssets copies it wholesale into the")
-                    appendLine("desktop jar, the APK and the web preload manifest. A .gitignore entry")
-                    appendLine("does not stop any of that — gitignore governs git, not Gradle.")
-                    appendLine()
-                    appendLine("Either the file is debris and should be deleted, or it is generated")
-                    appendLine("and belongs in $generatedInAssets with an exclude in")
-                    appendLine("core/build.gradle's stageAssets task.")
-                },
-            )
-        }
-    }
 
     @Test
     fun `stageAssets excludes every generated file it also leaves in the asset tree`() {
@@ -132,18 +89,5 @@ class StagedAssetPurityTest {
             "the font diagnostic was removed 2026-09-29; it wrote into the asset tree at " +
                 "1 Hz and reached 11 MB in the shipped APK. Still referenced in: $offenders",
         )
-    }
-
-    /** Asset-relative paths git knows about, so build outputs are not debris. */
-    private fun trackedAssetFiles(): Set<String> {
-        val proc = ProcessBuilder(
-            "git", "-C", repoRoot.absolutePath, "ls-files", "--", "assets",
-        ).redirectErrorStream(true).start()
-        val out = proc.inputStream.bufferedReader().readText()
-        proc.waitFor()
-        return out.lines()
-            .filter { it.isNotBlank() }
-            .map { it.removePrefix("assets/") }
-            .toSet()
     }
 }

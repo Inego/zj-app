@@ -74,6 +74,9 @@ only through `UiIcons`.
 | `info` | `info.png` | `info` | `InfoButton` (New Game → patternless hand; hand-end score lines → pattern pages; Online Hub → Shadow Ranked description → Reference page) |
 | `menu` | `menu.png` | `menu` | `CloseButton.Style.Menu` (top-right game-menu control: board, tutorial) |
 | `globe` | `globe.png` | `globe` | Game menu language row (icon + endonym) |
+| `bell` | `bell.png` | `bell` | Game menu notices button |
+| `pencil` | `pencil.png` | `pencil` | Pattern Practice edit-list combo edit button |
+| `trash-2` | `trash_2.png` | `trash` | Pattern Practice edit-list combo remove button |
 
 ## License reminder
 

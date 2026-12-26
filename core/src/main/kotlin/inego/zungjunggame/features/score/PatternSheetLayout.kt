@@ -75,12 +75,13 @@ private val secondColumn = listOf(
     listOf(row(P.CHICKEN_HAND)),
 )
 
-internal enum class SheetCellKind { Pattern, Radio, ListItem, Link, Separator, Points, Total }
+internal enum class SheetCellKind { Pattern, Radio, ListItem, Edit, Remove, Link, Separator, Points, Total }
 
 internal data class SheetCell(
     val id: String?, val name: String, val points: String, val rect: Rect,
     val dotBefore: Boolean = false, val groupDisabled: Boolean = false,
     val kind: SheetCellKind = SheetCellKind.Pattern,
+    val detailWidth: Float = 0f,
 )
 
 internal sealed interface SheetHeader {
@@ -93,6 +94,7 @@ internal data class SheetPlan(
     val header: SheetHeader, val headerBox: Rect, val close: Rect,
     val clear: Rect?, val footer: Rect,
     val cells: List<SheetCell>, val rules: List<Rect>, val divider: Rect?,
+    val showBodyDividers: Boolean = header is SheetHeader.Title,
 ) {
     companion object {
         const val CONTROL_RANK = 0
@@ -135,15 +137,18 @@ internal class PatternSheetLayout(
     private val inset = px(10f)
     private val gap = px(6f)
     private val spread = 2 * pad
-    private val available = (area.width - pad - maxOf(pad, VerticalScrollbar.gutterWidth() + px(3f))).coerceAtLeast(1f)
+    val available = (area.width - pad - maxOf(pad, VerticalScrollbar.gutterWidth() + px(3f))).coerceAtLeast(1f)
     private val wide = area.width > area.height && available >= px(640f)
     private val firstColumn = if (practice) practiceColumn else referenceColumn
-    private val columns = if (wide) {
-        val limit = (available - spread) / 2
-        listOf(column(firstColumn, limit), column(secondColumn, limit))
-    } else listOf(column(firstColumn + secondColumn, available))
-    private val bodyWidth = columns.sumOf { it.width.toDouble() }.toFloat() + if (wide) spread else 0f
-    val width = maxOf(bodyWidth, minOf(available, px(if (practice) 320f else 240f)))
+    // Custom setup bodies can use the sheet chrome without measuring the catalog.
+    private val catalog by lazy(LazyThreadSafetyMode.NONE) {
+        if (wide) {
+            val limit = (available - spread) / 2
+            listOf(column(firstColumn, limit), column(secondColumn, limit))
+        } else listOf(column(firstColumn + secondColumn, available))
+    }
+    private val bodyWidth get() = catalog.sumOf { it.width.toDouble() }.toFloat() + if (wide) spread else 0f
+    val width get() = maxOf(bodyWidth, minOf(available, px(if (practice) 320f else 240f)))
 
     private class Column {
         val cells = mutableListOf<SheetCell>()
@@ -198,14 +203,16 @@ internal class PatternSheetLayout(
         return col
     }
 
-    fun place(offset: Float, footerHeight: Float = 0f, tabs: Float = 0f, bodyHeight: Float? = null): SheetPlan {
+    fun place(offset: Float, footerHeight: Float = 0f, tabs: Float = 0f, bodyHeight: Float? = null,
+              width: Float = this.width): SheetPlan {
         val headerHeight = bar + gap + tabs
         val foot = if (footerHeight > 0f) footerHeight + inset else 0f
         val room = (area.height - 2 * inset - headerHeight - foot).coerceAtLeast(1f)
         val sectionGap = px(8f)
         val verticalPad = px(8f)
         fun spacing(col: Column) = 2 * verticalPad + col.breaks.size * sectionGap
-        val preferred = columns.minOf { (room - spacing(it)) / it.lines.coerceAtLeast(1f) }
+        val columns = if (bodyHeight == null) catalog else emptyList()
+        val preferred = columns.minOfOrNull { (room - spacing(it)) / it.lines.coerceAtLeast(1f) } ?: 0f
         val line = if (touch) preferred.coerceIn(px(34f), px(38f)) else preferred.coerceIn(px(27f), px(34f))
         val height = bodyHeight ?: columns.maxOf { it.lines * line + spacing(it) }
         val viewH = minOf(height, room)
@@ -226,7 +233,8 @@ internal class PatternSheetLayout(
         val footer = Rect(left, y + inset, width, footerHeight)
         val cells = mutableListOf<SheetCell>()
         val rules = mutableListOf<Rect>()
-        var origin = left + (width - bodyWidth) / 2
+        val originX = if (columns.isEmpty()) left else left + (width - bodyWidth) / 2
+        var origin = originX
         val top = view.top + scroll - verticalPad
         for (col in columns) {
             col.breaks.forEachIndexed { index, row ->
@@ -239,7 +247,7 @@ internal class PatternSheetLayout(
             }
             origin += col.width + spread
         }
-        val divider = if (wide) Rect(left + (width - bodyWidth) / 2 + columns.first().width + spread / 2,
+        val divider = if (columns.size == 2) Rect(originX + columns.first().width + spread / 2,
             view.bottom + gap, px(1f), (viewH - 2 * gap).coerceAtLeast(0f)) else null
         return SheetPlan(panel, view, height, scroll, header, headerBox, close, clear, footer, cells, rules, divider)
     }

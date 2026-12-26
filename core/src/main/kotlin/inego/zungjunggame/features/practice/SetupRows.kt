@@ -3,103 +3,131 @@ package inego.zungjunggame.features.practice
 import com.badlogic.gdx.utils.Align
 import inego.zungjunggame.features.score.SheetCell
 import inego.zungjunggame.features.score.SheetCellKind
-import inego.zungjunggame.i18n.L10n
-import inego.zungjunggame.practice.PatternCatalog
 import inego.zungjunggame.practice.PracticeGoals
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.fonts.Fonts.px
 import inego.zungjunggame.render.fonts.LineBreaker
-import inego.zungjunggame.render.ui.HandsTableText
 import inego.zungjunggame.render.ui.Hyperlink
 import inego.zungjunggame.render.ui.RadioGroup
 import inego.zungjunggame.ui.Rect
 
+internal data class ComboButtons(val edit: String, val remove: String)
+
 internal data class SetupRow(val controls: List<Pair<String, String>>, val combo: PracticeGoals?,
-    val radioDetail: String? = null, val compact: Boolean = false,
+    val radioDetail: String? = null, val buttons: ComboButtons? = null,
 )
 
 /** Lay out the scroll body relative to its top left before the sheet is centered. */
 internal class SetupRows(
     rows: List<SetupRow>,
-    private val width: Float,
+    maxWidth: Float,
     private val bar: Float,
-    single: Boolean,
+    single: Boolean = false,
+    fitFrom: Float? = null,
 ) {
     private val cells = mutableListOf<SheetCell>()
     private val gap = px(4f)
     private val scoreWidth = Fonts.textWidth(Fonts.smallBold, "8888") + px(10f)
+    private val buttonsWidth = 2 * bar + gap
+    private val plus = Fonts.textWidth(Fonts.small, "+")
+    private val target = if (single) rows.single().combo else null
+    private val names = target?.patterns?.associateWith { target.targetName(it) }.orEmpty()
+    private val pointsWidth = px(10f) + (target?.patterns?.maxOf {
+        Fonts.textWidth(Fonts.smallBold, target.pointsFor(it).toString())
+    } ?: 0f)
+    private val singleWidth = (names.values.maxOfOrNull { Hyperlink.centeredWidth(it) } ?: 0f) + pointsWidth
+    private val namesWidth = if (single) 0f else rows.maxOfOrNull { row ->
+        val combo = row.combo ?: return@maxOfOrNull 0f
+        combo.patterns.fold(0f) { x, id ->
+            x + (if (x == 0f) 0f else plus) + Hyperlink.centeredWidth(combo.targetName(id, short = true))
+        }
+    } ?: 0f
+    private val options = rows.filter { it.radioDetail != null }
+    private val actionWidth = options.maxOfOrNull { controlWidth(it.controls.last().second) } ?: 0f
+    private val labelWidth = options.maxOfOrNull { RadioGroup.width(it.controls.first().second) } ?: 0f
+    private val detailWidth = options.maxOfOrNull { RadioGroup.detailWidth(it.radioDetail.orEmpty()) } ?: 0f
+    private val listWidth: Float = labelWidth + detailWidth + gap + actionWidth
+    val width: Float = if (fitFrom == null) maxWidth else minOf(maxWidth, maxOf(
+        fitFrom, singleWidth, listWidth, rows.maxOfOrNull { naturalWidths(it.controls).sum() } ?: 0f,
+        if (namesWidth > 0f) namesWidth + scoreWidth + buttonsWidth + gap else 0f,
+    ))
     var height = 0f
         private set
 
     init {
-        for ((controls, combo, radioDetail, compact) in rows) {
+        for ((controls, combo, radioDetail, buttons) in rows) {
             height += gap
             if (single) {
-                addSingle(controls, combo)
+                addSingle(controls, fitFrom != null)
             } else if (radioDetail != null) {
                 val (option, action) = controls
-                val side = controlWidths(listOf(action)).single().coerceAtMost(width * 0.3f)
+                val side = actionWidth.coerceAtMost(width * 0.3f)
                 val main = width - side - gap
-                val rowHeight = maxOf(bar, RadioGroup.height(main, radioDetail))
+                val inline = fitFrom != null && listWidth <= width
+                val rowHeight = if (inline) bar else maxOf(bar, RadioGroup.height(main, radioDetail))
                 val top = height
                 addControls(listOf(action), listOf(side), width - side, rowHeight)
                 val rect = Rect(0f, -height, main, height - top)
-                cells += SheetCell(option.first, option.second, radioDetail, rect, kind = SheetCellKind.Radio)
-            } else if (compact) {
-                addControls(controls, controlWidths(controls))
+                cells += SheetCell(option.first, option.second, radioDetail, rect, kind = SheetCellKind.Radio,
+                    detailWidth = if (inline) detailWidth else 0f)
             } else if (combo == null) {
-                val side = minOf(px(106f), width * 0.22f)
-                val main = width - side * (controls.size - 1)
-                addControls(controls, listOf(main) + List(controls.size - 1) { side })
+                addControls(controls, controlWidths(controls))
             } else {
-                val widths = controlWidths(controls)
-                val inline = widths.isEmpty() || width - widths.sum() - scoreWidth >= px(240f)
-                val right = if (inline) width - widths.sum() else width
+                val inline = buttons != null && width - buttonsWidth - scoreWidth >= minOf(namesWidth, px(240f))
+                val right = if (inline) width - buttonsWidth else width
                 val linksHeight = addPatterns(combo, right - scoreWidth)
                 addPoints(combo.targetPoints, right - gap, linksHeight)
-                when {
-                    controls.isEmpty() -> height += linksHeight
-                    inline -> addControls(controls, widths, right, linksHeight)
-                    else -> {
-                        height += linksHeight
-                        addControls(controls, widths, width - widths.sum())
-                    }
+                height += linksHeight
+                if (buttons != null) {
+                    if (!inline) height += bar
+                    val y = -height + if (inline) (linksHeight - bar) / 2 else 0f
+                    val remove = Rect(width - bar, y, bar, bar)
+                    val edit = remove.copy(left = width - buttonsWidth)
+                    cells += SheetCell(buttons.edit, "", "", edit, kind = SheetCellKind.Edit)
+                    cells += SheetCell(buttons.remove, "", "", remove, kind = SheetCellKind.Remove)
                 }
             }
         }
     }
 
+    private fun controlWidth(text: String) = maxOf(bar, Fonts.textWidth(Fonts.small, text) + px(28f))
+    private fun naturalWidths(controls: List<Pair<String, String>>) = controls.map { controlWidth(it.second) }
+
     private fun controlWidths(controls: List<Pair<String, String>>): List<Float> {
-        val natural = controls.map { (_, text) -> maxOf(bar, Fonts.textWidth(Fonts.small, text) + px(28f)) }
+        val natural = naturalWidths(controls)
         val total = natural.sum()
         return if (total <= width) natural else natural.map { it * width / total }
     }
 
-    private fun addPoints(points: Int, right: Float, rowHeight: Float) {
-        val rect = Rect(right - scoreWidth + gap, -height - rowHeight, scoreWidth - gap, rowHeight)
+    private fun addPoints(points: Int, right: Float, rowHeight: Float, columnWidth: Float = scoreWidth) {
+        val rect = Rect(right - columnWidth + gap, -height - rowHeight, columnWidth - gap, rowHeight)
         cells += SheetCell(null, "", points.toString(), rect, kind = SheetCellKind.Points)
     }
 
-    private fun addSingle(controls: List<Pair<String, String>>, combo: PracticeGoals?) {
-        if (combo != null) {
-            // Budget the column from the catalog so edits keep the score edge fixed.
-            val names = PatternCatalog.ALL.maxOf { Hyperlink.centeredWidth(HandsTableText.patternName(it, 4)) }
-            val totalWidth = Fonts.textWidth(Fonts.small, L10n.get("sheet.total")) + px(12f) +
-                Fonts.textWidth(Fonts.wallCount, "8888")
-            val tableWidth = minOf(width, maxOf(names + scoreWidth, totalWidth))
+    private fun addSingle(controls: List<Pair<String, String>>, compact: Boolean) {
+        val widths = controlWidths(controls)
+        if (target != null) {
+            val total = target.targetPoints.toString().takeIf { names.size > 1 }
+            val totalWidth = total?.let { Fonts.textWidth(Fonts.buttonBold, it) } ?: 0f
+            val tableWidth = minOf(width, maxOf(singleWidth, totalWidth))
             val left = (width - tableWidth) / 2
-            for (id in combo.patterns) {
-                val last = addLink(id, combo.targetName(id), left, tableWidth - scoreWidth, bar)
+            for ((id, name) in names) {
+                val last = addLink(id, name, left, tableWidth - pointsWidth, bar)
                 val rowHeight = -last.bottom - height
-                addPoints(combo.pointsFor(id), left + tableWidth, rowHeight)
+                addPoints(target.pointsFor(id), left + tableWidth, rowHeight, pointsWidth)
                 height += rowHeight
             }
-            height += gap + bar
-            val rect = Rect(left, -height, tableWidth, bar)
-            cells += SheetCell(null, "", combo.targetPoints.toString(), rect, kind = SheetCellKind.Total)
+            if (total != null) {
+                height += gap
+                val top = height
+                val inline = compact && widths.sum() + gap + totalWidth <= tableWidth
+                if (inline) addControls(controls, widths, left) else height += bar
+                val rect = Rect(left, -height, tableWidth, height - top)
+                cells += SheetCell(null, "", total, rect, kind = SheetCellKind.Total)
+                if (inline) return
+            }
             height += gap
         }
-        val widths = controlWidths(controls)
         addControls(controls, widths, (width - widths.sum()) / 2)
     }
 
@@ -122,7 +150,6 @@ internal class SetupRows(
 
     /** Keep a separator with the following name. Only split a name if it exceeds a full line. */
     private fun addPatterns(combo: PracticeGoals, available: Float): Float {
-        val plus = Fonts.textWidth(Fonts.small, "+")
         var x = 0f
         var depth = bar
         combo.patterns.forEachIndexed { index, id ->

@@ -13,14 +13,16 @@ Icons vendored in this directory (SVG sources) and rasterized to assets/ui/:
   globe        → assets/ui/globe.png
   bell         → assets/ui/bell.png
   menu         → assets/ui/menu.png
+  pencil       → assets/ui/pencil.png
+  trash-2      → assets/ui/trash_2.png
 
 PNGs are white-on-transparent exports of the outline SVGs for in-game tinting.
 
 License: see LICENSE in this directory.
 
 These icons (x, arrow-left, chevron-left, chevron-right, chevron-up,
-chevron-down, info, bell) are derived from the Feather project and are under the
+chevron-down, info, bell, trash-2) are derived from the Feather project and are under the
 MIT License (see LICENSE). Lucide as a whole is under the ISC License.
 
-`globe` and `menu` are Lucide-original (ISC only; not on the Feather-derived
+`globe`, `menu` and `pencil` are Lucide-original (ISC only; not on the Feather-derived
 list).

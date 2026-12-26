@@ -401,6 +401,8 @@ class OverlayTextField(
     }
 
     companion object {
+        fun isSubmitKey(keycode: Int): Boolean =
+            keycode == Input.Keys.ENTER || keycode == Input.Keys.NUMPAD_ENTER
         const val BLINK_INTERVAL_MS = 500L
     }
 }

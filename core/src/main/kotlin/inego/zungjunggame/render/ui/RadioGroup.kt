@@ -12,6 +12,7 @@ import kotlin.math.min
 object RadioGroup {
     private val inset get() = Fonts.px(40f)
     fun width(label: String) = Fonts.textWidth(Fonts.button, label) + inset
+    fun detailWidth(detail: String) = Fonts.textWidth(Fonts.small, detail) + Fonts.px(20f)
 
     fun height(width: Float, detail: String): Float =
         Fonts.button.lineHeight + Fonts.px(14f) +
@@ -25,6 +26,7 @@ object RadioGroup {
     fun drawRow(
         batch: SpriteBatch, px: Texture, rect: Rect, label: String,
         selected: Boolean, hovered: Boolean, detail: String? = null, enabled: Boolean = true,
+        detailWidth: Float = 0f,
     ) {
         val left = rect.left
         val bottom = rect.bottom
@@ -64,9 +66,14 @@ object RadioGroup {
             hovered -> AppPalette.ink
             else -> AppPalette.inkWarm
         }
-        val center = if (detail == null) rect.centerY else rect.top - Fonts.px(5f) - Fonts.button.lineHeight / 2
-        FittedLabel.draw(batch, Fonts.button, label, textLeft, center, (rect.right - textLeft).coerceAtLeast(1f), ink)
-        if (detail != null) {
+        val stacked = detail != null && detailWidth == 0f
+        val center = if (stacked) rect.top - Fonts.px(5f) - Fonts.button.lineHeight / 2 else rect.centerY
+        FittedLabel.draw(batch, Fonts.button, label, textLeft, center,
+            (rect.right - detailWidth - textLeft).coerceAtLeast(1f), ink)
+        if (detail != null && !stacked) {
+            FittedLabel.draw(batch, Fonts.small, detail, rect.right - detailWidth + Fonts.px(10f), center,
+                detailWidth - Fonts.px(20f), AppPalette.inkMuted)
+        } else if (detail != null) {
             Fonts.drawWrapped(batch, Fonts.small, detail, textLeft, center - Fonts.button.lineHeight / 2 - Fonts.px(4f),
                 (w - inset).coerceAtLeast(1f), Align.left, AppPalette.inkMuted)
         }

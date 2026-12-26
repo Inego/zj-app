@@ -33,7 +33,7 @@ data class ConfirmGeometry(
  * (handled in [inego.zungjunggame.Main]).
  * Touch: tap outside the panel cancels; desktop click outside does the same.
  *
- * Title is an L10n key so mid-dialog language switch rebinds next frame.
+ * The component supplies the localized question on each layout.
  *
  * **Ownership.** This overlay owns its own press → drag → release state machine
  * and reports the control a release resolved ([PointerResult]);
@@ -48,12 +48,7 @@ class ConfirmOverlay : Disposable, GestureSurface<ConfirmOverlay.PointerResult> 
 
     private fun whitePixel(): Texture = WhitePixel.get()
 
-    /** L10n key for the dialog body (resolved at draw via [title]). */
-    private var titleKey: String = ""
-
-    /** Question shown in the dialog body (live from [L10n]). */
-    val title: String
-        get() = if (titleKey.isEmpty()) "" else L10n.get(titleKey)
+    private var question = ""
 
     private var panelLeft = 0f
     private var panelBottom = 0f
@@ -83,9 +78,8 @@ class ConfirmOverlay : Disposable, GestureSurface<ConfirmOverlay.PointerResult> 
         None,
     }
 
-    /** @param titleKey L10n key for the question (e.g. `confirm.abandon_hand`). */
-    fun setQuestion(titleKey: String) {
-        this.titleKey = titleKey
+    fun setQuestion(question: String) {
+        this.question = question
     }
 
     fun containsPanel(worldX: Float, worldY: Float): Boolean {
@@ -174,7 +168,7 @@ class ConfirmOverlay : Disposable, GestureSurface<ConfirmOverlay.PointerResult> 
 
         val yesLabel = L10n.get("confirm.yes")
         val noLabel = L10n.get("confirm.no")
-        val title = this.title
+        val title = question
         glyphLayout.setText(itemFont, yesLabel)
         val yesLabelW = glyphLayout.width
         glyphLayout.setText(itemFont, noLabel)

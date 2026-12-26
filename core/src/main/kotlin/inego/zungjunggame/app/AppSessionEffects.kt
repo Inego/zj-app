@@ -4,10 +4,12 @@ import inego.zungjunggame.engine.Choice
 import inego.zungjunggame.online.OnlineCoordinator
 import inego.zungjunggame.features.board.FreePlayPresenter
 import inego.zungjunggame.features.confirm.ConfirmPrompt
+import inego.zungjunggame.features.confirm.ConfirmQuestion
 import inego.zungjunggame.render.table.PlayTableView
 import inego.zungjunggame.runtime.RouteController
 import inego.zungjunggame.runtime.RouteIds
 import inego.zungjunggame.session.hosts.FreePlayHost
+import inego.zungjunggame.ui.stack.Route
 import inego.zungjunggame.ui.stack.SessionKind
 import inego.zungjunggame.session.SessionRegistry
 
@@ -16,7 +18,7 @@ import inego.zungjunggame.session.SessionRegistry
  * confirm card.
  *
  * This effect owns **what an answer does**, not the question. The question is the
- * route's ([ConfirmPrompt]): the card the player sees and the action its Yes
+ * route's ([ConfirmQuestion]): the card the player sees and the action its Yes
  * applies are one entry of the stack, which is why a restored card asks the same
  * thing and still means it. Raising the card is therefore just pushing its route.
  *
@@ -165,7 +167,13 @@ internal class AppSessionEffects(
         transitions.popToRoot()
     }
 
-    override fun confirm(prompt: ConfirmPrompt) {
+    override fun confirm(prompt: ConfirmQuestion) {
+        if (prompt is ConfirmQuestion.DeletePracticeList) {
+            if (routes.stack.top.route.key == Route.Modal(RouteIds.PRACTICE_SETUP).key) {
+                routes.pushIfAbsent(prompt.route())
+            }
+            return
+        }
         // The route *is* the card, the question included: raising it replaces the
         // game-menu card a menu row was tapped on. Leaving that card beneath would
         // swallow the first back after the question is dismissed (see
@@ -182,6 +190,7 @@ internal class AppSessionEffects(
             ConfirmPrompt.AbandonHand -> freePlayHost.onConfirmNextHand()
             ConfirmPrompt.RestartLesson -> restartTutorialLesson()
             ConfirmPrompt.LogOut -> logout()
+            is ConfirmQuestion.DeletePracticeList -> practice.deleteList(prompt.index, prompt.listName)
             ConfirmPrompt.Forfeit -> {
                 // No rating read here: the settlement is committed after the table
                 // finishes, and presence announces it (see
@@ -208,8 +217,8 @@ internal class AppSessionEffects(
     }
 
     /** The question the confirm card on the stack asks; nothing is asked without one. */
-    private fun confirmPrompt(): ConfirmPrompt? =
-        routes.modalEntry(RouteIds.CONFIRM)?.let { ConfirmPrompt.of(it.route) }
+    private fun confirmPrompt(): ConfirmQuestion? =
+        routes.modalEntry(RouteIds.CONFIRM)?.let { ConfirmQuestion.of(it.route) }
 
     /** Drop the game-menu route even when a card sits above it. */
     internal fun removeGameMenu() {

@@ -35,10 +35,10 @@ class ConfirmComponent(
      * The question this card asks, from the route that is its layer.
      *
      * A confirm route that names none is not a card — its `Yes` would answer a
-     * question nothing asked — so it fails here, where [ConfirmPrompt.route] and
+     * question nothing asked — so it fails here, where [ConfirmQuestion.route] and
      * this line are the only two sides of that arg.
      */
-    val prompt: ConfirmPrompt = requireNotNull(ConfirmPrompt.of(route)) {
+    private val prompt = requireNotNull(ConfirmQuestion.of(route)) {
         "confirm route carries no question: ${route.args}"
     }
 
@@ -46,7 +46,7 @@ class ConfirmComponent(
         val constraints = frame.constraints
         // The route's question is what the card asks; handing it in before the
         // measurement keeps the measured panel and the painted title one value.
-        overlay.setQuestion(prompt.titleKey)
+        overlay.setQuestion(prompt.text())
         val geometry = measure(constraints.worldWidth, constraints.worldHeight)
 
         val gestureRegions: List<Rect> = listOfNotNull(geometry.panel)
