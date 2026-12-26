@@ -65,6 +65,7 @@ def directoryModels = rootProject.fileTree(candidateDirectory.map { rootProject.
 def catalogFile = layout.buildDirectory.file('onnx-catalog/index.txt')
 
 def generateCatalog = tasks.register('generateOnnxCatalog') {
+  dependsOn rootProject.tasks.named('fetchPolicyModel')
   inputs.file(bundledWeights)
   inputs.property('bundledLabel', bundledLabel)
   inputs.property('bundledRating', bundledRating)
@@ -111,6 +112,7 @@ def generateCatalog = tasks.register('generateOnnxCatalog') {
 }
 
 tasks.register('stageOnnxPolicy', Sync) {
+  dependsOn rootProject.tasks.named('fetchPolicyModel')
   into staged
   from(generateCatalog)
   duplicatesStrategy = DuplicatesStrategy.FAIL

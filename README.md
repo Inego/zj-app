@@ -148,10 +148,15 @@ strength on the bot rating scale. **Strong** is the rated EV engine.
 **Omniscient** is available in the hints list.
 
 Saved selections for the bundled NN follow upgrades, including saves made with
-Gen 52, Gen 148, or Gen 101. To promote a new release model, update the bundled version, label and
-rating in `gradle/onnx-policy.gradle` and track the matching ONNX file.
+Gen 52, Gen 148, or Gen 101. To promote a new release model, publish the weights
+to a GitHub Release, update the pinned size/SHA-256 in `gradle/onnx-models.gradle`,
+and update the bundled version, label and rating in `gradle/onnx-policy.gradle`.
 
-The bundled `onnx-models/v3-xl-coach-fp16w.onnx` stores FP16 weights and runs
+The bundled `onnx-models/v3-xl-coach-fp16w.onnx` (and the five Pattern Practice
+reverse graphs under `onnx-models/reverse/v1/`) are published on GitHub Releases
+(`models-v1`) and fetched automatically with SHA-256 verification on the first
+Gradle build (see `onnx-models/README.md` or run `./gradlew fetchModels`).
+`v3-xl-coach-fp16w.onnx` stores FP16 weights and runs
 FP32 compute. Its 1425 Elo applies with Patternless Hand enabled or disabled.
 The 192×10×12 coach uses Schema 3 (136 channels), 19 outputs and exact
 S3 × Z2 × S4 × S3 symmetry.

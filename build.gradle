@@ -216,4 +216,6 @@ tasks.register('tagRelease') {
   }
 }
 
+apply from: rootProject.file('gradle/onnx-models.gradle')
+
 eclipse.project.name = 'zj-game' + '-parent'

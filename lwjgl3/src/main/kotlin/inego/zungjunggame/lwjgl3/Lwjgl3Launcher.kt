@@ -40,16 +40,16 @@ private val reverseGraphFiles = listOf(
 
 /**
  * Installs the Pattern Practice generation backend over the fp16w reverse
- * graphs bundled as Desktop resources (`reverse/` on the lwjgl3 classpath,
- * beside the icons) — the same arrangement as the main NN model: committed
- * binaries the app loads internally, so a plain `:lwjgl3:run` needs no
- * launch parameter. An external directory (`-Dzj.reverseOnnxDir=…`, forwarded
- * from `-PreverseOnnxDir`, or `ZJ_REVERSE_ONNX_DIR`) still overrides the
- * bundle when set, for local model swaps. The bytes are read lazily on the
- * runner's worker thread and the sessions opened there, disposed with the
- * practice host's scope. Only a build that somehow lost the resources (and
- * set no override) falls back to [ReverseBackendProvider.unavailableReason]
- * on the setup card instead of a dead Start button.
+ * graphs staged as Desktop resources (`reverse/` on the lwjgl3 classpath,
+ * fetched from GitHub Releases into `onnx-models/reverse/v1/` by Gradle) —
+ * so a plain `:lwjgl3:run` needs no launch parameter. An external directory
+ * (`-Dzj.reverseOnnxDir=…`, forwarded from `-PreverseOnnxDir`, or
+ * `ZJ_REVERSE_ONNX_DIR`) still overrides the bundle when set, for local model
+ * swaps. The bytes are read lazily on the runner's worker thread and the
+ * sessions opened there, disposed with the practice host's scope. Only a build
+ * that somehow lost the resources (and set no override) falls back to
+ * [ReverseBackendProvider.unavailableReason] on the setup card instead of a
+ * dead Start button.
  */
 private fun installPracticeGeneration() {
     // Happy-path recovery shares the live NN engine's ORT session from a

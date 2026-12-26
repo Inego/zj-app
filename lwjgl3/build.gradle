@@ -140,9 +140,22 @@ tasks.register('generateDesktopResources') {
 
 sourceSets.main.resources.srcDir(desktopGeneratedResources)
 
+def reverseGeneratedResources = layout.buildDirectory.dir('generated/reverse-resources')
+tasks.register('stageReverseModels', Sync) {
+  group = 'build'
+  description = 'Stages Pattern Practice reverse ONNX graphs onto the desktop classpath.'
+  dependsOn rootProject.tasks.named('fetchReverseModels')
+  from(rootProject.ext.reverseModelsDir) {
+    include '*.onnx'
+    into 'reverse'
+  }
+  into reverseGeneratedResources
+}
+sourceSets.main.resources.srcDir(reverseGeneratedResources)
+
 processResources {
   // The staged runtime tree is a task output of :core; copy it before packaging.
-  dependsOn ':core:stageRuntimeAssets', 'generateDesktopResources'
+  dependsOn ':core:stageRuntimeAssets', 'generateDesktopResources', 'stageReverseModels'
 }
 application.mainClass = 'inego.zungjunggame.lwjgl3.Lwjgl3Launcher'
 application.applicationName = appName
@@ -274,10 +287,10 @@ run {
   jvmArgs += desktopCrashJvmArgs
   systemProperty 'zj.nnTiming', providers.gradleProperty('nnTiming').getOrElse('false')
   systemProperty 'zj.coachLog', providers.gradleProperty('coachLog').getOrElse('true')
-  // Pattern Practice's reverse graphs are bundled Desktop resources
-  // (src/main/resources/reverse/), like the main NN model: a plain run needs
-  // no parameter. -PreverseOnnxDir=<dir> (or ZJ_REVERSE_ONNX_DIR) still
-  // overrides the bundle for local model swaps.
+  // Pattern Practice's reverse graphs are staged as Desktop resources from
+  // `onnx-models/reverse/v1/` (fetched from GitHub Releases by Gradle): a plain
+  // run needs no parameter. -PreverseOnnxDir=<dir> (or ZJ_REVERSE_ONNX_DIR)
+  // still overrides the bundle for local model swaps.
   def reverseOnnxDir = providers.gradleProperty('reverseOnnxDir').getOrElse('').trim()
   if (reverseOnnxDir) systemProperty 'zj.reverseOnnxDir', reverseOnnxDir
   if (desktopDataDir) args("--data-dir=${desktopDataDir}".toString())

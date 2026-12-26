@@ -1,0 +1,186 @@
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.time.Duration
+
+/**
+ * On-demand build-time downloader for the ONNX model weights distributed via
+ * GitHub Releases (`Inego/zj-app`, tag `models-v1`) so large binary weights do
+ * not bloat Git history while standard Gradle builds remain zero-config.
+ *
+ * Files are cached in the gitignored `onnx-models/` tree (surviving `clean`)
+ * and verified against pinned byte sizes and SHA-256 digests before use.
+ * Override the download mirror with `-PmodelsBaseUrl=<url>/`.
+ */
+def modelsReleaseTag = 'models-v1'
+def defaultModelsBaseUrl = "https://github.com/Inego/zj-app/releases/download/${modelsReleaseTag}/"
+def reverseVersion = 'v1'
+def reverseFallbackBaseUrl = "https://www.zungjung.org/models/reverse/${reverseVersion}/"
+
+def customModelsBaseUrl = providers.gradleProperty('modelsBaseUrl').getOrElse('').trim()
+def primaryBaseUrl = customModelsBaseUrl.isEmpty()
+    ? defaultModelsBaseUrl
+    : (customModelsBaseUrl.endsWith('/') ? customModelsBaseUrl : "${customModelsBaseUrl}/")
+
+// Pinned policy/coach weights (must match gradle/onnx-policy.gradle bundledVersion).
+def policyModelArtifacts = [
+  'v3-xl-coach-fp16w': [
+    file  : 'v3-xl-coach-fp16w.onnx',
+    size  : 8_431_007L,
+    sha256: '1507e70fbfd1474af60b9b678680a32b54103479c07f25cb327a025fafe6013b',
+  ],
+]
+
+// Pinned Pattern Practice reverse weights (must match ReverseModelManifest.kt).
+def reverseModelArtifacts = [
+  [file: 'stage1_encode.onnx', size: 8_827_930L,  sha256: '9e43d62c7793ce66a5be358d157722ffcad07e9091841e8e7e53e17413a5c15c'],
+  [file: 'stage1_step.onnx',   size: 11_633_622L, sha256: '5a4ed120bb95f98439a99e67b25466782c8cac80bc65118949dfd9ae73468c92'],
+  [file: 'stage2_encode.onnx', size: 5_117_314L,  sha256: 'd93492492866b5b2a6b08d94f4879cf25395615bcf4abbc2088d6a67bfb3c69a'],
+  [file: 'stage2_state.onnx',  size: 3_604_622L,  sha256: 'b26de6cbd04c8bc7956b8a288e6389acb9818bd529d93052480a4c2c61270427'],
+  [file: 'stage2_step.onnx',   size: 13_889_611L, sha256: '33fad1977ab515d96f712fea90505dbd4a22af360fdd3146fd41c76f2adc00ac'],
+]
+
+def policyModelsDir = rootProject.file('onnx-models')
+def reverseModelsDir = rootProject.file("onnx-models/reverse/${reverseVersion}")
+
+ext.modelsReleaseTag = modelsReleaseTag
+ext.reverseModelsVersion = reverseVersion
+ext.reverseModelsDir = reverseModelsDir
+
+def sha256OfFile = { File file ->
+  def digest = MessageDigest.getInstance('SHA-256')
+  def buf = new byte[64 * 1024]
+  file.withInputStream { input ->
+    int n
+    while ((n = input.read(buf)) >= 0) {
+      if (n > 0) digest.update(buf, 0, n)
+    }
+  }
+  return digest.digest().encodeHex().toString()
+}
+
+def matchesArtifact = { File file, Map spec ->
+  return file.isFile() &&
+      file.length() == (spec.size as long) &&
+      sha256OfFile(file) == (spec.sha256 as String)
+}
+
+def ensureArtifact = { File target, Map spec, List<String> urls, boolean offline, def log ->
+  if (matchesArtifact(target, spec)) return
+
+  if (offline) {
+    throw new GradleException(
+        "Missing or mismatched model file ${target} while running in --offline mode.\n" +
+        "Expected size=${spec.size} bytes, sha256=${spec.sha256}.\n" +
+        "Download from ${urls.first()} or re-run without --offline.")
+  }
+
+  target.parentFile.mkdirs()
+  def client = HttpClient.newBuilder()
+      .followRedirects(HttpClient.Redirect.NORMAL)
+      .connectTimeout(Duration.ofSeconds(20))
+      .build()
+
+  List<String> failures = []
+  for (String url : urls) {
+    def part = new File(target.parentFile, "${target.name}.part")
+    try {
+      log.lifecycle("Fetching ${spec.file} (${String.format(Locale.ROOT, '%.2f', (spec.size as long) / 1_048_576.0d)} MB) from ${url}")
+      def request = HttpRequest.newBuilder(URI.create(url))
+          .GET()
+          .header('User-Agent', 'zj-app-gradle-model-fetcher')
+          .timeout(Duration.ofMinutes(5))
+          .build()
+      def response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+      if (response.statusCode() != 200) {
+        response.body().close()
+        throw new IOException("HTTP ${response.statusCode()}")
+      }
+      def digest = MessageDigest.getInstance('SHA-256')
+      long total = 0L
+      def buf = new byte[64 * 1024]
+      response.body().withCloseable { input ->
+        part.withOutputStream { out ->
+          int n
+          while ((n = input.read(buf)) >= 0) {
+            if (n > 0) {
+              out.write(buf, 0, n)
+              digest.update(buf, 0, n)
+              total += n
+            }
+          }
+        }
+      }
+      if (total != (spec.size as long)) {
+        throw new IOException("size mismatch: got ${total} bytes, expected ${spec.size}")
+      }
+      def actualSha = digest.digest().encodeHex().toString()
+      if (actualSha != (spec.sha256 as String)) {
+        throw new IOException("SHA-256 mismatch: got ${actualSha}, expected ${spec.sha256}")
+      }
+      Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      return
+    } catch (Exception e) {
+      part.delete()
+      failures << "${url}: ${e.message}"
+    }
+  }
+
+  throw new GradleException(
+      "Failed to fetch ${spec.file} (expected ${spec.size} bytes, sha256 ${spec.sha256}).\n" +
+      "Attempts:\n  - ${failures.join('\n  - ')}\n" +
+      "You can override the mirror with -PmodelsBaseUrl=<url>/ or place the verified file at ${target}.")
+}
+
+def bundledPolicyVersion = providers.gradleProperty('nnBundledVersion').getOrElse('v3-xl-coach-fp16w')
+def policySpec = policyModelArtifacts[bundledPolicyVersion]
+
+tasks.register('fetchPolicyModel') {
+  group = 'build setup'
+  description = 'Downloads and verifies the bundled NN policy ONNX model if missing.'
+  if (policySpec != null) {
+    def target = new File(policyModelsDir, policySpec.file as String)
+    outputs.file(target)
+    outputs.upToDateWhen { matchesArtifact(target, policySpec) }
+    doLast {
+      ensureArtifact(
+          target,
+          policySpec,
+          ["${primaryBaseUrl}${policySpec.file}".toString()],
+          gradle.startParameter.offline,
+          logger,
+      )
+    }
+  }
+}
+
+tasks.register('fetchReverseModels') {
+  group = 'build setup'
+  description = 'Downloads and verifies the Pattern Practice reverse ONNX models if missing.'
+  def targets = reverseModelArtifacts.collectEntries { spec ->
+    [(spec): new File(reverseModelsDir, spec.file as String)]
+  }
+  outputs.files(targets.values())
+  outputs.upToDateWhen {
+    targets.every { spec, file -> matchesArtifact(file, spec) }
+  }
+  doLast {
+    targets.each { spec, file ->
+      def urls = ["${primaryBaseUrl}${spec.file}".toString()]
+      if (customModelsBaseUrl.isEmpty()) {
+        urls << "${reverseFallbackBaseUrl}${spec.file}".toString()
+      }
+      ensureArtifact(file, spec, urls, gradle.startParameter.offline, logger)
+    }
+  }
+}
+
+tasks.register('fetchModels') {
+  group = 'build setup'
+  description = 'Downloads and verifies all ONNX model weights (policy + Pattern Practice reverse).'
+  dependsOn 'fetchPolicyModel', 'fetchReverseModels'
+}

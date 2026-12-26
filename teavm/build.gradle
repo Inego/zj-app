@@ -234,7 +234,7 @@ def onnxWeb = tasks.register('stageOnnxWeb', Sync) {
 tasks.register('copyTeavmWebExtras') {
   group = 'application'
   description = 'Copy web config and language-pack zips into the TeaVM webapp'
-  dependsOn ':core:packLanguagePacks', onnxWeb
+  dependsOn ':core:packLanguagePacks', onnxWeb, rootProject.tasks.named('fetchReverseModels')
   doLast {
     def extras = file('webapp')
     def clientId = (findProperty('googleWebClientId') ?: '').toString()
@@ -264,8 +264,8 @@ tasks.register('copyTeavmWebExtras') {
         spec.into(new File(dest, 'nn'))
       }
       project.sync { spec ->
-        spec.from(rootProject.file('lwjgl3/src/main/resources/reverse')) { include '*.onnx' }
-        spec.into(new File(dest, 'models/reverse/v1'))
+        spec.from(rootProject.ext.reverseModelsDir) { include '*.onnx' }
+        spec.into(new File(dest, "models/reverse/${rootProject.ext.reverseModelsVersion}"))
       }
       def html = new File(dest, 'index.html')
       if (html.exists()) {
