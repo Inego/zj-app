@@ -30,6 +30,12 @@ enum class AppLocale(
         endonym = "English",
     ),
     @Suppress("DEPRECATION")
+    Indonesian(
+        tag = "id",
+        javaLocale = Locale("id"),
+        endonym = "Bahasa Indonesia",
+    ),
+    @Suppress("DEPRECATION")
     Czech(
         tag = "cs",
         javaLocale = Locale("cs"),
@@ -175,11 +181,14 @@ enum class AppLocale(
             entries.firstOrNull {
                 it.tag.equals(t, ignoreCase = true) || it.tag.replace('-', '_').equals(t, ignoreCase = true)
             }?.let { return it }
-            // Accept bare language (`en`, `ru`, `zh`) or longer tags (`ru-RU`, `zh_HK`).
-            val lang = t.substringBefore('-').substringBefore('_').lowercase()
-            if (lang.isEmpty()) return null
+            // Accept bare language (`en`, `ru`, `zh`) or longer tags (`ru-RU`, `zh_HK`),
+            // plus the legacy ISO 639-1 code `in` emitted for Indonesian by older Android/JVM runtimes.
+            val rawLang = t.substringBefore('-').substringBefore('_').lowercase()
+            if (rawLang.isEmpty()) return null
+            val lang = if (rawLang == "in") "id" else rawLang
             return entries.firstOrNull {
-                it.javaLocale.language.equals(lang, ignoreCase = true)
+                val entryLang = it.javaLocale.language.lowercase().let { l -> if (l == "in") "id" else l }
+                entryLang == lang
             }
         }
 

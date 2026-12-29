@@ -44,7 +44,7 @@ assets/reference/
         …
   de/                       ← German (bodies only; ids stable from structure.json)
     …
-  cs/  es/  fr/  it/  hu/  nl/  pl/  pt/  ru/  zh-HK/  ja/  sr/  fi/  uk/  el/  tr/    ← same shape, bodies only
+  cs/  es/  fr/  id/  it/  hu/  nl/  pl/  pt/  ru/  zh-HK/  ja/  sr/  fi/  uk/  el/  tr/    ← same shape, bodies only
 ```
 
 There is **no per-locale manifest**. A locale folder holds only `.md` bodies;
@@ -328,6 +328,7 @@ this honest.
 | `uk/` | Ukrainian; Cyrillic script |
 | `el/` | Greek; Greek script |
 | `tr/` | Turkish; Latin script |
+| `id/` | Indonesian; Latin script — see `docs/indonesian-terminology.md` |
 
 ## Default locale
 
