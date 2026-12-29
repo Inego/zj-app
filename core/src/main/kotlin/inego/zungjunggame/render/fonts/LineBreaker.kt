@@ -17,6 +17,15 @@ package inego.zungjunggame.render.fonts
  */
 object LineBreaker {
 
+    /**
+     * Unicode Object Replacement Character (U+FFFC), used by callers such as
+     * `RichTextLayout` to represent inline non-text runs (e.g. tile groups) inside
+     * a logical paragraph string. Treated as an atomic breakable unit: adjacent
+     * objects may wrap between each other, while opening/closing punctuation still
+     * glues to them via [isNoLineEnd] and [isNoLineStart].
+     */
+    const val OBJECT_REPLACEMENT: Char = '\uFFFC'
+
     /** True when [c] must not appear at the start of a wrapped line. */
     fun isNoLineStart(c: Char): Boolean = when (c) {
         // CJK and fullwidth closing punctuation
@@ -70,20 +79,21 @@ object LineBreaker {
     }
 
     /**
-     * Splits [text] into unbreakable tokens.
-     * Line breaks are valid between tokens, but prohibited within a token.
-     * Whitespace runs are collapsed into single `" "` tokens.
+     * Splits [text] into unbreakable character ranges (inclusive).
+     * Line breaks are valid between ranges, but prohibited within a range.
+     * Contiguous whitespace forms a single range.
      */
-    fun tokenize(text: String): List<String> {
+    fun tokenizeRanges(text: String): List<IntRange> {
         if (text.isEmpty()) return emptyList()
-        val tokens = ArrayList<String>()
+        val ranges = ArrayList<IntRange>()
         var i = 0
         val len = text.length
         while (i < len) {
             val c = text[i]
             if (c.isWhitespace()) {
+                val start = i
                 while (i < len && text[i].isWhitespace()) i++
-                tokens.add(" ")
+                ranges.add(start until i)
                 continue
             }
 
@@ -95,7 +105,9 @@ object LineBreaker {
 
             if (i < len) {
                 val curr = text[i]
-                if (isCjk(curr)) {
+                if (curr == OBJECT_REPLACEMENT) {
+                    i++
+                } else if (isCjk(curr)) {
                     // Consume single CJK character (or surrogate pair)
                     if (curr.isHighSurrogate() && i + 1 < len && text[i + 1].isLowSurrogate()) {
                         i += 2
@@ -109,7 +121,13 @@ object LineBreaker {
                     // Alphanumeric / Western word run
                     while (i < len) {
                         val ch = text[i]
-                        if (ch.isWhitespace() || isNoLineEnd(ch) || isNoLineStart(ch) || isCjk(ch)) {
+                        if (
+                            ch.isWhitespace() ||
+                            ch == OBJECT_REPLACEMENT ||
+                            isNoLineEnd(ch) ||
+                            isNoLineStart(ch) ||
+                            isCjk(ch)
+                        ) {
                             break
                         }
                         if (ch.isHighSurrogate() && i + 1 < len && text[i + 1].isLowSurrogate()) {
@@ -131,14 +149,24 @@ object LineBreaker {
             }
 
             if (i > start) {
-                tokens.add(text.substring(start, i))
+                ranges.add(start until i)
             } else {
-                tokens.add(text.substring(i, i + 1))
+                ranges.add(i..i)
                 i++
             }
         }
-        return tokens
+        return ranges
     }
+
+    /**
+     * Splits [text] into unbreakable tokens.
+     * Line breaks are valid between tokens, but prohibited within a token.
+     * Whitespace runs are collapsed into single `" "` tokens.
+     */
+    fun tokenize(text: String): List<String> =
+        tokenizeRanges(text).map { range ->
+            if (text[range.first].isWhitespace()) " " else text.substring(range.first, range.last + 1)
+        }
 
     /**
      * Soft-wraps [text] at [maxWidth] by inserting newline (`\n`) characters at valid

@@ -326,13 +326,18 @@ class RichTextLayout(
     ): Float {
         var widest = 0f
         var line = 0f
-        for (atom in flattenAtoms(spans)) {
-            if (atom is Atom.LineBreak) {
-                widest = max(widest, line)
-                line = 0f
-                continue
+        for (cluster in flattenClusters(spans)) {
+            when (cluster) {
+                Cluster.LineBreak -> {
+                    widest = max(widest, line)
+                    line = 0f
+                }
+                is Cluster.Run -> {
+                    for (atom in cluster.atoms) {
+                        line += atomWidth(atom, role, tileW, tileGap)
+                    }
+                }
             }
-            line += atomWidth(atom, role, tileW, tileGap)
         }
         return max(widest, line)
     }
@@ -358,9 +363,9 @@ class RichTextLayout(
         yTop: Float,
         ops: MutableList<DrawOp>,
     ): Float {
-        val atoms = flattenAtoms(spans)
+        val clusters = flattenClusters(spans)
         val lineBoxH = lineBoxHeight(role)
-        if (atoms.isEmpty()) return lineBoxH
+        if (clusters.isEmpty()) return lineBoxH
 
         // Tiles scale with the text they sit beside, so a small body's tiles are
         // small too — [role], not the document default.
@@ -391,22 +396,32 @@ class RichTextLayout(
             x = 0f
         }
 
-        for (atom in atoms) {
-            if (atom is Atom.LineBreak) {
+        for (cluster in clusters) {
+            if (cluster is Cluster.LineBreak) {
                 // Always end the current line; empty → blank line box only when
                 // forcing a break with nothing pending (e.g. consecutive <br>).
                 commitLine(allowEmpty = line.isEmpty() && lines.isNotEmpty())
                 continue
             }
-            val w = atomWidth(atom, role, tileW, tileGap)
-            val isSpace = atom is Atom.Word && atom.text.isBlank()
+            val run = cluster as Cluster.Run
+            val isSpace = run.atoms.size == 1 && (run.atoms[0] as? Atom.Word)?.text?.isBlank() == true
             if (isSpace && line.isEmpty()) continue
-            if (line.isNotEmpty() && x + w > width + 0.01f && !isSpace) {
+
+            val widths = FloatArray(run.atoms.size) { i ->
+                atomWidth(run.atoms[i], role, tileW, tileGap)
+            }
+            var clusterW = 0f
+            for (w in widths) clusterW += w
+
+            if (line.isNotEmpty() && x + clusterW > width + 0.01f && !isSpace) {
                 commitLine()
             }
             if (isSpace && line.isEmpty()) continue
-            line += Placed(atom, x, w)
-            x += w
+            for (i in run.atoms.indices) {
+                val w = widths[i]
+                line += Placed(run.atoms[i], x, w)
+                x += w
+            }
         }
         commitLine()
         if (lines.isEmpty()) return lineBoxH
@@ -455,7 +470,6 @@ class RichTextLayout(
                             if (ti < atom.tiles.lastIndex) tx += tileGap
                         }
                     }
-                    is Atom.LineBreak -> Unit // never placed on a line
                 }
             }
             cursorTop += lineBoxH
@@ -482,30 +496,101 @@ class RichTextLayout(
 
             override fun hashCode(): Int = tiles.contentHashCode()
         }
-
-        data object LineBreak : Atom
     }
 
-    private fun flattenAtoms(spans: List<Inline>): List<Atom> {
-        val out = ArrayList<Atom>()
+    /** An indivisible wrap unit: either a hard break or a styled slice of one [LineBreaker] token. */
+    private sealed interface Cluster {
+        data class Run(val atoms: List<Atom>) : Cluster
+        data object LineBreak : Cluster
+    }
+
+    private sealed interface SpanSlice {
+        val start: Int
+        val end: Int
+
+        data class Text(
+            override val start: Int,
+            override val end: Int,
+            val text: String,
+            val style: TextStyle,
+            val linkHref: String?,
+        ) : SpanSlice
+
+        data class Tiles(
+            override val start: Int,
+            override val end: Int,
+            val tiles: IntArray,
+        ) : SpanSlice
+    }
+
+    /**
+     * Tokenizes each hard-line segment across style/link/tile boundaries via [LineBreaker]
+     * so closing/opening punctuation and cross-span words wrap as one cluster.
+     */
+    private fun flattenClusters(spans: List<Inline>): List<Cluster> {
+        val out = ArrayList<Cluster>()
+        val segment = ArrayList<SpanSlice>()
+        val logical = StringBuilder()
+
+        fun flushSegment() {
+            if (logical.isEmpty()) {
+                segment.clear()
+                return
+            }
+            val text = logical.toString()
+            val ranges = LineBreaker.tokenizeRanges(text)
+            var sliceIdx = 0
+            for (range in ranges) {
+                val rStart = range.first
+                val rEnd = range.last + 1
+                while (sliceIdx < segment.size && segment[sliceIdx].end <= rStart) {
+                    sliceIdx++
+                }
+                if (text[rStart].isWhitespace()) {
+                    val textSlice = segment[sliceIdx] as SpanSlice.Text
+                    out += Cluster.Run(listOf(Atom.Word(" ", textSlice.style, textSlice.linkHref)))
+                    continue
+                }
+                val atoms = ArrayList<Atom>(2)
+                var j = sliceIdx
+                while (j < segment.size && segment[j].start < rEnd) {
+                    when (val slice = segment[j]) {
+                        is SpanSlice.Tiles -> atoms += Atom.Tiles(slice.tiles)
+                        is SpanSlice.Text -> {
+                            val a = maxOf(rStart, slice.start) - slice.start
+                            val b = minOf(rEnd, slice.end) - slice.start
+                            if (b > a) {
+                                atoms += Atom.Word(slice.text.substring(a, b), slice.style, slice.linkHref)
+                            }
+                        }
+                    }
+                    j++
+                }
+                if (atoms.isNotEmpty()) out += Cluster.Run(atoms)
+            }
+            logical.setLength(0)
+            segment.clear()
+        }
+
         for (span in spans) {
             when (span) {
-                is Inline.TileRun -> if (span.tiles.isNotEmpty()) out += Atom.Tiles(span.tiles)
-                is Inline.Text -> out += splitWords(span.text, span.style, span.linkHref)
-                is Inline.LineBreak -> out += Atom.LineBreak
+                is Inline.LineBreak -> {
+                    flushSegment()
+                    out += Cluster.LineBreak
+                }
+                is Inline.TileRun -> if (span.tiles.isNotEmpty()) {
+                    val start = logical.length
+                    logical.append(LineBreaker.OBJECT_REPLACEMENT)
+                    segment += SpanSlice.Tiles(start, logical.length, span.tiles)
+                }
+                is Inline.Text -> if (span.text.isNotEmpty()) {
+                    val start = logical.length
+                    logical.append(span.text)
+                    segment += SpanSlice.Text(start, logical.length, span.text, span.style, span.linkHref)
+                }
             }
         }
-        return out
-    }
-
-    private fun splitWords(text: String, style: TextStyle, linkHref: String?): List<Atom> {
-        if (text.isEmpty()) return emptyList()
-        val tokens = LineBreaker.tokenize(text)
-        val out = ArrayList<Atom>(tokens.size)
-        for (token in tokens) {
-            val isSpace = token == " " || token.isBlank()
-            out += Atom.Word(if (isSpace) " " else token, style, linkHref)
-        }
+        flushSegment()
         return out
     }
 
@@ -523,7 +608,6 @@ class RichTextLayout(
             val n = atom.tiles.size
             if (n <= 0) 0f else n * tileW + (n - 1) * tileGap
         }
-        is Atom.LineBreak -> 0f
     }
 
     private fun headingRole(level: Int): TextRole = when (level) {
