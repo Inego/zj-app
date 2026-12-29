@@ -1,7 +1,5 @@
 package inego.zungjunggame.render.hint
 
-import com.badlogic.gdx.Application
-import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
@@ -171,12 +169,11 @@ class HintButtonOverlay(
         bounds: Rect? = null,
     ): Layout {
         val touch = InputProfile.detect() == InputProfile.Touch
-        // Android draws the whole chip — plate *and* label — at 0.87 of its
+        // Touch devices draw the whole chip — plate *and* label — at 0.87 of its
         // design size, 30% larger than the original two-thirds. The plate is
         // sized for a fingertip and for the park gesture; the label scales with
         // it rather than staying full size inside a smaller plate.
-        val labelScale =
-            if (Gdx.app?.type == Application.ApplicationType.Android) ANDROID_SCALE else 1f
+        val labelScale = if (touch) TOUCH_SCALE else 1f
         val buttonFont = Fonts.button
         val label = L10n.get("hint.label")
         glyphLayout.setText(buttonFont, label)
@@ -382,7 +379,7 @@ class HintButtonOverlay(
     override fun onParkPointerUp(worldX: Float, worldY: Float): ParkRelease {
         val release = park.release()
         if (!release.moved) {
-            if (Gdx.app?.type != Application.ApplicationType.Android) return ParkRelease.Tap
+            if (InputProfile.detect() != InputProfile.Touch) return ParkRelease.Tap
             val current = targetHit ?: return ParkRelease.Tap
             val next = computeTapFollowTarget(current, release.pressX, release.pressY)
                 ?: return ParkRelease.Tap
@@ -438,12 +435,12 @@ class HintButtonOverlay(
         const val PARK_LABEL = "hint-button"
 
         /**
-         * Android draws the chip at 0.87 of its design size — 30% larger than
-         * the original two-thirds, which read too small on a phone. One factor
-         * for plate and label together, so the proportions inside the chip are
-         * unchanged; desktop and the browser keep 1.
+         * Touch devices draw the chip at 0.87 of its design size — 30% larger
+         * than the original two-thirds, which read too small on a phone. One
+         * factor for plate and label together, so the proportions inside the
+         * chip are unchanged; desktop keeps 1.
          */
-        private const val ANDROID_SCALE = 0.871f
+        private const val TOUCH_SCALE = 0.871f
         /** Tiny readout above the HINT chip (Fonts.button is 18 px → ~12 px). */
         private const val METRIC_SCALE = 0.68f
         private val METRIC_INK: Color = AppPalette.inkMuted

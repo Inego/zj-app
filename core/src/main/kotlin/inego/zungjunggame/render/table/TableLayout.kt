@@ -1,7 +1,6 @@
 package inego.zungjunggame.render.table
 
-import com.badlogic.gdx.Application
-import com.badlogic.gdx.Gdx
+import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.platform.SafeArea
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.seats.PlayerAreaLayout
@@ -97,7 +96,7 @@ data class TableLayoutConfig(
  * callers default to [live].
  */
 class TableLayoutEnv(
-    val isAndroid: Boolean,
+    val isTouch: Boolean,
     val dpToPx: (Float) -> Float,
     val labelLineHeight: Float,
     val tableLabelScale: (handH: Float, gutter: Float, tileGap: Float) -> Float,
@@ -106,7 +105,7 @@ class TableLayoutEnv(
         fun live(): TableLayoutEnv {
             Fonts.ensureCreated()
             return TableLayoutEnv(
-                isAndroid = Gdx.app?.type == Application.ApplicationType.Android,
+                isTouch = InputProfile.detect() == InputProfile.Touch,
                 dpToPx = Fonts::px,
                 labelLineHeight = Fonts.label.lineHeight,
                 tableLabelScale = SeatLabelDrawer::tableLabelScale,
@@ -199,10 +198,11 @@ data class TableLayout(
     val feltCenterY: Float,
     val metrics: PlayerAreaLayout.Metrics,
     /**
-     * The human seat's own metrics. On a landscape Android window the bottom
-     * gutter is a whole label band that only the human needs, so it is spent
-     * on taller human tiles (see [compute]); every anchor above the row stays
-     * where it was. Equal to [metrics] wherever the row did not grow.
+     * The human seat's own metrics. On a landscape touch window (Android, iOS,
+     * or mobile Web) the bottom gutter is a whole label band that only the
+     * human needs, so it is spent on taller human tiles (see [compute]); every
+     * anchor above the row stays where it was. Equal to [metrics] wherever the
+     * row did not grow.
      */
     val humanMetrics: PlayerAreaLayout.Metrics,
     /**
@@ -290,10 +290,10 @@ data class TableLayout(
             val rowGap = handH * config.rowGapFraction
             val drawnGap = handW * 0.55f
 
-            val isAndroid = env.isAndroid
+            val isTouch = env.isTouch
             val safe = viewport.safeInsets
             val baseSide = handH * 0.55f + shortSide * 0.045f
-            val minGutter = if (isAndroid) {
+            val minGutter = if (isTouch) {
                 max(handH * 1.05f, shortSide * 0.09f)
             } else {
                 handH * 0.05f + shortSide * 0.045f
@@ -435,15 +435,15 @@ data class TableLayout(
             val sideMetrics = metrics.copy(maxDiscardRows = sideMaxDiscardRows)
 
             // ── The human row spends the bottom gutter on tiles, not on the label ──
-            // On a landscape Android window the bottom gutter is a full label band
-            // (`minGutter` ≈ 1.05 × handH) that the other three seats never need: their
-            // labels sit in side gutters, and a landscape side gutter is as wide as the
-            // screen is tall. The human's label floats above the row instead
-            // ([humanLabelAbove]), which leaves the strip below the row as a small edge
-            // cushion (or the system bar itself) the tiles can fill. The row never
-            // crosses its old **inner** edge,
-            // so the river, the claim row, the HINT chip, the wall marker and every
-            // opponent row keep the geometry they had.
+            // On a landscape touch window (Android, iOS, or mobile Web) the bottom
+            // gutter is a full label band (`minGutter` ≈ 1.05 × handH) that the other
+            // three seats never need: their labels sit in side gutters, and a landscape
+            // side gutter is as wide as the screen is tall. The human's label floats
+            // above the row instead ([humanLabelAbove]), which leaves the strip below
+            // the row as a small edge cushion (or the system bar itself) the tiles can
+            // fill. The row never crosses its old **inner** edge, so the river, the
+            // claim row, the HINT chip, the wall marker and every opponent row keep the
+            // geometry they had.
             val humanRowTopY = edgeInsetBottom + handH * 0.5f
             // A permanent system strip at the bottom (the navigation bar, a caption
             // bar) is itself the margin: the tiles may sit right on top of it, and a
@@ -452,7 +452,7 @@ data class TableLayout(
             // right), the screen edge is the real outer edge, so keep the cushion.
             val humanCushion = if (safe.bottom > 0f) 0f else shortSide * 0.03f
             val humanOuterY = safe.bottom + bottomReserve + humanCushion
-            val humanFillsGutter = isAndroid && screenW > screenH
+            val humanFillsGutter = isTouch && screenW > screenH
             // The human row lives in the band between the two side hands, exactly as
             // seat placement measures it; its height is capped there so the base
             // thirteen-tile hand never has to fit-scale. Claimed melds still do.

@@ -1,6 +1,5 @@
 package inego.zungjunggame.render.ui
 
-import com.badlogic.gdx.Application
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
@@ -8,6 +7,7 @@ import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.utils.Disposable
+import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.tiles.TileEasing
 import inego.zungjunggame.ui.Rect
@@ -19,7 +19,7 @@ import kotlin.math.max
  *
  * - **Side-by-side** (desktop landscape): fixed left column with [list], content
  *   region on the right ([contentLeft]…[contentH]).
- * - **Compact** (Android always; desktop portrait): full-width content; TOC is a
+ * - **Compact** (touch devices always; desktop portrait): full-width content; TOC is a
  *   sliding left drawer with an edge **pull tab** (same interaction as Reference).
  *
  * Owns layout, drawer animation, pull-tab drag, [ScrollableItemList] hit
@@ -662,7 +662,7 @@ class TocBrowserColumn : Disposable {
     }
 
     private fun isCompactMode(screenW: Float, screenH: Float): Boolean {
-        return Gdx.app.type == Application.ApplicationType.Android || screenH > screenW
+        return InputProfile.detect() == InputProfile.Touch || screenH > screenW
     }
 
     override fun dispose() {
