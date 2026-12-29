@@ -10,6 +10,7 @@ dependency's versions in the Web build:
   com/github/xpenatan/gdx/teavm/backends/web/WebNet.java
   com/github/xpenatan/gdx/teavm/backends/web/assetloader/AssetDownloadImpl.java
   com/github/xpenatan/gdx/teavm/backends/web/dom/impl/WebWindow.java
+  emu/com/badlogic/gdx/graphics/g2d/freetype/FreeType.java
 
 They have been modified for this project; the changes are recorded in the
 repository history. Upstream @author tags are retained in the source files.

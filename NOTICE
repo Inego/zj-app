@@ -81,6 +81,7 @@ gdx-teavm — xpenatan
     com/github/xpenatan/gdx/teavm/backends/web/WebNet.java
     com/github/xpenatan/gdx/teavm/backends/web/assetloader/AssetDownloadImpl.java
     com/github/xpenatan/gdx/teavm/backends/web/dom/impl/WebWindow.java
+    emu/com/badlogic/gdx/graphics/g2d/freetype/FreeType.java
   Licence: Apache License 2.0.
   https://github.com/xpenatan/gdx-teavm
   Full text: third_party/gdx-teavm/LICENSE
