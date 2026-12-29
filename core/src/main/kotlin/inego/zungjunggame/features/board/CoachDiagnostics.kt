@@ -55,8 +55,9 @@ object CoachDiagnostics {
             }
             is RecommendationTradeoff.HigherScoringUpside -> {
                 val target = tradeoff.payoff
-                line("Higher-scoring upside over " + tradeoff.alternatives.joinToString { it.label() } +
-                    ": target=${target.combo.label()}" +
+                val over = if (tradeoff.alternatives.isEmpty()) "" else
+                    " over " + tradeoff.alternatives.joinToString { it.label() }
+                line("Higher-scoring upside$over: target=${target.combo.label()}" +
                     (target.percent?.let { " modelEstimate=${formatChancePercent(it)}" }.orEmpty()))
             }
             null -> Unit

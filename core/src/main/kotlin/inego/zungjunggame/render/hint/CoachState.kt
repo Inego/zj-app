@@ -311,12 +311,13 @@ internal sealed interface RecommendationTradeoff {
     ) : RecommendationTradeoff
 
     /**
-     * Recommendation declines a higher-win-rate alternative for a higher-scoring payoff
-     * whose score exceeds the recommendation's leading (mode) combo.
+     * Recommendation has a higher-scoring payoff above its leading (mode) combo —
+     * either dominating the mode in expected winning points (>= 2x) on its own, or
+     * justifying declining a faster, higher-win-rate alternative.
      */
     data class HigherScoringUpside(
-        val alternatives: Set<Choice>,
         val payoff: ScoringChance,
+        val alternatives: Set<Choice> = emptySet(),
     ) : RecommendationTradeoff
 }
 
@@ -390,16 +391,32 @@ internal fun StudyState.recommendationTradeoff(coach: NeuralCoachDetails?): Reco
         return RecommendationTradeoff.ReadySacrifice(ready, payoff, threat)
     }
 
-    if (!neural || coach?.forecast == null) return null
+    val forecast = coach?.forecast?.takeIf { neural } ?: return null
+    val recAction = forecast.actions[rec] ?: return null
+    val win = recAction.outcomes?.win ?: return null
+    val leading = recAction.combosGivenWin.entries.firstOrNull { it.key.ids.isNotEmpty() } ?: return null
+    val leadingEv = leading.value * leading.key.score
+
+    val evDominant = recAction.combosGivenWin.entries
+        .filter { (combo, share) ->
+            share >= 5 && combo.ids.isNotEmpty() && combo.score > leading.key.score &&
+                win * share / 100 >= MIN_FORECAST_PERCENT &&
+                share * combo.score >= 2.0 * leadingEv
+        }
+        .maxByOrNull { (combo, share) -> share * (combo.score - leading.key.score) }
+        ?.let { ScoringChance(it.key, win * it.value / 100) }
+    if (evDominant != null) {
+        return RecommendationTradeoff.HigherScoringUpside(evDominant)
+    }
+
     val faster = previews.keys.filterTo(linkedSetOf()) { choice ->
         choice != rec && compareFasterAlternative(coach, rec, choice) == ReadyComparison.HigherReturn
     }
     if (faster.isEmpty()) return null
-    val leading = coach.scoringForecasts(rec).firstOrNull()?.combo
     val payoff = higherScoringPayoff(coach, faster)
-        ?.takeIf { leading == null || it.combo.score > leading.score }
+        ?.takeIf { it.combo.score > leading.key.score }
         ?: return null
-    return RecommendationTradeoff.HigherScoringUpside(faster, payoff)
+    return RecommendationTradeoff.HigherScoringUpside(payoff, faster)
 }
 
 internal fun List<HandScoreComponent>.combo(score: Int) = WinningCombo(
