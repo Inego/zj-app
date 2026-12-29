@@ -5,12 +5,13 @@ import inego.zungjunggame.engine.*
 import inego.zungjunggame.engines.nn.NnCoachEvaluation
 import inego.zungjunggame.engines.nn.WinningCombo
 import inego.zungjunggame.engines.nn.actionIndex
+import inego.zungjunggame.render.hint.RecommendationTradeoff
 import inego.zungjunggame.render.hint.StudyOverlay
 import inego.zungjunggame.render.hint.TableHintState
 import inego.zungjunggame.render.hint.formatChancePercent
 import inego.zungjunggame.render.hint.expectedWinningTilesInWall
 import inego.zungjunggame.render.hint.goal
-import inego.zungjunggame.render.hint.readyHandSacrifice
+import inego.zungjunggame.render.hint.recommendationTradeoff
 import inego.zungjunggame.render.richtext.TileNotation
 import inego.zungjunggame.render.ui.HandsTableText
 import inego.zungjunggame.session.table.expandMelds
@@ -28,7 +29,6 @@ object CoachDiagnostics {
         val study = hints.study ?: return
         val rec = study.recommendation ?: return
         val coach = hints.coach
-        val ready = study.readyHandSacrifice(coach)
         val grades = StudyOverlay.optionGrades(hints)
         val player = state.currentPlayer
         val concealed = study.hand.indices.joinToString("") { TileNotation.token(it).repeat(study.hand[it]) }
@@ -43,8 +43,23 @@ object CoachDiagnostics {
             (if (state.decisionType == DecisionType.ReactToDiscard) " on=${TileNotation.token(state.lastDiscarded)}" else ""))
         line("summary=${StudyOverlay.summaryText(study, coach, rec, grades[rec])}")
         val goal = study.goal(coach)
-        if (ready.isNotEmpty()) {
-            line("Ready hand given up. " + ready.entries.joinToString { (move, reason) -> "${move.label()}=$reason" })
+        when (val tradeoff = study.recommendationTradeoff(coach)) {
+            is RecommendationTradeoff.SkippedWin -> {
+                val target = tradeoff.payoff
+                line("Win skipped: ${tradeoff.winChoice.label()}" +
+                    (if (target != null) " target=${target.combo.label()}" +
+                        (target.percent?.let { " modelEstimate=${formatChancePercent(it)}" }.orEmpty()) else ""))
+            }
+            is RecommendationTradeoff.ReadySacrifice -> {
+                line("Ready hand given up. " + tradeoff.alternatives.entries.joinToString { (move, reason) -> "${move.label()}=$reason" })
+            }
+            is RecommendationTradeoff.HigherScoringUpside -> {
+                val target = tradeoff.payoff
+                line("Higher-scoring upside over " + tradeoff.alternatives.joinToString { it.label() } +
+                    ": target=${target.combo.label()}" +
+                    (target.percent?.let { " modelEstimate=${formatChancePercent(it)}" }.orEmpty()))
+            }
+            null -> Unit
         }
         if (goal != null) {
             val share = goal.percent?.let(::formatChancePercent)

@@ -268,46 +268,138 @@ internal fun NeuralCoachDetails.foldThreat(rec: Choice, readyDiscards: Set<Choic
     }.maxByOrNull { it.percent }
 }
 
+private fun compareFasterAlternative(coach: NeuralCoachDetails?, rec: Choice, alt: Choice): ReadyComparison {
+    val forecast = coach?.forecast ?: return ReadyComparison.MissingOutcomes
+    val recOut = forecast.actions[rec]?.outcomes ?: return ReadyComparison.MissingOutcomes
+    val altOut = forecast.actions[alt]?.outcomes ?: return ReadyComparison.MissingOutcomes
+    if (altOut.win - recOut.win < 3) return ReadyComparison.WinDropBelowThreshold
+    val recRisk = rec.takeIf { it.kind == ChoiceKind.Discard }?.let { coach.dealInPercent[it.tile()] }
+    val altRisk = alt.takeIf { it.kind == ChoiceKind.Discard }?.let { coach.dealInPercent[it.tile()] }
+    if (altRisk != null && recRisk != null && reducesRisk(altRisk, recRisk)) return ReadyComparison.ImmediateDanger
+    if (altOut.largeLoss - recOut.largeLoss >= 2) return ReadyComparison.LargeLoss
+    if ((forecast.points(rec, alt) ?: 0.0) >= 1.5) return ReadyComparison.HigherReturn
+    return ReadyComparison.NoClearRiskReduction
+}
+
 internal fun StudyState.readyHandSacrifice(coach: NeuralCoachDetails?): Map<Choice, ReadyComparison> {
     val rec = recommendation?.takeIf { it.kind == ChoiceKind.Discard } ?: return emptyMap()
     if (!neural || previews[rec]?.shanten?.let { it > 0 } != true) return emptyMap()
-    val recRisk = coach?.dealInPercent?.get(rec.tile())
-    val outcomes = coach?.forecast?.actions
-    val recOut = outcomes?.get(rec)?.outcomes
     return previews.filter { (choice, preview) ->
         choice.kind == ChoiceKind.Discard && preview.shanten == 0 && preview.unseen > 0
-    }.mapValues { (choice, _) ->
-        val risk = coach?.dealInPercent?.get(choice.tile())
-        val out = outcomes?.get(choice)?.outcomes
-        when {
-            recOut == null || out == null -> ReadyComparison.MissingOutcomes
-            out.win - recOut.win < 3 -> ReadyComparison.WinDropBelowThreshold
-            risk != null && recRisk != null && reducesRisk(risk, recRisk) -> ReadyComparison.ImmediateDanger
-            out.largeLoss - recOut.largeLoss >= 2 -> ReadyComparison.LargeLoss
-            (coach.forecast.points(rec, choice) ?: 0.0) >= 1.5 -> ReadyComparison.HigherReturn
-            else -> ReadyComparison.NoClearRiskReduction
-        }
-    }
+    }.mapValues { (choice, _) -> compareFasterAlternative(coach, rec, choice) }
 }
 
-/** Name a possible payoff only when it beats the leading forecast for each ready choice and improves
- * both its share among wins and its overall chance despite the lower win rate. */
-internal data class ScoringChance(val combo: WinningCombo, val percent: Double)
+/** A higher-scoring payoff that justifies declining faster or immediate alternatives. */
+internal data class ScoringChance(val combo: WinningCombo, val percent: Double?)
 
-internal fun StudyState.higherScoringCombo(forecast: DecisionForecast, ready: Set<Choice>): ScoringChance? {
-    val rec = forecast.actions[recommendation] ?: return null
-    val win = rec.outcomes?.win ?: return null
-    val readyScore = ready.maxOfOrNull { choice ->
-        forecast.actions[choice]?.combosGivenWin?.keys?.firstOrNull { it.ids.isNotEmpty() }?.score ?: return null
+internal const val MIN_FORECAST_PERCENT = 0.5
+
+/** Why the recommendation declines a faster, safer, or immediate alternative. */
+internal sealed interface RecommendationTradeoff {
+    /** Recommendation skips a legal Hu win to aim for a higher score. */
+    data class SkippedWin(
+        val winChoice: Choice,
+        val winDetails: HandScoreDetails,
+        val payoff: ScoringChance?,
+    ) : RecommendationTradeoff
+
+    /** Recommendation breaks a live ready hand (for defense or higher return). */
+    data class ReadySacrifice(
+        val alternatives: Map<Choice, ReadyComparison>,
+        val payoff: ScoringChance?,
+        val foldThreat: OpponentWait?,
+    ) : RecommendationTradeoff
+
+    /**
+     * Recommendation declines a higher-win-rate alternative for a higher-scoring payoff
+     * whose score exceeds the recommendation's leading (mode) combo.
+     */
+    data class HigherScoringUpside(
+        val alternatives: Set<Choice>,
+        val payoff: ScoringChance,
+    ) : RecommendationTradeoff
+}
+
+/**
+ * Pick the strongest higher-scoring payoff that justifies declining [baseline] alternatives.
+ *
+ * Terminal wins (`Hu`) contribute their exact score and 0% chance of any higher combo.
+ * Non-terminal alternatives contribute their leading named score and predicted share/win
+ * rate, so the payoff must improve both conditional share (+3pp) and overall probability.
+ * Qualifying combos (at least 5% of wins and [minPercent] overall) are ranked by expected
+ * score gain above the highest baseline score.
+ */
+internal fun StudyState.higherScoringPayoff(
+    coach: NeuralCoachDetails?,
+    baseline: Set<Choice>,
+    minPercent: Double = MIN_FORECAST_PERCENT,
+): ScoringChance? {
+    val recChoice = recommendation ?: return null
+    if (baseline.isEmpty()) return null
+    val forecast = coach?.forecast
+    val baselineScore = baseline.maxOfOrNull { choice ->
+        previews[choice]?.win?.totalScore
+            ?: forecast?.actions?.get(choice)?.combosGivenWin?.keys?.firstOrNull { it.ids.isNotEmpty() }?.score
+            ?: return null
     } ?: return null
-    return rec.combosGivenWin.entries.firstOrNull { (combo, share) ->
-        share >= 5 && combo.score > readyScore && combo.ids.isNotEmpty() &&
-            ready.all { choice ->
-                val alt = forecast.actions.getValue(choice)
-                val other = alt.combosGivenWin[combo] ?: return@all false
-                share - other >= 3 && win * share > (alt.outcomes?.win ?: return@all false) * other
-            }
-    }?.let { ScoringChance(it.key, win * it.value / 100) }
+
+    if (forecast == null) {
+        val wait = previews[recChoice]?.waits
+            ?.filter { it.score > baselineScore && it.unseen > 0 }
+            ?.maxByOrNull { it.score }
+            ?: return null
+        return ScoringChance(wait.components.combo(wait.score), percent = null)
+    }
+
+    val rec = forecast.actions[recChoice] ?: return null
+    val win = rec.outcomes?.win ?: return null
+    return rec.combosGivenWin.entries
+        .filter { (combo, share) ->
+            share >= 5 && combo.ids.isNotEmpty() && combo.score > baselineScore &&
+                win * share / 100 >= minPercent &&
+                baseline.all { choice ->
+                    if (previews[choice]?.win != null) return@all true
+                    val alt = forecast.actions[choice] ?: return@all false
+                    val other = alt.combosGivenWin[combo] ?: return@all false
+                    share - other >= 3 && win * share > (alt.outcomes?.win ?: return@all false) * other
+                }
+        }
+        .maxByOrNull { (combo, share) -> share * (combo.score - baselineScore) }
+        ?.let { ScoringChance(it.key, win * it.value / 100) }
+}
+
+internal fun StudyState.recommendationTradeoff(coach: NeuralCoachDetails?): RecommendationTradeoff? {
+    val rec = recommendation ?: return null
+    if (previews[rec]?.win != null) return null
+
+    previews.entries.firstNotNullOfOrNull { (choice, preview) -> preview.win?.let { choice to it } }
+        ?.let { (winChoice, winDetails) ->
+            return RecommendationTradeoff.SkippedWin(
+                winChoice = winChoice,
+                winDetails = winDetails,
+                payoff = higherScoringPayoff(coach, setOf(winChoice)),
+            )
+        }
+
+    val ready = readyHandSacrifice(coach)
+    if (ready.isNotEmpty()) {
+        val payoff = if (ready.values.all { it == ReadyComparison.HigherReturn }) {
+            higherScoringPayoff(coach, ready.keys)
+        } else null
+        val threat = if (ready.values.all { it.defensive }) coach?.foldThreat(rec, ready.keys) else null
+        return RecommendationTradeoff.ReadySacrifice(ready, payoff, threat)
+    }
+
+    if (!neural || coach?.forecast == null) return null
+    val faster = previews.keys.filterTo(linkedSetOf()) { choice ->
+        choice != rec && compareFasterAlternative(coach, rec, choice) == ReadyComparison.HigherReturn
+    }
+    if (faster.isEmpty()) return null
+    val leading = coach.scoringForecasts(rec).firstOrNull()?.combo
+    val payoff = higherScoringPayoff(coach, faster)
+        ?.takeIf { leading == null || it.combo.score > leading.score }
+        ?: return null
+    return RecommendationTradeoff.HigherScoringUpside(faster, payoff)
 }
 
 internal fun List<HandScoreComponent>.combo(score: Int) = WinningCombo(
