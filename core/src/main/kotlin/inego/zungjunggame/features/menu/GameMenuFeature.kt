@@ -89,6 +89,7 @@ object GameMenuActions : RouteActions {
     const val ABOUT = "menu.about"
     const val LANGUAGE = "menu.language"
     const val SETTINGS = "menu.settings"
+    const val TOGGLE_FULLSCREEN = "menu.toggleFullscreen"
     const val NEW_GAME = "menu.newGame"
     const val CONTINUE = "menu.continue"
     const val PLAY_AGAINST_BOTS = "menu.playAgainstBots"
@@ -117,6 +118,7 @@ object GameMenuActions : RouteActions {
         GameMenuOverlay.Action.About -> ABOUT
         GameMenuOverlay.Action.OpenLanguage -> LANGUAGE
         GameMenuOverlay.Action.Settings -> SETTINGS
+        GameMenuOverlay.Action.ToggleFullscreen -> TOGGLE_FULLSCREEN
         GameMenuOverlay.Action.NewGame -> NEW_GAME
         GameMenuOverlay.Action.Continue -> CONTINUE
         GameMenuOverlay.Action.PlayAgainstBots -> PLAY_AGAINST_BOTS
@@ -153,6 +155,7 @@ object GameMenuActions : RouteActions {
         ABOUT -> Intent.OpenReference(ReferenceCatalog.ABOUT_PAGE_ID)
         LANGUAGE -> Intent.PushRoute(Route.Modal(RouteIds.LANGUAGE_PICKER))
         SETTINGS -> Intent.PushRoute(Route.Modal(RouteIds.SETTINGS))
+        TOGGLE_FULLSCREEN -> Intent.ToggleFullscreen
         NEW_GAME -> Intent.NewGame
         // Only the local play menu draws the row: the board context is a layer to
         // push over it. The chrome card's ✕ handles the live-board case instead.

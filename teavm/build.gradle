@@ -285,12 +285,34 @@ tasks.register('copyTeavmWebExtras') {
         text = injectTeavmHostedCredit(text)
         // Mobile browsers otherwise lay the page out at ~980 CSS px and shrink
         // the canvas to fit. Desktop windows are already device-width, so this
-        // does not change a PC session. Leave the boot <script> alone: its CSP
-        // hash is pinned.
+        // does not change a PC session. `viewport-fit=cover` lets landscape
+        // fullscreen and installed PWA sessions paint behind display cutouts
+        // while CSS `env(safe-area-inset-*)` feeds `SafeArea`. Leave the boot
+        // <script> alone: its CSP hash is pinned.
+        def viewportTag = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
         if (!text.contains('name="viewport"')) {
           text = text.replaceFirst(
             /(?m)^(\s*)<\/head>/,
-            '        <meta name="viewport" content="width=device-width, initial-scale=1">\n$1</head>'
+            "        ${viewportTag}\n\$1</head>"
+          )
+        } else if (!text.contains('viewport-fit=cover')) {
+          text = text.replaceFirst(
+            /<meta name="viewport"[^>]*>/,
+            viewportTag
+          )
+        }
+        // PWA manifest & home-screen chrome (Android Chrome "Install app" and
+        // iOS Safari "Add to Home Screen"). Leave the boot <script> alone.
+        if (!text.contains('rel="manifest"')) {
+          text = text.replaceFirst(
+            /(?m)^(\s*)<\/head>/,
+            '        <meta name="theme-color" content="#1f6b47">\n' +
+            '        <meta name="mobile-web-app-capable" content="yes">\n' +
+            '        <meta name="apple-mobile-web-app-capable" content="yes">\n' +
+            '        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n' +
+            '        <link rel="manifest" href="manifest.webmanifest">\n' +
+            '        <link rel="apple-touch-icon" href="apple-touch-icon.png">\n' +
+            '$1</head>'
           )
         }
         // 100vh is the large viewport (address bar hidden). The canvas is sized
@@ -298,9 +320,24 @@ tasks.register('copyTeavmWebExtras') {
         // leftover paints black bands and clips the bottom of the table.
         // 100dvh is the visible viewport. On a desktop window dvh and vh are
         // the same length. display:block drops the inline-canvas baseline gap,
-        // which otherwise shoves the canvas up by a couple of pixels. These
-        // rules follow the template's, so they win. Leave the boot <script>
-        // alone: its CSP hash is pinned.
+        // which otherwise shoves the canvas up by a couple of pixels. Felt
+        // green background matches Android `styles.xml` during transitions, and
+        // `--zj-sa*` expose `env(safe-area-inset-*)` to `NativeWebDisplay`.
+        // These rules follow the template's, so they win. Leave the boot
+        // <script> alone: its CSP hash is pinned.
+        if (!text.contains('--zj-sat')) {
+          text = text.replaceFirst(
+            /(?m)^(\s*)<\/style>/,
+            '            :root {\n' +
+            '                --zj-sat: env(safe-area-inset-top, 0px);\n' +
+            '                --zj-sar: env(safe-area-inset-right, 0px);\n' +
+            '                --zj-sab: env(safe-area-inset-bottom, 0px);\n' +
+            '                --zj-sal: env(safe-area-inset-left, 0px);\n' +
+            '            }\n' +
+            '            body { background: #1f6b47; }\n' +
+            '$1</style>'
+          )
+        }
         if (!text.contains('height: 100dvh')) {
           text = text.replaceFirst(
             /(?m)^(\s*)<\/style>/,

@@ -41,6 +41,8 @@ class TeaLauncher {
             // Sampled once, before Main reads InputProfile. A finger gets the
             // touch profile (tile magnifier, empty-felt menu). A mouse stays desktop.
             InputProfile.webCoarsePointer = NativePrimaryPointer.isCoarse()
+            // Browser Fullscreen API toggle and CSS env(safe-area-inset-*) → SafeArea.
+            WebDisplayFullscreen.install()
             // The mail deep link, if the page opened with one.
             DeepLink.publish(NativeApiConfig.consumeDeepLinkFragment())
 

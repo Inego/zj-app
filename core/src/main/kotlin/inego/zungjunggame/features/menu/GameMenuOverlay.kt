@@ -13,6 +13,7 @@ import inego.zungjunggame.i18n.L10n
 import inego.zungjunggame.i18n.LocaleController
 import inego.zungjunggame.input.InputProfile
 import inego.zungjunggame.net.MatchHistoryFormat
+import inego.zungjunggame.platform.DisplayFullscreen
 import inego.zungjunggame.render.FeltStamps
 import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
@@ -270,6 +271,8 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
         OpenLanguage,
         /** Open the Settings panel (display preferences, not game rules). */
         Settings,
+        /** Enter or leave browser fullscreen mode (Web only, when supported and not already standalone). */
+        ToggleFullscreen,
         NewGame,
         /** Resume a parked local game (local-game menu). */
         Continue,
@@ -1338,6 +1341,10 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
             /** Whether this build has the reverse-generation backend installed. */
             showPatternPractice: Boolean =
                 inego.zungjunggame.practice.ReverseBackendProvider.enabled,
+            /** Whether the running platform offers a UI Fullscreen toggle (Web tabs). */
+            showFullscreen: Boolean = DisplayFullscreen.isSupported(),
+            /** Live fullscreen state used to choose the toggle row's label. */
+            isFullscreen: Boolean = DisplayFullscreen.isActive(),
         ): List<MenuItem> = buildList {
             when (context) {
                 MenuContext.Root -> {
@@ -1351,7 +1358,7 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                     if (showPatternPractice) {
                         add(MenuItem(Action.PatternPractice, L10n.get("menu.pattern_practice")))
                     }
-                    addSharedUtilityRows()
+                    addSharedUtilityRows(showFullscreen, isFullscreen)
                     add(MenuItem(Action.About, L10n.get("menu.about")))
                     if (showExit) {
                         add(MenuItem(Action.Exit, L10n.get("menu.exit")))
@@ -1363,7 +1370,7 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                     }
                     addScoreTableRow(showScoreTable)
                     add(MenuItem(Action.NewGame, L10n.get("menu.new_game")))
-                    addSharedUtilityRows()
+                    addSharedUtilityRows(showFullscreen, isFullscreen)
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }
                 MenuContext.OnlinePlay -> {
@@ -1371,23 +1378,26 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                     if (showForfeit) {
                         add(MenuItem(Action.Forfeit, L10n.get("menu.forfeit")))
                     }
-                    addSharedUtilityRows()
+                    addSharedUtilityRows(showFullscreen, isFullscreen)
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }
                 MenuContext.Tutorial -> {
-                    addSharedUtilityRows()
+                    addSharedUtilityRows(showFullscreen, isFullscreen)
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }
                 MenuContext.Practice -> {
                     add(MenuItem(Action.NewDeal, L10n.get("practice.new_deal")))
                     add(MenuItem(Action.PatternPractice, L10n.get("practice.change_patterns")))
-                    addSharedUtilityRows()
+                    addSharedUtilityRows(showFullscreen, isFullscreen)
                     add(MenuItem(Action.ExitToMainMenu, L10n.get("menu.exit_to_main_menu")))
                 }
             }
         }
 
-        private fun MutableList<MenuItem>.addSharedUtilityRows() {
+        private fun MutableList<MenuItem>.addSharedUtilityRows(
+            showFullscreen: Boolean = false,
+            isFullscreen: Boolean = false,
+        ) {
             add(MenuItem(Action.Reference, L10n.get("menu.reference")))
             add(
                 MenuItem(
@@ -1396,6 +1406,10 @@ class GameMenuOverlay : Disposable, GestureSurface<GameMenuVerdict> {
                 ),
             )
             add(MenuItem(Action.Settings, L10n.get("menu.settings")))
+            if (showFullscreen) {
+                val key = if (isFullscreen) "menu.exit_fullscreen" else "menu.fullscreen"
+                add(MenuItem(Action.ToggleFullscreen, L10n.get(key)))
+            }
         }
 
         private fun iconFor(action: Action): Texture? = when (action) {

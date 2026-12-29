@@ -16,6 +16,7 @@ import inego.zungjunggame.i18n.LanguagePack
 import inego.zungjunggame.persist.AppLocaleKey
 import inego.zungjunggame.persist.resolveStartupLocale
 import inego.zungjunggame.platform.ColdStartGate
+import inego.zungjunggame.platform.DisplayFullscreen
 import inego.zungjunggame.render.TableFelt
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.state.DefaultStateStore
@@ -232,10 +233,12 @@ class Main : ApplicationAdapter() {
     }
 
     private fun toggleFullscreen() {
-        if (Gdx.graphics.isFullscreen) {
-            Gdx.graphics.setWindowedMode(windowedWidth, windowedHeight)
-        } else {
-            Gdx.graphics.setFullscreenMode(Gdx.graphics.displayMode)
+        DisplayFullscreen.toggle {
+            if (Gdx.graphics.isFullscreen) {
+                Gdx.graphics.setWindowedMode(windowedWidth, windowedHeight)
+            } else {
+                Gdx.graphics.setFullscreenMode(Gdx.graphics.displayMode)
+            }
         }
     }
 

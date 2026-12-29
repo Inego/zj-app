@@ -27,6 +27,8 @@ file listed below; they are outputs.
 | `lwjgl3/icons/logo.png`, `.ico`, `.icns` | Desktop (jpackage: Win + Mac) |
 | `lwjgl3/src/main/resources/icon{16,32,64,128}.png` | Desktop window / taskbar icon |
 | `teavm/webapp/favicon.ico` | Wasm browser tab |
+| `teavm/webapp/apple-touch-icon.png` | iOS Safari home-screen icon (180×180) |
+| `teavm/webapp/icon-192.png`, `icon-512.png`, `icon-512-maskable.png` | Web App Manifest (PWA) icons |
 | `android/res/drawable-nodpi/ic_splash.png` | Android cold-start splash |
 | `android/res/mipmap-*/ic_launcher_foreground.webp` | Adaptive launcher icon |
 | `android/res/mipmap-*/ic_launcher_monochrome.webp` | Themed icon (Android 13+) |

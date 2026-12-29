@@ -217,7 +217,8 @@ def _drop_shadow(silhouette: Image.Image, size: int, blur: float,
     return out
 
 
-def make_plate(size: int, shape: str, tile: Image.Image, ss: int = 4) -> Image.Image:
+def make_plate(size: int, shape: str, tile: Image.Image, ss: int = 4,
+               fill_override: float | None = None) -> Image.Image:
     """A felt board with a grid, the tile on top, both with soft drop shadows."""
     big = size * ss
 
@@ -245,7 +246,10 @@ def make_plate(size: int, shape: str, tile: Image.Image, ss: int = 4) -> Image.I
     # The tile is sized against the plate, not the canvas, so the same source
     # art sits identically on both plate shapes.
     plate_px = round(size * (1 - 2 * PLATE_INSET[shape]))
-    fill = FILL_PLAYSTORE if shape == "full" else FILL_PLATE
+    if fill_override is not None:
+        fill = fill_override
+    else:
+        fill = FILL_PLAYSTORE if shape == "full" else FILL_PLATE
     # Pick the fill BEFORE rounding. Written as
     # `round(plate_px * A if cond else plate_px * B)`, the conditional binds
     # looser than `round`, so it evaluates as `round(plate_px * A if cond else
@@ -372,11 +376,27 @@ def write_bytes(data: bytes, path: Path, note: str) -> None:
 
 # --- main ----------------------------------------------------------------
 
+def write_wasm_icons(tile: Image.Image, include_favicon: bool = True) -> None:
+    """Emit the Wasm browser favicon and PWA / iOS home-screen icons."""
+    print("wasm")
+    web_dir = REPO / "teavm" / "webapp"
+    if include_favicon:
+        write_bytes(make_ico({s: place(tile, s, FILL_FAVICON) for s in FAVICON_SIZES}),
+                    web_dir / "favicon.ico", f"{len(FAVICON_SIZES)} sizes")
+    write_png(make_plate(180, "full", tile), web_dir / "apple-touch-icon.png")
+    write_png(make_plate(192, "full", tile), web_dir / "icon-192.png")
+    write_png(make_plate(512, "full", tile), web_dir / "icon-512.png")
+    write_png(make_plate(512, "full", tile, fill_override=FILL_ADAPTIVE),
+              web_dir / "icon-512-maskable.png")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", required=True, type=Path,
                     help="the rendered tile this icon set is built from")
+    ap.add_argument("--wasm-pwa-only", action="store_true",
+                    help="only generate the Wasm PWA PNG icons (leave other targets untouched)")
     args = ap.parse_args()
 
     src: Path = args.source.resolve()
@@ -386,6 +406,10 @@ def main() -> int:
     tile = load_tile(src)
     print(f"source : {src}")
     print(f"tile   : {tile.width}x{tile.height} (aspect {tile.width / tile.height:.4f})")
+
+    if args.wasm_pwa_only:
+        write_wasm_icons(tile, include_favicon=False)
+        return 0
 
     # Master: desktop framing at full icns resolution, so the .icns is a copy
     # rather than an upscale of an already-upscaled master.
@@ -410,9 +434,7 @@ def main() -> int:
         write_png(place(tile, size, FILL_DESKTOP), win_dir / f"icon{size}.png")
 
     # --- Wasm ------------------------------------------------------------
-    print("wasm")
-    write_bytes(make_ico({s: place(tile, s, FILL_FAVICON) for s in FAVICON_SIZES}),
-                REPO / "teavm" / "webapp" / "favicon.ico", f"{len(FAVICON_SIZES)} sizes")
+    write_wasm_icons(tile, include_favicon=True)
 
     # --- Android ---------------------------------------------------------
     print("android")
