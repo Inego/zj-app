@@ -496,6 +496,41 @@ class AppRuntime internal constructor(
     }
 
     /**
+     * Re-lays out and repaints the current scene into the backbuffer without
+     * advancing time, consuming input, stepping bots, or playing sounds.
+     *
+     * Used by the desktop multi-locale screenshot hotkey to capture all target
+     * locales at the exact same frozen instant (preserving hover popups, turn
+     * clocks, and mid-hand state).
+     */
+    fun renderFrozenFrame() {
+        val screenW = viewport.worldWidth
+        val screenH = viewport.worldHeight
+        if (shouldSkipPaint(screenW, screenH)) return
+        camera.update()
+        val pointerPresent = inputProfile.usesHover || rawInput.isTouched
+        val pointerX = if (pointerPresent) rawInput.touchX() else Float.NaN
+        val pointerY = if (pointerPresent) rawInput.touchY() else Float.NaN
+        val constraints = Constraints(
+            worldWidth = screenW,
+            worldHeight = screenH,
+            pointerX = pointerX,
+            pointerY = pointerY,
+            deltaSec = 0f,
+            pointers = rawInput.pointers,
+        )
+        val frame = sessionRegistry.frame()
+        val snap = frame.playHost.snapshot
+        PlayerLabels.setPlayerNames(
+            snap.playerNames.takeIf { it.isNotEmpty() }?.toTypedArray(),
+            snap.isBot.takeIf { it.isNotEmpty() }?.toBooleanArray(),
+        )
+        ScreenUtils.clear(TableFelt.R, TableFelt.G, TableFelt.B, TableFelt.A)
+        val paintFrames = componentHost.beginFrame(constraints, componentHost.assembleModel(null))
+        paint(paintFrames, screenW, screenH)
+    }
+
+    /**
      * One present per display blank while something is still moving, and none
      * while the picture is settled. Input and posted work wake a frame on
      * their own; this schedules the next one a coasting animation still needs.

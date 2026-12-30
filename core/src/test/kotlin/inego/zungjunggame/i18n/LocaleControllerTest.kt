@@ -1,5 +1,9 @@
 package inego.zungjunggame.i18n
 
+import inego.zungjunggame.persist.AppLocaleKey
+import inego.zungjunggame.state.DefaultStateStore
+import inego.zungjunggame.state.InMemoryStateBackend
+import inego.zungjunggame.state.StateSlot
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -56,6 +60,25 @@ class LocaleControllerTest {
         assertTrue(LanguagePack.openBytes(AppLocale.German.tag, pack(GERMAN)))
         assertEquals(AppLocale.German, LocaleController.current)
         assertEquals(GERMAN, L10n.get("menu.title"))
+    }
+
+    @Test
+    fun transientSwitchSkipsPersistenceAndLocaleBus() {
+        val store = DefaultStateStore(InMemoryStateBackend())
+        val slot = StateSlot(store, AppLocaleKey)
+        slot.set(AppLocale.English)
+        LocaleController.bootstrap(localeSlot = slot, locale = AppLocale.English)
+
+        val busEvents = mutableListOf<AppLocale>()
+        LocaleBus.addListener { busEvents += it }
+
+        assertTrue(LanguagePack.openBytes(AppLocale.Russian.tag, pack(SENTINEL)))
+        LocaleController.setLocaleTransient(AppLocale.Russian)
+
+        assertEquals(AppLocale.Russian, LocaleController.current)
+        assertEquals(SENTINEL, L10n.get("menu.title"))
+        assertEquals(AppLocale.English, slot.requireValue())
+        assertTrue(busEvents.isEmpty(), "Transient switch must not fire LocaleBus")
     }
 
     private fun pack(title: String): ByteArray {

@@ -162,10 +162,11 @@ fun main(args: Array<String>) {
     // desktop's Gdx-free store over the same folder the core file store uses.
     val windowStore = DefaultStateStore(DesktopFileStateBackend())
     val windowController = DesktopWindowController(StateSlot(windowStore, WindowStateKey))
+    val screenshotter = DesktopMultiLocaleScreenshotter()
 
     try {
         ZjLwjgl3Application(
-            DesktopLog.guard(windowController.wrap(Main())),
+            DesktopLog.guard(windowController.wrap(Main(onPostRender = screenshotter::onPostRender))),
             Lwjgl3ApplicationConfiguration().apply {
         setTitle("Zung Jung Mahjong")
         // Absolute so the `zj-state` preferences file sits in the same folder as

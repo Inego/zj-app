@@ -84,7 +84,14 @@ import inego.zungjunggame.ui.Scope
  * Desktop also restores window size / maximize / fullscreen across launches
  * (see lwjgl3 [DesktopWindowController]).
  */
-class Main : ApplicationAdapter() {
+class Main(
+    /**
+     * Optional desktop-only post-render hook invoked once the app is ready and
+     * a frame has been painted into the backbuffer (before buffer swap).
+     * Receives a callback that repaints the current frozen scene on demand.
+     */
+    private val onPostRender: ((renderFrozenFrame: () -> Unit) -> Unit)? = null,
+) : ApplicationAdapter() {
     /** The process lifetime: it owns the GL shell and, through [AppGraph], every screen. */
     private val scope = Scope.root("app")
     private val camera = OrthographicCamera()
@@ -278,6 +285,7 @@ class Main : ApplicationAdapter() {
                 return
             }
             currentRuntime.renderFrame()
+            onPostRender?.invoke { currentRuntime.renderFrozenFrame() }
         } finally {
             // Drop system splash only after the first Ready frame has run (UI
             // draw attempted). Avoids icon → empty felt while fonts/tiles load.

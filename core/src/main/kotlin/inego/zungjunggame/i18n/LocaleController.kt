@@ -66,6 +66,25 @@ object LocaleController {
     }
 
     /**
+     * Temporarily switch language for an in-place render (such as desktop
+     * multi-locale screenshot capture) without persisting `ui.locale` or firing
+     * [LocaleBus] (which would push notification language updates to the server).
+     *
+     * Desktop/Android language packs are internal and open synchronously via
+     * [LanguagePack.ensure].
+     */
+    fun setLocaleTransient(locale: AppLocale) {
+        if (locale == current && L10n.isReady) {
+            return
+        }
+        cancelPending()
+        if (!LanguagePack.isOpen(locale.tag)) {
+            LanguagePack.ensure(locale.tag)
+        }
+        finish(locale, persist = false, bundleBase = null, notifyBus = false)
+    }
+
+    /**
      * Endonym (native self-name) for [locale] — used in the language picker
      * so the list stays recognizable in every UI language.
      */
@@ -126,6 +145,7 @@ object LocaleController {
         locale: AppLocale,
         persist: Boolean,
         bundleBase: FileHandle?,
+        notifyBus: Boolean = true,
     ) {
         val t0 = System.nanoTime()
         current = locale
@@ -148,7 +168,9 @@ object LocaleController {
         if (persist) {
             localeSlot?.set(locale)
         }
-        LocaleBus.fire(locale)
+        if (notifyBus) {
+            LocaleBus.fire(locale)
+        }
         Gdx.app?.log(
             "Locale",
             "locale=${locale.tag} reference=$refTag pack=${LanguagePack.openTag ?: "none"} " +
