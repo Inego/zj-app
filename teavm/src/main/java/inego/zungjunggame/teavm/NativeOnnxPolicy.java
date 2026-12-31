@@ -29,6 +29,9 @@ final class NativeOnnxPolicy {
     @JSBody(params = {"transport", "features", "mode", "callback"}, script = "transport.request(features, mode, callback);")
     static native void request(JSObject transport, JSObject features, String mode, Complete callback);
 
+    @JSBody(params = {"transport", "features", "batch", "callback"}, script = "transport.request(features, 'batch', callback, batch);")
+    static native void requestBatch(JSObject transport, JSObject features, int batch, Complete callback);
+
     @JSBody(params = {"outputs", "name"}, script = "return outputs[name] || null;")
     static native JSObject output(JSObject outputs, String name);
 

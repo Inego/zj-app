@@ -85,6 +85,15 @@ internal class DrawWall {
         if (includeDead) for (i in LIVE_WALL_DRAWABLE_SIZE until WALL_SIZE) visit(i)
     }
 
+    /** Undrawn live-wall indices directly drawable by [seat] (full live wall when shared, own quarter when personal). */
+    inline fun forEachSeatUndrawn(seat: Int, visit: (Int) -> Unit) {
+        if (mode == WallMode.SHARED) {
+            for (i in LIVE_WALL_DRAWABLE_SIZE - remaining until LIVE_WALL_DRAWABLE_SIZE) visit(i)
+        } else {
+            for (i in front[seat] until back[seat]) visit(i)
+        }
+    }
+
     fun sameFuture(other: DrawWall): Boolean {
         if (mode != other.mode || remaining != other.remaining) return false
         if (mode == WallMode.PERSONAL &&

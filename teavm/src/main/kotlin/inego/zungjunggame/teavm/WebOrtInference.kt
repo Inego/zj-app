@@ -34,6 +34,28 @@ internal class WebOrtInference private constructor(private val transport: JSObje
         }
     }
 
+    override fun requestBatch(features: FloatArray, batchSize: Int, done: (FloatArray?) -> Unit) {
+        if (batchSize <= 0) {
+            done(FloatArray(0))
+            return
+        }
+        val input = NativeOnnxPolicy.floats(features.size)
+        for (index in features.indices) NativeOnnxPolicy.set(input, index, features[index])
+        val expected = batchSize * NnInference.ACTIONS
+        NativeOnnxPolicy.requestBatch(transport, input, batchSize) { logits ->
+            BrowserFiber.enter {
+                if (!disposed) {
+                    val result = if (logits != null && NativeOnnxPolicy.length(logits) == expected) {
+                        floats(logits)
+                    } else {
+                        null
+                    }
+                    done(result)
+                }
+            }
+        }
+    }
+
     override fun requestCoach(features: FloatArray, done: (NnCoachEvaluation?) -> Unit) {
         submit(features, "coach", done) { outputs ->
             NnCoachEvaluation.read({ NativeOnnxPolicy.metadata(outputs, it) }) { name -> NativeOnnxPolicy.output(outputs, name)?.let(::floats) }

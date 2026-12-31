@@ -114,14 +114,15 @@ const ready = (async () => {
     return {session, metadata};
 })();
 
-self.onmessage = async ({data: {id, features, mode = 'policy'}}) => {
+self.onmessage = async ({data: {id, features, mode = 'policy', batch = 1}}) => {
     try {
         const {session, metadata} = await ready;
         const coaching = mode === 'coach';
-        const input = new ort.Tensor('float32', features, [1, 136, 34]);
+        const batchSize = mode === 'batch' ? ((batch | 0) || 1) : 1;
+        const input = new ort.Tensor('float32', features, [batchSize, 136, 34]);
         const outputs = await session.run({features: input}, coaching ? session.outputNames : policyOutputs);
         const {policy_logits} = outputs;
-        if (policy_logits.dims.length !== 2 || policy_logits.dims[0] !== 1 ||
+        if (policy_logits.dims.length !== 2 || policy_logits.dims[0] !== batchSize ||
             policy_logits.dims[1] !== 76 || policy_logits.type !== 'float32') {
             throw new Error('Invalid V3 policy output');
         }

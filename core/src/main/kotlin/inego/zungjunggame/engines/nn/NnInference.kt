@@ -115,8 +115,33 @@ interface NnInference : Disposable {
 
     fun infer(features: FloatArray): FloatArray? = null
 
+    /**
+     * Synchronous batched policy logits for [batchSize] packed `[B, CHANNELS, TILES]`
+     * inputs, returning a flat `FloatArray(batchSize * ACTIONS)` or null on failure.
+     */
+    fun inferBatch(features: FloatArray, batchSize: Int): FloatArray? {
+        if (batchSize <= 0) return FloatArray(0)
+        if (batchSize == 1) return infer(features)
+        val stride = CHANNELS * TILES
+        val out = FloatArray(batchSize * ACTIONS)
+        val single = FloatArray(stride)
+        for (b in 0 until batchSize) {
+            features.copyInto(single, 0, b * stride, (b + 1) * stride)
+            val logits = infer(single) ?: return null
+            logits.copyInto(out, b * ACTIONS)
+        }
+        return out
+    }
+
     /** Delivers one result on the game thread. Null means the runtime failed. */
     fun request(features: FloatArray, done: (FloatArray?) -> Unit) = done(infer(features))
+
+    /**
+     * Delivers batched policy logits (`batchSize * ACTIONS` floats) asynchronously
+     * without requiring a render frame wake. Null means the runtime failed.
+     */
+    fun requestBatch(features: FloatArray, batchSize: Int, done: (FloatArray?) -> Unit) =
+        done(inferBatch(features, batchSize))
 
     fun evaluateCoach(features: FloatArray): NnCoachEvaluation? =
         infer(features)?.let { NnCoachEvaluation(it) }

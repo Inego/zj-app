@@ -15,14 +15,24 @@ import java.nio.FloatBuffer
 class OrtCpuInference private constructor(
     private val environment: OrtEnvironment,
     private val session: OrtSession,
+    private val supportsDynamicBatch: Boolean,
     override val reportDecisionMicros: ((Long) -> Unit)?,
     private val decisionLog: DecisionLog?,
 ) : NnInference {
     override fun infer(features: FloatArray): FloatArray? =
-        run(features, POLICY) { it.floats(NnInference.LOGITS) }
+        run(features, INPUT_SHAPE, POLICY) { it.floats(NnInference.LOGITS) }
+
+    override fun inferBatch(features: FloatArray, batchSize: Int): FloatArray? {
+        if (batchSize <= 0) return FloatArray(0)
+        if (batchSize == 1 || !supportsDynamicBatch) return super.inferBatch(features, batchSize)
+        val shape = longArrayOf(batchSize.toLong(), NnInference.CHANNELS.toLong(), NnInference.TILES.toLong())
+        return run(features, shape, POLICY) { result ->
+            result.floats(NnInference.LOGITS)?.takeIf { it.size == batchSize * NnInference.ACTIONS }
+        }
+    }
 
     override fun evaluateCoach(features: FloatArray): NnCoachEvaluation? =
-        run(features, session.outputNames) { result ->
+        run(features, INPUT_SHAPE, session.outputNames) { result ->
             NnCoachEvaluation.read(session.metadata.customMetadata::get) { result.floats(it) }
         }
 
@@ -40,10 +50,10 @@ class OrtCpuInference private constructor(
     private val sessionLock = Any()
 
     private inline fun <T> run(
-        features: FloatArray, outputs: Set<String>, read: (OrtSession.Result) -> T,
+        features: FloatArray, shape: LongArray, outputs: Set<String>, read: (OrtSession.Result) -> T,
     ): T? = synchronized(sessionLock) {
         try {
-            OnnxTensor.createTensor(environment, FloatBuffer.wrap(features), INPUT_SHAPE).use { input ->
+            OnnxTensor.createTensor(environment, FloatBuffer.wrap(features), shape).use { input ->
                 session.run(mapOf(NnInference.FEATURES to input), outputs).use { read(it) }
             }
         } catch (error: Exception) {
@@ -153,6 +163,9 @@ class OrtCpuInference private constructor(
                 val threads = if (modelFile == "bundled.onnx" || modelFile == "v3-xl-coach-fp16w.onnx") bundledThreads else 1
                 val session = create(environment, asset.readBytes(), threads)
                 try {
+                    val inInfo = session.inputInfo[NnInference.FEATURES]?.info as? TensorInfo
+                    val outInfo = session.outputInfo[NnInference.LOGITS]?.info as? TensorInfo
+                    val dynamicBatch = inInfo?.shape?.firstOrNull() == -1L && outInfo?.shape?.firstOrNull() == -1L
                     Gdx.app.log("Neural policy", "Loaded $path with ONNX Runtime CPU")
                     val model = path.substringAfterLast('/')
                     val decisionLog = if (logDecisionTime && diagnosticsDir != null) {
@@ -164,7 +177,7 @@ class OrtCpuInference private constructor(
                             decisionLog?.append(model, micros)
                         }
                     } else null
-                    OrtCpuInference(environment, session, report, decisionLog)
+                    OrtCpuInference(environment, session, dynamicBatch, report, decisionLog)
                 } catch (error: Exception) {
                     session.close()
                     throw error

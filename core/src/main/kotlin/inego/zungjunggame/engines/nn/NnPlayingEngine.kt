@@ -54,13 +54,94 @@ class NnPlayingEngine(
     fun coachRank(state: GameState, choices: ChoiceList, evaluation: NnCoachEvaluation?): IntArray =
         rankLegal(evaluation?.policyLogits, actions(state, choices)) ?: fallbackRank(state, choices)
 
+    /**
+     * Synchronous batched deterministic selection for [count] decisions (`choices[i].size >= 2`).
+     * Writes the chosen choice index into `outIndices[0 until count]`.
+     */
+    fun selectIndicesBatch(
+        states: Array<GameState>,
+        choices: Array<ChoiceList>,
+        count: Int,
+        outIndices: IntArray,
+    ) {
+        if (count <= 0) return
+        val features = packBatchFeatures(states, choices, count)
+        val logits = if (asynchronous) null else runtime.inferBatch(features, count)
+        for (i in 0 until count) {
+            val act = actions(states[i], choices[i])
+            val best = rankLegalSlice(logits, i * NnInference.ACTIONS, act)
+                ?: fallback.rank(states[i], choices[i])
+            outIndices[i] = botIndex(states[i], choices[i], best)
+        }
+    }
+
+    /**
+     * Asynchronous batched deterministic selection for [count] decisions (`choices[i].size >= 2`).
+     * Invokes [done] with an `IntArray(count)` of chosen choice indices.
+     * Callers must keep `states[0 until count]` and `choices[0 until count]` unchanged until [done] fires.
+     */
+    fun requestSelectIndicesBatch(
+        states: Array<GameState>,
+        choices: Array<ChoiceList>,
+        count: Int,
+        done: (IntArray) -> Unit,
+    ) {
+        if (count <= 0) {
+            done(IntArray(0))
+            return
+        }
+        val features = packBatchFeatures(states, choices, count)
+        val actionLists = Array(count) { i -> actions(states[i], choices[i]) }
+        runtime.requestBatch(features, count) { logits ->
+            val out = IntArray(count)
+            for (i in 0 until count) {
+                val best = rankLegalSlice(logits, i * NnInference.ACTIONS, actionLists[i])
+                    ?: fallback.rank(states[i], choices[i])
+                out[i] = botIndex(states[i], choices[i], best)
+            }
+            done(out)
+        }
+    }
+
+    private fun packBatchFeatures(
+        states: Array<GameState>,
+        choices: Array<ChoiceList>,
+        count: Int,
+    ): FloatArray {
+        val stride = V3PolicyFeatures.SIZE
+        val packed = FloatArray(count * stride)
+        for (i in 0 until count) {
+            V3PolicyFeatures.encode(states[i], choices[i]).copyInto(packed, i * stride)
+        }
+        return packed
+    }
+
     private fun actions(state: GameState, choices: ChoiceList): IntArray =
         IntArray(choices.size) { actionIndex(state, choices[it]) }
 
-    private fun rankLegal(logits: FloatArray?, actions: IntArray): IntArray? {
-        if (logits == null || logits.size != NnInference.ACTIONS || logits.any { !it.isFinite() }) return null
-        val best = actions.maxOf { logits[it] }
-        return actions.indices.filter { logits[actions[it]] == best }.toIntArray()
+    private fun rankLegal(logits: FloatArray?, actions: IntArray): IntArray? =
+        if (logits != null && logits.size == NnInference.ACTIONS) rankLegalSlice(logits, 0, actions) else null
+
+    private fun rankLegalSlice(logits: FloatArray?, offset: Int, actions: IntArray): IntArray? {
+        if (logits == null || offset + NnInference.ACTIONS > logits.size) return null
+        for (k in 0 until NnInference.ACTIONS) {
+            if (!logits[offset + k].isFinite()) return null
+        }
+        var best = Float.NEGATIVE_INFINITY
+        for (a in actions) {
+            val v = logits[offset + a]
+            if (v > best) best = v
+        }
+        var count = 0
+        for (a in actions) {
+            if (logits[offset + a] == best) count++
+        }
+        val out = IntArray(count)
+        var p = 0
+        for (i in actions.indices) {
+            if (logits[offset + actions[i]] == best) out[p++] = i
+        }
+        return out
     }
 
 }

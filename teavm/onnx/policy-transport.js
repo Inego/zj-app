@@ -16,7 +16,7 @@
             transport.worker = null;
             for (const finish of transport.pending.values()) finish(null);
         };
-        transport.request = (features, mode, callback) => {
+        transport.request = (features, mode, callback, batch = 1) => {
             if (!transport.worker) {
                 callback(null);
                 return;
@@ -29,7 +29,7 @@
                 callback(logits);
             });
             try {
-                transport.worker.postMessage({id, features, mode}, [features.buffer]);
+                transport.worker.postMessage({id, features, mode, batch}, [features.buffer]);
             } catch (error) {
                 transport.close(error);
             }
@@ -48,8 +48,8 @@
                     transport.progress.ready = true;
                     return;
                 }
-                if (data.error && data.mode === 'coach') {
-                    console.error('Neural coach: ' + data.error);
+                if (data.error && (data.mode === 'coach' || data.mode === 'batch')) {
+                    console.error('Neural ' + data.mode + ': ' + data.error);
                     transport.pending.get(data.id)?.(null);
                 } else if (data.error) transport.close(data.error);
                 else transport.pending.get(data.id)?.(data.logits);

@@ -2,6 +2,7 @@ package inego.zungjunggame.session
 
 import inego.zungjunggame.ui.stack.SessionKind
 import inego.zungjunggame.engine.GameState
+import inego.zungjunggame.engine.HintMode
 import inego.zungjunggame.engine.WallMode
 import inego.zungjunggame.engine.LocalGameConfig
 import inego.zungjunggame.engine.NUM_PLAYERS
@@ -165,10 +166,15 @@ class GameSession(
         }
         dealSeed = System.nanoTime()
         choiceRng = Random(dealSeed xor CHOICE_RNG_MIX)
+        val wallMode = if (gameConfig.hintMode == HintMode.OMNISCIENT) {
+            WallMode.SHARED
+        } else {
+            WallMode.PERSONAL
+        }
         _state = GameState.generateRandom(
             Random(dealSeed),
             eastSeat = nextEastSeat,
-            wallMode = WallMode.PERSONAL,
+            wallMode = wallMode,
             allowChickenHands = gameConfig.rules.allowChickenHands,
         )
         // Next hand: dealer / East advances to the next seat.
