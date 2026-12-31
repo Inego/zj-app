@@ -3,7 +3,6 @@ package inego.zungjunggame.features.tutorial
 import inego.zungjunggame.render.table.BoardHighlight
 import inego.zungjunggame.render.table.TableApply
 import inego.zungjunggame.render.table.TableInteract
-import inego.zungjunggame.tutorial.TutorialProgressState
 
 /**
  * Live-table chrome the tutorial host publishes for this frame. The board
@@ -23,14 +22,13 @@ data class TutorialTableChrome(
 }
 
 /**
- * One frame's hosted-tutorial facts: campaign progress, the current lesson, and
- * the lesson chrome the shell's spotlight hint derives from.
+ * One frame's hosted-tutorial facts: the current lesson and the lesson chrome
+ * the shell's spotlight hint derives from.
  *
  * Assembled by [inego.zungjunggame.tutorial.TutorialHost.snapshot]; the app
  * puts it on the frame as part of its `AppModel`.
  */
 data class TutorialSnapshot(
-    val progress: TutorialProgressState,
     val currentLessonId: String?,
     val showsBoard: Boolean,
     val lastSpotlight: String?,
@@ -56,7 +54,6 @@ data class TutorialSnapshot(
 ) {
     companion object {
         val Absent: TutorialSnapshot = TutorialSnapshot(
-            progress = TutorialProgressState.EMPTY,
             currentLessonId = null,
             showsBoard = false,
             lastSpotlight = null,

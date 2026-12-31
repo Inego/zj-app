@@ -2,7 +2,6 @@ package inego.zungjunggame.features.tutorial
 
 import inego.zungjunggame.tutorial.TutorialCatalog
 import inego.zungjunggame.tutorial.TutorialNavEntry
-import inego.zungjunggame.tutorial.asView
 
 /**
  * The tutorial shell's model-derived view for one frame: the TOC list, the
@@ -20,7 +19,7 @@ data class TutorialShellView(
 )
 
 internal fun tutorialShellView(snapshot: TutorialSnapshot): TutorialShellView {
-    val entries = TutorialCatalog.navEntries(snapshot.progress.asView())
+    val entries = TutorialCatalog.navEntries()
     return TutorialShellView(
         hosted = snapshot.inTutorialSession,
         entries = entries,

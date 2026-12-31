@@ -26,8 +26,7 @@ import kotlin.random.Random
  * **Independent of the tutorial.** A lesson owns its own live board and its own
  * mid-lesson save (`session.tutorial`), so entering or leaving the tutorial leaves
  * this session — the live board and the `session.freeplay` key — alone. Mid-lesson
- * state and campaign progress ([inego.zungjunggame.tutorial.TutorialProgress]) are
- * kept when starting free-play, so Tutorial resumes where it left off.
+ * state is kept when starting free-play, so Tutorial resumes where it left off.
  *
  * Does not own libGDX UI ([inego.zungjunggame.render.table.PlayTableView], overlays)
  * or AI pacing. Callers apply [DealResult] / flags to the table and directors.

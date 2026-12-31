@@ -2,8 +2,6 @@ package inego.zungjunggame.features.tutorial
 
 import inego.zungjunggame.tutorial.TutorialCatalog
 import inego.zungjunggame.tutorial.TutorialNavEntry
-import inego.zungjunggame.tutorial.TutorialProgressState
-import inego.zungjunggame.tutorial.asView
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,11 +10,9 @@ import kotlin.test.assertTrue
 class TutorialShellViewTest {
 
     private fun snapshot(
-        progress: TutorialProgressState = TutorialProgressState.EMPTY,
         currentLessonId: String? = null,
         inTutorialSession: Boolean = true,
     ) = TutorialSnapshot(
-        progress = progress,
         currentLessonId = currentLessonId,
         showsBoard = true,
         lastSpotlight = "hand",
@@ -48,12 +44,12 @@ class TutorialShellViewTest {
         val second = tutorialShellView(source)
 
         assertEquals(first, second)
-        assertEquals(first.entries, TutorialCatalog.navEntries(TutorialProgressState.EMPTY.asView()))
+        assertEquals(first.entries, TutorialCatalog.navEntries())
     }
 
     @Test
     fun projectionSelectsTheCurrentLessonWhenItIsInTheToc() {
-        val entries = TutorialCatalog.navEntries(TutorialProgressState.EMPTY.asView())
+        val entries = TutorialCatalog.navEntries()
         val lessonId = entries.filterIsInstance<TutorialNavEntry.Lesson>().first().lessonId
         val projected = tutorialShellView(snapshot(currentLessonId = lessonId))
 
@@ -120,10 +116,10 @@ class TutorialShellViewTest {
 
     @Test
     fun anEntriesChangeRevealsWithoutResettingThePlayerOffset() {
-        val lesson = TutorialNavEntry.Lesson("a", "tutorial.a", inego.zungjunggame.tutorial.LessonPlayStatus.Never)
-        val started = TutorialNavEntry.Lesson("a", "tutorial.a", inego.zungjunggame.tutorial.LessonPlayStatus.Partial)
-        val previousView = view(entries = listOf(lesson), selectedLessonId = "a")
-        val next = view(entries = listOf(started), selectedLessonId = "a")
+        val lessonA = TutorialNavEntry.Lesson("a", "tutorial.a")
+        val lessonB = TutorialNavEntry.Lesson("b", "tutorial.b")
+        val previousView = view(entries = listOf(lessonA), selectedLessonId = "a")
+        val next = view(entries = listOf(lessonA, lessonB), selectedLessonId = "a")
 
         val reconcile = shellReconcile(ShellReconcileKey(previousView), next, storedAbsent = false)
 

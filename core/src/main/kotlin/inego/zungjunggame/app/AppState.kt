@@ -11,7 +11,6 @@ import inego.zungjunggame.persist.SessionSnapshot
 import inego.zungjunggame.persist.TutorialSessionSnapshot
 import inego.zungjunggame.persist.UiPreferences
 import inego.zungjunggame.state.StateSlot
-import inego.zungjunggame.tutorial.TutorialProgressState
 import inego.zungjunggame.ui.stack.StackState
 
 /**
@@ -24,8 +23,7 @@ import inego.zungjunggame.ui.stack.StackState
  * surfaces) instead of letting every owner probe the store as it is built.
  *
  * A key whose owner reads it lazily on first use — the find-game preferences
- * ([FindGamePreferences]), the tutorial campaign progress
- * ([TutorialProgressState]), the last server-confirmed notification settings
+ * ([FindGamePreferences]), the last server-confirmed notification settings
  * (`notification.prefs`), and the last live table (`online.table`, which only
  * [inego.zungjunggame.online.OnlineCoordinator] reads) — is deliberately absent: the
  * boot makes no decision from it, so reading it here would be a second source rather
@@ -79,8 +77,6 @@ class AppStateSource(
     val locale: StateSlot<AppLocale>,
     /** Find-game preferences; read lazily by the presence client. */
     val find: StateSlot<FindGamePreferences>,
-    /** Tutorial campaign progress; read lazily by the tutorial host. */
-    val tutorialProgress: StateSlot<TutorialProgressState>,
     /** Users whose first-login prompt was answered; read lazily by the account. */
     val firstLoginPrompts: StateSlot<Set<String>>,
     /** Remembered route UI state; read lazily by the route UI store. */

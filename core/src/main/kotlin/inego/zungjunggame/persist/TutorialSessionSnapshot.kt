@@ -14,8 +14,7 @@ import inego.zungjunggame.tutorial.TutorialFocus
  * The lesson board is its own, independent of a free-play one: the mid-lesson
  * file is kept when starting a free-play game so reopening Tutorial restores
  * this snapshot, and a parked local game's `session.freeplay` save is kept in
- * turn when the tutorial opens. Campaign progress (completed unit ids) lives in
- * [inego.zungjunggame.tutorial.TutorialProgress] and also survives free-play.
+ * turn when the tutorial opens.
  */
 data class TutorialSessionSnapshot(
     val lessonId: String,

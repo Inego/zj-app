@@ -15,9 +15,7 @@ import inego.zungjunggame.render.assets.WhitePixel
 import inego.zungjunggame.render.fonts.Fonts
 import inego.zungjunggame.render.ui.CloseButton
 import inego.zungjunggame.render.ui.ListItem
-import inego.zungjunggame.render.ui.ListItemStatusTint
 import inego.zungjunggame.render.ui.TocBrowserColumn
-import inego.zungjunggame.tutorial.LessonPlayStatus
 import inego.zungjunggame.tutorial.TutorialNavEntry
 import inego.zungjunggame.ui.GestureSurface
 import inego.zungjunggame.ui.Rect
@@ -391,24 +389,12 @@ class TutorialShell : Disposable, GestureSurface<TutorialShellVerdict> {
             level = 0,
             selectable = false,
         )
-        is TutorialNavEntry.Lesson -> {
-            val (glyph, tint) = statusChrome(status)
-            ListItem(
-                id = rowId,
-                label = L10n.get(titleKey),
-                number = glyph,
-                level = 1,
-                selectable = true,
-                statusTint = tint,
-            )
-        }
+        is TutorialNavEntry.Lesson -> ListItem(
+            id = rowId,
+            label = L10n.get(titleKey),
+            level = 1,
+            selectable = true,
+        )
     }
-
-    private fun statusChrome(status: LessonPlayStatus): Pair<String, ListItemStatusTint> =
-        when (status) {
-            LessonPlayStatus.Never -> "○" to ListItemStatusTint.Muted
-            LessonPlayStatus.Partial -> "◑" to ListItemStatusTint.Warm
-            LessonPlayStatus.Completed -> "✓" to ListItemStatusTint.Success
-        }
 
 }

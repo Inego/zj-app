@@ -218,12 +218,10 @@ object TutorialTestFixtures {
 
     fun lesson(
         id: String,
-        requires: List<String> = emptyList(),
         scenario: () -> ScenarioDef = { coachThenComplete(id = id) },
     ): LessonDef = LessonDef(
         id = id,
         titleKey = "tool.$id",
-        requires = requires,
         scenario = scenario,
     )
 }

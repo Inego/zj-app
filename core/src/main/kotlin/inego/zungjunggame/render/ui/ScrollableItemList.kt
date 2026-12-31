@@ -3,7 +3,6 @@ package inego.zungjunggame.render.ui
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Texture
-import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack
@@ -13,28 +12,14 @@ import inego.zungjunggame.render.fonts.Fonts
 import kotlin.math.max
 
 /**
- * Optional status glyph color for tutorial nav (and similar lists).
- * When null, [ListItem.number] uses the default number palette.
- */
-enum class ListItemStatusTint {
-    /** Never played / idle. */
-    Muted,
-    /** In progress / partial. */
-    Warm,
-    /** Completed / success. */
-    Success,
-}
-
-/**
  * One row in a [ScrollableItemList].
  *
  * @param id stable key for selection (not the display string)
  * @param label primary title text (without section number)
  * @param number optional section / pattern number drawn smaller and muted
- *   (e.g. `"2.1.1"`) or a status glyph (`○` / `◑` / `✓`)
+ *   (e.g. `"2.1.1"`)
  * @param level indent depth (0 = flush left; each step is a small inset)
  * @param selectable when false, the row is a group header (not a navigable page)
- * @param statusTint when set with [number], tints the prefix for play-state chrome
  */
 data class ListItem(
     val id: String,
@@ -42,7 +27,6 @@ data class ListItem(
     val number: String? = null,
     val level: Int = 0,
     val selectable: Boolean = true,
-    val statusTint: ListItemStatusTint? = null,
 )
 
 /**
@@ -61,7 +45,6 @@ data class ListItem(
  * and a thin left accent; hover only brightens the text.
  */
 class ScrollableItemList : Disposable {
-    private val glyphLayout = GlyphLayout()
     private val clipBounds = Rectangle()
     private val scissors = Rectangle()
     private val scroll = VerticalScroll()
@@ -357,33 +340,35 @@ class ScrollableItemList : Disposable {
 
                 val number = item.number
                 if (!number.isNullOrEmpty()) {
-                    glyphLayout.setText(numberFont, number)
-                    numberFont.color = numberColor(item, selected, hovered)
-                    numberFont.draw(
+                    val numberW = Fonts.textWidth(numberFont, number)
+                    val numberH = Fonts.textHeight(numberFont, number)
+                    Fonts.drawText(
                         batch,
+                        numberFont,
                         number,
                         cursorX,
-                        baseline + glyphLayout.height * 0.5f,
+                        baseline + numberH * 0.5f,
+                        numberColor(item, selected, hovered),
                     )
-                    numberFont.color = Color.WHITE
-                    cursorX += glyphLayout.width + Fonts.px(6f)
+                    cursorX += numberW + Fonts.px(6f)
                 }
 
                 if (item.label.isNotEmpty()) {
-                    glyphLayout.setText(titleFont, item.label)
-                    titleFont.color = when {
+                    val labelH = Fonts.textHeight(titleFont, item.label)
+                    val labelColor = when {
                         !item.selectable -> HEADER_LABEL
                         selected -> LABEL_SELECTED
                         hovered -> LABEL_HOVER
                         else -> LABEL_IDLE
                     }
-                    titleFont.draw(
+                    Fonts.drawText(
                         batch,
+                        titleFont,
                         item.label,
                         cursorX,
-                        baseline + glyphLayout.height * 0.5f,
+                        baseline + labelH * 0.5f,
+                        labelColor,
                     )
-                    titleFont.color = Color.WHITE
                 }
             }
 
@@ -466,14 +451,6 @@ class ScrollableItemList : Disposable {
         selected: Boolean,
         hovered: Boolean,
     ): Color {
-        val tint = item.statusTint
-        if (tint != null) {
-            return when (tint) {
-                ListItemStatusTint.Muted -> if (hovered || selected) STATUS_MUTED_HOT else STATUS_MUTED
-                ListItemStatusTint.Warm -> if (hovered || selected) STATUS_WARM_HOT else STATUS_WARM
-                ListItemStatusTint.Success -> if (hovered || selected) STATUS_SUCCESS_HOT else STATUS_SUCCESS
-            }
-        }
         return when {
             !item.selectable -> NUMBER_HEADER
             selected -> NUMBER_SELECTED
@@ -499,13 +476,6 @@ class ScrollableItemList : Disposable {
 
         /** Group-header number (category / series). */
         private val NUMBER_HEADER = AppPalette.indexInkHeader
-
-        private val STATUS_MUTED = AppPalette.statusInk
-        private val STATUS_MUTED_HOT = AppPalette.statusInkHover
-        private val STATUS_WARM = AppPalette.accentSoft
-        private val STATUS_WARM_HOT = AppPalette.accentBright
-        private val STATUS_SUCCESS = AppPalette.statusSuccess
-        private val STATUS_SUCCESS_HOT = AppPalette.success
 
         private val LABEL_IDLE = AppPalette.labelInk
 

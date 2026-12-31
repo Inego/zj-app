@@ -42,7 +42,7 @@ object Fonts : Disposable {
      * Seed glyphs for incremental FreeType faces.
      *
      * - [PRIMARY_SEED_CHARS]: `\u0000` (missing-glyph box), printable ASCII (0x20..0x7E),
-     *   and the UI punctuation/symbols used across shipped screens (`—–…·×•→←Δ○◑✓`) so
+     *   and the UI punctuation/symbols used across shipped screens (`—–…·×•→←Δ`) so
      *   common chrome never faults incrementally on first draw. Accented Latin, Cyrillic,
      *   Greek, and CJK arrive incrementally via `glTexSubImage2D`.
      * - [DISPLAY_SEED_CHARS]: digits, sign, and metrics probe for the 48 dp [display] face
@@ -55,7 +55,7 @@ object Fonts : Disposable {
         "\u0000 !\"#\$%&'()*+,-./0123456789:;<=>?@" +
             "ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`" +
             "abcdefghijklmnopqrstuvwxyz{|}~" +
-            "—–…·×•→←Δ○◑✓"
+            "—–…·×•→←Δ"
     private const val DISPLAY_SEED_CHARS = "\u00000123456789+-xX"
 
     /**

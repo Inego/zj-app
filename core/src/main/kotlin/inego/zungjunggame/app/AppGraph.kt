@@ -170,8 +170,6 @@ import inego.zungjunggame.state.StateStore
 import inego.zungjunggame.tutorial.TutorialDirector
 import inego.zungjunggame.tutorial.TutorialHost
 import inego.zungjunggame.tutorial.TutorialPlayHost
-import inego.zungjunggame.tutorial.TutorialProgress
-import inego.zungjunggame.tutorial.TutorialProgressKey
 import inego.zungjunggame.ui.RouteUiState
 import inego.zungjunggame.ui.RouteUiValue
 import inego.zungjunggame.ui.Scope
@@ -324,7 +322,6 @@ class AppGraph(
             ui = StateSlot(stateStore, UiPreferencesKey),
             locale = StateSlot(stateStore, AppLocaleKey),
             find = StateSlot(stateStore, FindGamePreferencesKey),
-            tutorialProgress = StateSlot(stateStore, TutorialProgressKey),
             firstLoginPrompts = StateSlot(stateStore, DismissedFirstLoginPromptsKey),
             remembered = StateSlot(stateStore, RememberedRouteUiKey),
             notificationPrefs = StateSlot(stateStore, NotificationPrefsKey),
@@ -835,7 +832,6 @@ class AppGraph(
             openReference = { target -> navigationEffects.openReference(target) },
             openSettings = { prefsEffects.openSettings() },
             routes = tutorialRoutes,
-            progress = TutorialProgress(state.tutorialProgress),
             sessionSlot = state.tutorialSession,
         )
         tutorialPlayHost = TutorialPlayHost(

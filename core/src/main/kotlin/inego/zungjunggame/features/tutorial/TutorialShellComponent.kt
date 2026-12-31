@@ -174,8 +174,20 @@ class TutorialShellComponent(
         children: SpaceChildren,
     ) {
         val view = tutorialShellView(frame.appModel().tutorial)
+        val stored = state.read() ?: TutorialShellState()
         val constraints = frame.constraints
         val active = shell()
+        // Re-apply the view before painting: motion runs on the pre-tick model
+        // (and is skipped on frozen/zero-dt frames such as multi-locale capture),
+        // so TOC labels must re-resolve against the active locale here. When rows
+        // and selection are unchanged, ScrollableItemList.setItems is a no-op.
+        active.show(
+            view = view,
+            state = stored,
+            snap = !snapped,
+            reveal = false,
+            resetScroll = false,
+        )
         active.renderBackdrop(canvas.batch, constraints.worldWidth, constraints.worldHeight)
         children.paint(0)
         canvas.withTransform(layout.space) {

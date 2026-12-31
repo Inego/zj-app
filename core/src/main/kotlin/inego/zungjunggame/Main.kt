@@ -77,8 +77,6 @@ import inego.zungjunggame.ui.Scope
  * - Mid-lesson: [TutorialHost] + the `session.tutorial` key
  *   on pause/dispose while Tutorial; the file is **kept** when starting
  *   free-play so reopening Tutorial restores that beat and board.
- * - Campaign progress ([inego.zungjunggame.tutorial.TutorialProgress]
- *   completed lessons) survives free-play, and a local game survives the tutorial.
  * Cold start restores whichever context the stack names, and a save the other
  * context holds is left on disk for its own next entry.
  * Desktop also restores window size / maximize / fullscreen across launches

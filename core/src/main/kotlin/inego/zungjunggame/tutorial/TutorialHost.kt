@@ -75,8 +75,6 @@ class TutorialHost(
      * visibility, and the shell's layer lives exactly as long as the session.
      */
     private val routes: TutorialRoutesPort,
-    /** Campaign progress (completed + started lesson ids); never free-play saves. */
-    val progress: TutorialProgress,
     /** Mid-lesson board + director progress (the `session.tutorial` key). */
     val sessionSlot: StateSlot<TutorialSessionSnapshot>,
 ) {
@@ -165,8 +163,8 @@ class TutorialHost(
     }
 
     /**
-     * Immutable lesson slice for this frame: campaign progress, the current
-     * lesson, and the chrome facts the shell presenter projects from.
+     * Immutable lesson slice for this frame: the current lesson and the chrome
+     * facts the shell presenter projects from.
      */
     fun snapshot(): TutorialSnapshot {
         val active = runner
@@ -181,7 +179,6 @@ class TutorialHost(
         }
         val quizScene = active?.let { tutorialQuizContent(it) } ?: TutorialQuizSnapshot.Absent
         return TutorialSnapshot(
-            progress = progress.snapshot(),
             currentLessonId = currentLessonId,
             showsBoard = active?.showsBoard == true,
             lastSpotlight = active?.lastSpotlight,
@@ -269,8 +266,7 @@ class TutorialHost(
     /**
      * Load a campaign lesson onto the live table.
      *
-     * @param lessonId specific lesson, or null to resume the first incomplete
-     *   unlocked entry ([TutorialCatalog.resumeTarget])
+     * @param lessonId specific lesson, or null to start from [TutorialCatalog.first]
      * @param atStepIndex optional user-slide step to land on after a fresh start
      *   (cross-lesson Back). Null = begin at the first blocking step.
      *   Same-lesson Back uses [applyBack] → [TutorialRunner.seekToUserSlide].
@@ -278,16 +274,13 @@ class TutorialHost(
      * **Independent of free-play:** the lesson builds its own live board and writes
      * only the `session.tutorial` key. A parked local game keeps its board and its
      * `session.freeplay` key, and is what the table returns to when the lesson
-     * leaves. Campaign progress prefs are kept. Shares Main [board] with the
-     * director so gates apply to human commits.
-     *
-     * Jump may target **any** catalog lesson (unlock is resume-only).
+     * leaves. Shares Main [board] with the director so gates apply to human commits.
      */
     fun startLesson(lessonId: String? = null, atStepIndex: Int? = null) {
         val lesson = if (lessonId != null) {
             TutorialCatalog.lesson(lessonId) ?: TutorialCatalog.first()
         } else {
-            TutorialCatalog.resumeTarget(progress)
+            TutorialCatalog.first()
         }
         pendingSlideLeave = null
         leaveTowardScene = null
@@ -337,12 +330,6 @@ class TutorialHost(
     ) {
         runner = newRunner
         currentLessonId = lessonId
-        // Campaign progress: entered (partial) unless this host is already complete.
-        if (newRunner.status == TutorialDirector.Status.Completed) {
-            progress.markCompleted(newRunner.scenario.id)
-        } else {
-            progress.markStarted(newRunner.scenario.id)
-        }
         // The session's own context comes up first — a restored stack already has
         // it — so the lesson below lands inside it.
         routes.showShell()
@@ -417,10 +404,9 @@ class TutorialHost(
 
     /**
      * Leave the live lesson and return to the main menu. Keeps the mid-lesson save
-     * so the next Tutorial open can restore beat + board. Campaign progress
-     * (completed lessons) is kept, and so is a parked local game — its live board
-     * and its `session.freeplay` key are untouched, so the local menu's Continue
-     * picks it back up.
+     * so the next Tutorial open can restore beat + board, and leaves a parked local
+     * game untouched — its live board and its `session.freeplay` key stay intact so
+     * the local menu's Continue picks it back up.
      *
      * The menu is the root floor, so [dropLiveLesson] taking the shell context down
      * **is** the move: no card is raised to stand in for it.
@@ -579,7 +565,7 @@ class TutorialHost(
     }
 
     /**
-     * Mark progress after [TutorialDirector.Status.Completed].
+     * Handle [TutorialDirector.Status.Completed].
      *
      * Default: no "complete" slide — auto-advance to the next unit when present.
      * Last campaign unit: always show the finished panel (Back + Exit) so the
@@ -587,7 +573,6 @@ class TutorialHost(
      * when [ScenarioDef.completeSummaryKey] is set.
      */
     private fun handleUnitCompleted(active: TutorialRunner) {
-        progress.markCompleted(active.scenario.id)
         val next = TutorialCatalog.nextAfter(active.scenario.id)
         val summaryKey = active.scenario.completeSummaryKey
         logLifecycle(

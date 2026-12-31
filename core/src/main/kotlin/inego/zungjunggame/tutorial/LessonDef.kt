@@ -1,7 +1,7 @@
 package inego.zungjunggame.tutorial
 
 /**
- * One campaign entry: stable id, copy key, optional prerequisites, scenario factory.
+ * One campaign entry: stable id, copy key, nav chapter, scenario factory.
  *
  * Scenarios stay Kotlin builders for now ([inego.zungjunggame.tutorial.samples]);
  * JSON/asset loaders can map into the same shape later.
@@ -9,12 +9,6 @@ package inego.zungjunggame.tutorial
 data class LessonDef(
     val id: String,
     val titleKey: String,
-    /**
-     * Lesson ids that must be completed before this one unlocks for
-     * [TutorialCatalog.resumeTarget]. Nav jump ignores unlock.
-     * Empty = always unlocked (campaign openers).
-     */
-    val requires: List<String> = emptyList(),
     /**
      * Nav chapter id ([TutorialCatalog.chapters]). Same chapter = one header group.
      */

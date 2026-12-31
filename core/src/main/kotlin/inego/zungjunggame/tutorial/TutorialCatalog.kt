@@ -66,7 +66,6 @@ object TutorialCatalog {
         fun add(
             scenario: () -> ScenarioDef,
             chapterId: String,
-            requires: List<String> = emptyList(),
         ) {
             val s = scenario()
             for (step in s.steps) {
@@ -77,61 +76,60 @@ object TutorialCatalog {
             lessons += LessonDef(
                 id = s.id,
                 titleKey = s.titleKey,
-                requires = requires,
                 chapterId = chapterId,
                 scenario = scenario,
             )
         }
 
-        fun addOrient(scenario: () -> ScenarioDef, requires: List<String> = emptyList()) =
-            add(scenario, LessonDef.CHAPTER_ORIENT, requires)
+        fun addOrient(scenario: () -> ScenarioDef) =
+            add(scenario, LessonDef.CHAPTER_ORIENT)
 
-        fun addMoves(scenario: () -> ScenarioDef, requires: List<String> = emptyList()) =
-            add(scenario, LessonDef.CHAPTER_MOVES, requires)
+        fun addMoves(scenario: () -> ScenarioDef) =
+            add(scenario, LessonDef.CHAPTER_MOVES)
 
-        fun addClaims(scenario: () -> ScenarioDef, requires: List<String> = emptyList()) =
-            add(scenario, LessonDef.CHAPTER_CLAIMS, requires)
+        fun addClaims(scenario: () -> ScenarioDef) =
+            add(scenario, LessonDef.CHAPTER_CLAIMS)
 
-        fun addKongs(scenario: () -> ScenarioDef, requires: List<String> = emptyList()) =
-            add(scenario, LessonDef.CHAPTER_KONGS, requires)
+        fun addKongs(scenario: () -> ScenarioDef) =
+            add(scenario, LessonDef.CHAPTER_KONGS)
 
-        fun addHands(scenario: () -> ScenarioDef, requires: List<String> = emptyList()) =
-            add(scenario, LessonDef.CHAPTER_HANDS, requires)
+        fun addHands(scenario: () -> ScenarioDef) =
+            add(scenario, LessonDef.CHAPTER_HANDS)
 
         addOrient(OrientationScenarios::tiles)
-        addOrient(OrientationScenarios::numbers, listOf("orient-tiles"))
-        addOrient(OrientationScenarios::honors, listOf("orient-numbers"))
-        addOrient(OrientationScenarios::wallDead, listOf("orient-honors"))
+        addOrient(OrientationScenarios::numbers)
+        addOrient(OrientationScenarios::honors)
+        addOrient(OrientationScenarios::wallDead)
 
-        addMoves(MoveOrderScenarios::eastPlayer, listOf("orient-wall-dead"))
-        addMoves(MoveOrderScenarios::discarding, listOf("moves-east-player"))
-        addMoves(MoveOrderScenarios::counterclockwise, listOf("moves-discarding"))
+        addMoves(MoveOrderScenarios::eastPlayer)
+        addMoves(MoveOrderScenarios::discarding)
+        addMoves(MoveOrderScenarios::counterclockwise)
 
-        addClaims(ClaimScenarios::pung, listOf("moves-counterclockwise"))
-        addClaims(ClaimScenarios::lastDiscard, listOf("claims-pung"))
-        addClaims(ClaimScenarios::chow, listOf("claims-last-discard"))
-        addClaims(ClaimScenarios::hu, listOf("claims-chow"))
-        addClaims(ClaimScenarios::priority, listOf("claims-hu"))
+        addClaims(ClaimScenarios::pung)
+        addClaims(ClaimScenarios::lastDiscard)
+        addClaims(ClaimScenarios::chow)
+        addClaims(ClaimScenarios::hu)
+        addClaims(ClaimScenarios::priority)
 
-        addKongs(KongScenarios::meldedKong, listOf("claims-priority"))
-        addKongs(KongScenarios::concealedKong, listOf("kongs-melded"))
-        addKongs(KongScenarios::promotedKong, listOf("kongs-concealed"))
+        addKongs(KongScenarios::meldedKong)
+        addKongs(KongScenarios::concealedKong)
+        addKongs(KongScenarios::promotedKong)
 
-        addHands(HandsScenarios::winningHand, listOf("kongs-promoted"))
-        addHands(HandsScenarios::chickenHand, listOf("hands-winning"))
-        addHands(HandsScenarios::concealedHand, listOf("hands-chicken"))
-        addHands(HandsScenarios::allSequences, listOf("hands-concealed"))
-        addHands(HandsScenarios::noTerminals, listOf("hands-all-sequences"))
-        addHands(HandsScenarios::kongs, listOf("hands-no-terminals"))
-        addHands(HandsScenarios::valueHonor, listOf("hands-kongs"))
-        addHands(HandsScenarios::allTriplets, listOf("hands-value-honor"))
-        addHands(HandsScenarios::nineTileStraight, listOf("hands-all-triplets"))
-        addHands(HandsScenarios::sevenPairs, listOf("hands-nine-tile-straight"))
-        addHands(HandsScenarios::twoIdenticalSequences, listOf("hands-seven-pairs"))
-        addHands(HandsScenarios::twoConcealedTriplets, listOf("hands-two-identical-sequences"))
-        addHands(HandsScenarios::threeSimilarTriplets, listOf("hands-two-concealed-triplets"))
-        addHands(HandsScenarios::oneSuit, listOf("hands-three-similar-triplets"))
-        addHands(HandsScenarios::morePatterns, listOf("hands-one-suit"))
+        addHands(HandsScenarios::winningHand)
+        addHands(HandsScenarios::chickenHand)
+        addHands(HandsScenarios::concealedHand)
+        addHands(HandsScenarios::allSequences)
+        addHands(HandsScenarios::noTerminals)
+        addHands(HandsScenarios::kongs)
+        addHands(HandsScenarios::valueHonor)
+        addHands(HandsScenarios::allTriplets)
+        addHands(HandsScenarios::nineTileStraight)
+        addHands(HandsScenarios::sevenPairs)
+        addHands(HandsScenarios::twoIdenticalSequences)
+        addHands(HandsScenarios::twoConcealedTriplets)
+        addHands(HandsScenarios::threeSimilarTriplets)
+        addHands(HandsScenarios::oneSuit)
+        addHands(HandsScenarios::morePatterns)
 
         return BuiltCampaign(lessons, boardScenes)
     }
@@ -155,20 +153,11 @@ object TutorialCatalog {
 
     fun first(): LessonDef = campaign.first()
 
-    fun resumeTarget(progress: TutorialProgressView): LessonDef {
-        for (lesson in campaign) {
-            if (progress.isUnlocked(lesson) && !progress.isCompleted(lesson.id)) {
-                return lesson
-            }
-        }
-        return campaign.last()
-    }
-
     /**
      * Linear nav rows for the lesson browser: chapter headers + lessons in
      * campaign order (no synthetic Resume/Continue row).
      */
-    fun navEntries(progress: TutorialProgressView): List<TutorialNavEntry> = buildList {
+    fun navEntries(): List<TutorialNavEntry> = buildList {
         val byChapter = campaign.groupBy { it.chapterId }
         for ((id1, titleKey1) in chapters) {
             val lessons = byChapter[id1].orEmpty()
@@ -184,7 +173,6 @@ object TutorialCatalog {
                     TutorialNavEntry.Lesson(
                         lessonId = id,
                         titleKey = titleKey,
-                        status = progress.playStatus(id),
                     ),
                 )
             }
@@ -204,7 +192,6 @@ object TutorialCatalog {
                     TutorialNavEntry.Lesson(
                         lessonId = id,
                         titleKey = titleKey,
-                        status = progress.playStatus(id),
                     ),
                 )
             }
@@ -226,15 +213,7 @@ sealed class TutorialNavEntry {
     data class Lesson(
         val lessonId: String,
         val titleKey: String,
-        val status: LessonPlayStatus,
     ) : TutorialNavEntry() {
         override val rowId: String get() = lessonId
     }
-}
-
-interface TutorialProgressView {
-    fun isCompleted(lessonId: String): Boolean
-    fun isUnlocked(lesson: LessonDef): Boolean
-    /** Play status for nav chrome: completed wins over started. */
-    fun playStatus(lessonId: String): LessonPlayStatus
 }
