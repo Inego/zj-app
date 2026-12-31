@@ -2,6 +2,8 @@
 
 The client for **Zung Jung Mahjong** (中庸麻將) — a cross-platform mahjong game built with Kotlin and [libGDX](https://libgdx.com/). It runs on desktop, Android, and the Web, and plays both a full local game against computer seats and live ranked tables against other people.
 
+**Website:** [zungjung.org](https://www.zungjung.org/) | **Web:** [play.zungjung.org](https://play.zungjung.org/) | **Android:** [Google Play](https://play.google.com/store/apps/details?id=inego.zungjunggame)
+
 ## What it does
 
 Four session kinds, all sharing one rules engine:
